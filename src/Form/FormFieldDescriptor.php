@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Form;
+
+use JsonSerializable;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Entity\Schema\FieldStorageDefinition;
+
+final readonly class FormFieldDescriptor implements JsonSerializable
+{
+    /** @var list<string> */
+    public const array INPUT_TYPES = [
+        'text',
+        'textarea',
+        'number',
+        'checkbox',
+        'datetime-local',
+        'json',
+    ];
+
+    /**
+     * @param list<string> $enumOptions
+     *
+     * @throws AdminException
+     */
+    public function __construct(
+        public string $name,
+        public string $label,
+        public string $fieldType,
+        public string $inputType,
+        public bool $required = false,
+        public bool $multiple = false,
+        public int $cardinality = 1,
+        public string $description = '',
+        public ?string $pattern = null,
+        public int|float|null $min = null,
+        public int|float|null $max = null,
+        public array $enumOptions = [],
+        public mixed $defaultValue = null,
+    ) {
+        if (trim($name) === '') {
+            throw new AdminException('Form field descriptor name must be a non-empty string.');
+        }
+
+        if (trim($label) === '') {
+            throw new AdminException('Form field descriptor label must be a non-empty string.');
+        }
+
+        if (trim($fieldType) === '') {
+            throw new AdminException('Form field descriptor fieldType must be a non-empty string.');
+        }
+
+        if (!in_array($inputType, self::INPUT_TYPES, true)) {
+            throw new AdminException(sprintf(
+                'Invalid form inputType "%s". Allowed types: %s.',
+                $inputType,
+                implode(', ', self::INPUT_TYPES),
+            ));
+        }
+
+        if ($cardinality === 0 || $cardinality < FieldStorageDefinition::UNLIMITED_CARDINALITY) {
+            throw new AdminException(sprintf(
+                'Invalid cardinality %d for form field "%s". Cardinality must be 1, greater than 1, or -1 (unlimited).',
+                $cardinality,
+                $name,
+            ));
+        }
+
+        if ($multiple !== ($cardinality !== 1)) {
+            throw new AdminException(sprintf(
+                'Form field "%s" has inconsistent multiple=%s and cardinality=%d.',
+                $name,
+                $multiple ? 'true' : 'false',
+                $cardinality,
+            ));
+        }
+
+        if ($min !== null && $max !== null && $min > $max) {
+            throw new AdminException(sprintf(
+                'Form field "%s" minimum (%s) cannot exceed maximum (%s).',
+                $name,
+                (string) $min,
+                (string) $max,
+            ));
+        }
+    }
+
+    /**
+     * @return array{
+     *     name: string,
+     *     label: string,
+     *     fieldType: string,
+     *     inputType: string,
+     *     required: bool,
+     *     multiple: bool,
+     *     cardinality: int,
+     *     description: string,
+     *     pattern: ?string,
+     *     min: int|float|null,
+     *     max: int|float|null,
+     *     enumOptions: list<string>,
+     *     defaultValue: mixed,
+     * }
+     */
+    public function toArray(): array
+    {
+        return [
+            'name' => $this->name,
+            'label' => $this->label,
+            'fieldType' => $this->fieldType,
+            'inputType' => $this->inputType,
+            'required' => $this->required,
+            'multiple' => $this->multiple,
+            'cardinality' => $this->cardinality,
+            'description' => $this->description,
+            'pattern' => $this->pattern,
+            'min' => $this->min,
+            'max' => $this->max,
+            'enumOptions' => $this->enumOptions,
+            'defaultValue' => $this->defaultValue,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     name: string,
+     *     label: string,
+     *     fieldType: string,
+     *     inputType: string,
+     *     required: bool,
+     *     multiple: bool,
+     *     cardinality: int,
+     *     description: string,
+     *     pattern: ?string,
+     *     min: int|float|null,
+     *     max: int|float|null,
+     *     enumOptions: list<string>,
+     *     defaultValue: mixed,
+     * }
+     */
+    public function jsonSerialize(): array
+    {
+        return $this->toArray();
+    }
+}

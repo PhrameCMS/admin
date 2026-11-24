@@ -1,0 +1,744 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Form;
+
+use JsonException;
+use PhrameCms\Core\Exception\ValidationException;
+use PhrameCms\Core\Schema\ValidationError;
+use PhrameCms\Core\Schema\ValidationResult;
+use PhrameCms\Entity\Field\Type\SlugFieldType;
+use PhrameCms\Entity\Field\Type\TextFieldType;
+use PhrameCms\Entity\Schema\FieldInstanceDefinition;
+use PhrameCms\Entity\Schema\FieldStorageDefinition;
+
+final readonly class SchemaFormMapper
+{
+    private const string INTEGER_REGEX = '/\A[+-]?(?:0|[1-9]\d*)\z/';
+    private const string FLOAT_REGEX = '/\A[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?\z/';
+    private const string DATETIME_LOCAL_MINUTE_REGEX = '/\A\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}\z/';
+    private const string DATETIME_LOCAL_SECOND_REGEX = '/\A\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\z/';
+
+    /** @var list<string> */
+    private const array TRUTHY_STRINGS = ['1', 'true', 'on', 'yes'];
+
+    /** @var list<string> */
+    private const array FALSY_STRINGS = ['0', 'false', 'off', 'no', ''];
+
+    /**
+     * Map a compiled bundle JSON Schema and optional FieldInstanceDefinition / FieldStorageDefinition
+     * metadata into an ordered list of FormFieldDescriptor DTOs.
+     *
+     * @param array<string, mixed> $bundleSchema
+     * @param iterable<FieldInstanceDefinition> $instances
+     * @param iterable<FieldStorageDefinition> $storages
+     *
+     * @return list<FormFieldDescriptor>
+     */
+    public function mapFields(
+        array $bundleSchema,
+        iterable $instances = [],
+        iterable $storages = [],
+    ): array {
+        $instancesByName = [];
+        $instanceOrder = [];
+        foreach ($instances as $instance) {
+            $instancesByName[$instance->fieldName] = $instance;
+            $instanceOrder[] = $instance->fieldName;
+        }
+
+        $storagesByName = [];
+        foreach ($storages as $storage) {
+            $storagesByName[$storage->name] = $storage;
+        }
+
+        $properties = [];
+        if (isset($bundleSchema['properties']) && is_array($bundleSchema['properties'])) {
+            foreach ($bundleSchema['properties'] as $fieldName => $propertySchema) {
+                if (is_string($fieldName) && is_array($propertySchema)) {
+                    /** @var array<string, mixed> $typedSchema */
+                    $typedSchema = $propertySchema;
+                    $properties[$fieldName] = $typedSchema;
+                }
+            }
+        }
+
+        $requiredFields = [];
+        if (isset($bundleSchema['required']) && is_array($bundleSchema['required'])) {
+            foreach ($bundleSchema['required'] as $requiredField) {
+                if (is_string($requiredField)) {
+                    $requiredFields[$requiredField] = true;
+                }
+            }
+        }
+
+        $orderedNames = [];
+        foreach ($instanceOrder as $name) {
+            $orderedNames[$name] = true;
+        }
+        foreach (array_keys($properties) as $name) {
+            $orderedNames[$name] = true;
+        }
+
+        $descriptors = [];
+        foreach (array_keys($orderedNames) as $fieldName) {
+            $propertySchema = $properties[$fieldName] ?? [];
+            $instance = $instancesByName[$fieldName] ?? null;
+            $storage = $storagesByName[$fieldName] ?? null;
+
+            $descriptors[] = $this->buildDescriptor(
+                $fieldName,
+                $propertySchema,
+                $instance,
+                $storage,
+                isset($requiredFields[$fieldName]),
+            );
+        }
+
+        return $descriptors;
+    }
+
+    /**
+     * Safely coerce submitted HTML form data (typically PSR-7 parsed body / $_POST strings)
+     * into typed JSON-Schema-compliant field values.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     * @param array<string, mixed> $submitted
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    public function coerceSubmission(
+        array $descriptors,
+        array $submitted,
+        bool $includeNullForEmptyOptional = false,
+    ): array {
+        $payload = [];
+        $errors = [];
+
+        foreach ($descriptors as $descriptor) {
+            $name = $descriptor->name;
+            $hasInput = array_key_exists($name, $submitted);
+            $rawValue = $hasInput ? $submitted[$name] : null;
+
+            if ($descriptor->multiple) {
+                $coercedList = $this->coerceMultiple($descriptor, $hasInput, $rawValue, $errors);
+
+                if ($coercedList === null) {
+                    if (!$descriptor->required && $includeNullForEmptyOptional) {
+                        $payload[$name] = null;
+                    }
+
+                    continue;
+                }
+
+                $payload[$name] = $coercedList;
+                continue;
+            }
+
+            if ($descriptor->fieldType === 'boolean') {
+                if (!$hasInput || $rawValue === null) {
+                    $payload[$name] = false;
+                    continue;
+                }
+
+                $coercedBool = $this->coerceBoolean($descriptor, $rawValue, '/' . $name, $errors);
+                if ($coercedBool !== null) {
+                    $payload[$name] = $coercedBool;
+                }
+
+                continue;
+            }
+
+            if (!$hasInput || $this->isEmptyScalarInput($descriptor->fieldType, $rawValue)) {
+                if (!$descriptor->required && $includeNullForEmptyOptional) {
+                    $payload[$name] = null;
+                }
+
+                continue;
+            }
+
+            $coerced = $this->coerceSingleValue($descriptor, $rawValue, '/' . $name, $errors);
+            if ($coerced !== null) {
+                $payload[$name] = $coerced;
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::fromResult(ValidationResult::invalid($errors));
+        }
+
+        return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     */
+    private function buildDescriptor(
+        string $fieldName,
+        array $propertySchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+        bool $requiredInSchema,
+    ): FormFieldDescriptor {
+        [$multiple, $cardinality, $itemSchema] = $this->resolveCardinalityAndItemSchema($propertySchema, $storage);
+
+        $fieldType = $storage !== null
+            ? $storage->type
+            : $this->inferFieldType($itemSchema);
+
+        $inputType = $this->mapInputType($fieldType);
+
+        $label = $this->resolveLabel($fieldName, $propertySchema, $instance);
+        $description = $this->resolveDescription($propertySchema, $instance);
+        $required = $requiredInSchema || ($instance !== null && $instance->required);
+        $pattern = $this->resolvePattern($itemSchema, $instance, $storage);
+        $min = $this->resolveNumericBound('minimum', $itemSchema, $instance, $storage);
+        $max = $this->resolveNumericBound('maximum', $itemSchema, $instance, $storage);
+        $enumOptions = $this->resolveEnumOptions($itemSchema, $instance, $storage);
+        $defaultValue = $instance !== null && $instance->defaultValue !== null
+            ? $instance->defaultValue
+            : ($propertySchema['default'] ?? null);
+
+        return new FormFieldDescriptor(
+            name: $fieldName,
+            label: $label,
+            fieldType: $fieldType,
+            inputType: $inputType,
+            required: $required,
+            multiple: $multiple,
+            cardinality: $cardinality,
+            description: $description,
+            pattern: $pattern,
+            min: $min,
+            max: $max,
+            enumOptions: $enumOptions,
+            defaultValue: $defaultValue,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     *
+     * @return array{0: bool, 1: int, 2: array<string, mixed>}
+     */
+    private function resolveCardinalityAndItemSchema(
+        array $propertySchema,
+        ?FieldStorageDefinition $storage,
+    ): array {
+        $isSchemaArrayWrapper = ($propertySchema['type'] ?? null) === 'array'
+            && isset($propertySchema['items'])
+            && is_array($propertySchema['items']);
+
+        if ($storage !== null) {
+            if ($storage->isMultiple()) {
+                /** @var array<string, mixed> $itemSchema */
+                $itemSchema = $isSchemaArrayWrapper ? $propertySchema['items'] : $propertySchema;
+
+                return [true, $storage->cardinality, $itemSchema];
+            }
+
+            return [false, 1, $propertySchema];
+        }
+
+        if ($isSchemaArrayWrapper) {
+            $maxItems = $propertySchema['maxItems'] ?? null;
+            $cardinality = is_int($maxItems) && $maxItems > 1
+                ? $maxItems
+                : FieldStorageDefinition::UNLIMITED_CARDINALITY;
+
+            /** @var array<string, mixed> $itemSchema */
+            $itemSchema = $propertySchema['items'];
+
+            return [true, $cardinality, $itemSchema];
+        }
+
+        return [false, 1, $propertySchema];
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function inferFieldType(array $itemSchema): string
+    {
+        $schemaType = $itemSchema['type'] ?? null;
+
+        if ($schemaType === 'integer') {
+            return 'integer';
+        }
+
+        if ($schemaType === 'number') {
+            return 'float';
+        }
+
+        if ($schemaType === 'boolean') {
+            return 'boolean';
+        }
+
+        if ($schemaType === 'object' || is_array($schemaType)) {
+            return 'json';
+        }
+
+        if ($schemaType === 'string') {
+            if (isset($itemSchema['x-target-entity-type'])) {
+                return 'entity_reference';
+            }
+
+            $format = $itemSchema['format'] ?? null;
+            if ($format === 'date-time') {
+                return 'datetime';
+            }
+
+            if (($itemSchema['pattern'] ?? null) === SlugFieldType::JSON_SCHEMA_PATTERN) {
+                return 'slug';
+            }
+
+            if (is_string($format) && in_array($format, TextFieldType::ALLOWED_FORMATS, true)) {
+                return 'text';
+            }
+
+            $maxLength = $itemSchema['maxLength'] ?? null;
+            if (
+                !array_key_exists('maxLength', $itemSchema)
+                && !array_key_exists('enum', $itemSchema)
+                && !array_key_exists('pattern', $itemSchema)
+            ) {
+                return 'text';
+            }
+
+            if (is_int($maxLength) && $maxLength > 255 && !array_key_exists('enum', $itemSchema) && !array_key_exists('pattern', $itemSchema)) {
+                return 'text';
+            }
+        }
+
+        return 'string';
+    }
+
+    private function mapInputType(string $fieldType): string
+    {
+        return match ($fieldType) {
+            'text' => 'textarea',
+            'integer', 'float' => 'number',
+            'boolean' => 'checkbox',
+            'datetime' => 'datetime-local',
+            'json' => 'json',
+            default => 'text',
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     */
+    private function resolveLabel(
+        string $fieldName,
+        array $propertySchema,
+        ?FieldInstanceDefinition $instance,
+    ): string {
+        if ($instance !== null && trim($instance->label) !== '') {
+            return $instance->label;
+        }
+
+        $title = $propertySchema['title'] ?? null;
+        if (is_string($title) && trim($title) !== '') {
+            return $title;
+        }
+
+        return ucwords(str_replace('_', ' ', $fieldName));
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     */
+    private function resolveDescription(
+        array $propertySchema,
+        ?FieldInstanceDefinition $instance,
+    ): string {
+        if ($instance !== null && $instance->description !== '') {
+            return $instance->description;
+        }
+
+        $description = $propertySchema['description'] ?? null;
+
+        return is_string($description) ? $description : '';
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolvePattern(
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): ?string {
+        $pattern = $itemSchema['pattern']
+            ?? $instance?->constraints['pattern']
+            ?? $storage?->settings['pattern']
+            ?? null;
+
+        return is_string($pattern) && $pattern !== '' ? $pattern : null;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolveNumericBound(
+        string $key,
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): int|float|null {
+        $bound = $itemSchema[$key]
+            ?? $instance?->constraints[$key]
+            ?? $storage?->settings[$key]
+            ?? null;
+
+        return (is_int($bound) || is_float($bound)) ? $bound : null;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     *
+     * @return list<string>
+     */
+    private function resolveEnumOptions(
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): array {
+        $rawEnum = $itemSchema['enum']
+            ?? $instance?->constraints['enum']
+            ?? $storage?->settings['enum']
+            ?? null;
+
+        if (!is_array($rawEnum)) {
+            return [];
+        }
+
+        $options = [];
+        foreach ($rawEnum as $candidate) {
+            if (is_string($candidate)) {
+                $options[] = $candidate;
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     *
+     * @return list<mixed>|null
+     */
+    private function coerceMultiple(
+        FormFieldDescriptor $descriptor,
+        bool $hasInput,
+        mixed $rawValue,
+        array &$errors,
+    ): ?array {
+        if (!$hasInput || $rawValue === null) {
+            return null;
+        }
+
+        if (is_array($rawValue)) {
+            $rawItems = array_values($rawValue);
+        } elseif (is_string($rawValue)) {
+            if (trim($rawValue) === '') {
+                return null;
+            }
+
+            if ($descriptor->fieldType === 'json') {
+                $rawItems = [$rawValue];
+            } else {
+                $parts = preg_split('/\r\n|\r|\n/', $rawValue);
+                $rawItems = is_array($parts) ? $parts : [$rawValue];
+            }
+        } else {
+            $rawItems = [$rawValue];
+        }
+
+        $coercedItems = [];
+        foreach ($rawItems as $index => $rawItem) {
+            if ($rawItem === null || (is_string($rawItem) && trim($rawItem) === '')) {
+                continue;
+            }
+
+            $itemPath = sprintf('/%s/%d', $descriptor->name, $index);
+            $coercedItem = $this->coerceSingleValue($descriptor, $rawItem, $itemPath, $errors);
+            if ($coercedItem !== null) {
+                $coercedItems[] = $coercedItem;
+            }
+        }
+
+        return $coercedItems === [] ? null : $coercedItems;
+    }
+
+    private function isEmptyScalarInput(string $fieldType, mixed $rawValue): bool
+    {
+        if ($rawValue === null) {
+            return true;
+        }
+
+        if (!is_string($rawValue)) {
+            return false;
+        }
+
+        if ($fieldType === 'string' || $fieldType === 'text') {
+            return $rawValue === '';
+        }
+
+        return trim($rawValue) === '';
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceSingleValue(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): mixed {
+        return match ($descriptor->fieldType) {
+            'integer' => $this->coerceInteger($descriptor, $rawValue, $path, $errors),
+            'float' => $this->coerceFloat($descriptor, $rawValue, $path, $errors),
+            'boolean' => $this->coerceBoolean($descriptor, $rawValue, $path, $errors),
+            'datetime' => $this->coerceDateTime($descriptor, $rawValue, $path, $errors),
+            'json' => $this->coerceJson($descriptor, $rawValue, $path, $errors),
+            'slug', 'entity_reference' => $this->coerceTrimmedString($descriptor, $rawValue, $path, $errors),
+            default => $this->coerceString($descriptor, $rawValue, $path, $errors),
+        };
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceInteger(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?int {
+        if (is_int($rawValue)) {
+            return $rawValue;
+        }
+
+        if (is_string($rawValue)) {
+            $trimmed = trim($rawValue);
+            if (preg_match(self::INTEGER_REGEX, $trimmed) === 1) {
+                $parsed = filter_var($trimmed, FILTER_VALIDATE_INT);
+                if ($parsed !== false) {
+                    return $parsed;
+                }
+            }
+        }
+
+        $errors[] = new ValidationError(
+            path: $path,
+            message: sprintf('Field "%s" must be a valid integer.', $descriptor->name),
+            keyword: 'type',
+        );
+
+        return null;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceFloat(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?float {
+        if ((is_int($rawValue) || is_float($rawValue)) && is_finite((float) $rawValue)) {
+            return (float) $rawValue;
+        }
+
+        if (is_string($rawValue)) {
+            $trimmed = trim($rawValue);
+            if (preg_match(self::FLOAT_REGEX, $trimmed) === 1) {
+                $parsed = (float) $trimmed;
+                if (is_finite($parsed)) {
+                    return $parsed;
+                }
+            }
+        }
+
+        $errors[] = new ValidationError(
+            path: $path,
+            message: sprintf('Field "%s" must be a valid number.', $descriptor->name),
+            keyword: 'type',
+        );
+
+        return null;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceBoolean(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?bool {
+        if (is_bool($rawValue)) {
+            return $rawValue;
+        }
+
+        if ($rawValue === 1) {
+            return true;
+        }
+
+        if ($rawValue === 0) {
+            return false;
+        }
+
+        if (is_string($rawValue)) {
+            $normalized = strtolower(trim($rawValue));
+            if (in_array($normalized, self::TRUTHY_STRINGS, true)) {
+                return true;
+            }
+
+            if (in_array($normalized, self::FALSY_STRINGS, true)) {
+                return false;
+            }
+        }
+
+        $errors[] = new ValidationError(
+            path: $path,
+            message: sprintf('Field "%s" must be a valid boolean value.', $descriptor->name),
+            keyword: 'type',
+        );
+
+        return null;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceDateTime(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a datetime string.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        $trimmed = trim($rawValue);
+
+        if (preg_match(self::DATETIME_LOCAL_MINUTE_REGEX, $trimmed) === 1) {
+            return str_replace('t', 'T', $trimmed) . ':00Z';
+        }
+
+        if (preg_match(self::DATETIME_LOCAL_SECOND_REGEX, $trimmed) === 1) {
+            return str_replace('t', 'T', $trimmed) . 'Z';
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private function coerceJson(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?array {
+        if (is_array($rawValue)) {
+            return $rawValue;
+        }
+
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid JSON object or array.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        try {
+            $decoded = json_decode(trim($rawValue), true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" contains invalid JSON: %s.', $descriptor->name, $exception->getMessage()),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        if (!is_array($decoded)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must decode to a JSON object or array.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceTrimmedString(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a string.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        return trim($rawValue);
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceString(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a string.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        return $rawValue;
+    }
+}
