@@ -1,0 +1,735 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AssetController;
+use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Config\ConfigModule;
+use PhrameCms\Core\Contract\AuditLoggerInterface;
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Database\DatabaseModule;
+use PhrameCms\Entity\EntityModule;
+use PhrameCms\Routing\Contract\RouteProviderInterface;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Route;
+use PhrameCms\Routing\RouteCollection;
+use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\RoleRepositoryInterface;
+use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\Role;
+use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
+use PhrameCms\User\UserModule;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamFactoryInterface;
+
+final class AdminHttpKernelIntegrationTest extends TestCase
+{
+    private Kernel $kernel;
+    private HttpKernel $httpKernel;
+    private Psr17Factory $psr17;
+
+    protected function setUp(): void
+    {
+        $this->psr17 = new Psr17Factory();
+        $this->kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+        ]);
+        $this->kernel->boot();
+
+        $httpKernel = $this->kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+        $this->httpKernel = $httpKernel;
+
+        $this->seedUsersAndRoles();
+    }
+
+    public function testAdminModuleMetadataAndContainerWiring(): void
+    {
+        $module = new AdminModule();
+
+        self::assertSame('phrame.admin', $module->name());
+        self::assertSame(
+            ['phrame.routing', 'phrame.user', 'phrame.entity', 'phrame.config'],
+            $module->dependencies(),
+        );
+
+        $container = $this->kernel->container();
+        self::assertInstanceOf(TemplateRendererInterface::class, $container->get(TemplateRendererInterface::class));
+        self::assertInstanceOf(AdminSecurityHeadersMiddleware::class, $container->get(AdminSecurityHeadersMiddleware::class));
+        self::assertInstanceOf(DashboardController::class, $container->get(DashboardController::class));
+    }
+
+    public function testUnauthenticatedDashboardRedirectsToLoginWithSecurityHeaders(): void
+    {
+        $request = $this->psr17->createServerRequest('GET', 'http://localhost/admin');
+        $response = $this->httpKernel->handle($request);
+
+        self::assertSame(302, $response->getStatusCode());
+        self::assertSame('/admin/login', $response->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($response);
+        self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $response->getHeaderLine('Cache-Control'));
+    }
+
+    public function testLoginGetAndInvalidPostDoNotLeakUsernameExistence(): void
+    {
+        // GET /admin/login
+        $getResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
+        );
+
+        self::assertSame(200, $getResponse->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $getResponse->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($getResponse);
+        self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $getResponse->getHeaderLine('Cache-Control'));
+
+        $loginHtml = (string) $getResponse->getBody();
+        self::assertStringContainsString('action="/admin/login"', $loginHtml);
+        self::assertStringContainsString('name="_csrf"', $loginHtml);
+
+        // GET /admin/login with stale cookie clears it
+        $staleResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => 'invalid-stale-token']),
+        );
+        self::assertSame(200, $staleResponse->getStatusCode());
+        self::assertStringContainsString('Max-Age=0', $staleResponse->getHeaderLine('Set-Cookie'));
+        self::assertStringContainsString('Path=/admin', $staleResponse->getHeaderLine('Set-Cookie'));
+
+        // POST /admin/login with nonexistent user
+        $missingUserResp = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withParsedBody([
+                    'username' => 'nobody_here',
+                    'password' => 'wrong-password',
+                ]),
+        );
+
+        // POST /admin/login with existing user and wrong password
+        $wrongPassResp = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'wrong-password',
+                ]),
+        );
+
+        self::assertSame(401, $missingUserResp->getStatusCode());
+        self::assertSame(401, $wrongPassResp->getStatusCode());
+        self::assertSecurityHeadersPresent($wrongPassResp);
+
+        $missingBody = (string) $missingUserResp->getBody();
+        $wrongPassBody = (string) $wrongPassResp->getBody();
+
+        self::assertStringContainsString('Invalid username or password.', $missingBody);
+        self::assertStringContainsString('Invalid username or password.', $wrongPassBody);
+        self::assertSame('', $wrongPassResp->getHeaderLine('Set-Cookie'));
+
+        // XSS payload in username is strictly escaped on re-render
+        $xssResp = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withParsedBody([
+                    'username' => '<script>alert(1)</script>',
+                    'password' => 'bad',
+                ]),
+        );
+        self::assertSame(401, $xssResp->getStatusCode());
+        $xssBody = (string) $xssResp->getBody();
+        self::assertStringNotContainsString('<script>alert(1)</script>', $xssBody);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $xssBody);
+    }
+
+    public function testFullLoginDashboardAndLogoutLifecycle(): void
+    {
+        $this->seedContentAndAuditActivity();
+
+        // 1. Login via POST /admin/login (form-urlencoded stream body fallback)
+        $loginRequest = $this->psr17
+            ->createServerRequest('POST', 'https://example.test/admin/login')
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($this->psr17->createStream(http_build_query([
+                'username' => 'admin',
+                'password' => 'super-secret-password',
+            ])));
+
+        $loginResponse = $this->httpKernel->handle($loginRequest);
+
+        self::assertSame(302, $loginResponse->getStatusCode());
+        self::assertSame('/admin', $loginResponse->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($loginResponse);
+
+        $setCookie = $loginResponse->getHeaderLine('Set-Cookie');
+        self::assertStringContainsString('phrame_session=', $setCookie);
+        self::assertStringContainsString('Max-Age=28800', $setCookie);
+        self::assertStringContainsString('HttpOnly', $setCookie);
+        self::assertStringContainsString('SameSite=Lax', $setCookie);
+        self::assertStringContainsString('Path=/admin', $setCookie);
+        self::assertStringContainsString('Secure', $setCookie);
+
+        $sessionToken = self::extractCookieValue($setCookie, SessionCookie::DEFAULT_NAME);
+        self::assertNotSame('', $sessionToken);
+
+        // 2. GET /admin/login while already authenticated redirects to /admin
+        $alreadyLoggedIn = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'https://example.test/admin/login')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+        self::assertSame(302, $alreadyLoggedIn->getStatusCode());
+        self::assertSame('/admin', $alreadyLoggedIn->getHeaderLine('Location'));
+
+        // 3. GET /admin renders HTML 200 with CSP, full sidebar, escaped live OperationBus data
+        $dashboardResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'https://example.test/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+
+        self::assertSame(200, $dashboardResponse->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $dashboardResponse->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($dashboardResponse);
+        self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $dashboardResponse->getHeaderLine('Cache-Control'));
+
+        $dashboardHtml = (string) $dashboardResponse->getBody();
+
+        // Sidebar items visible to super-admin
+        self::assertStringContainsString('href="/admin"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/content"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/schema"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/config"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/users"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/roles"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/agent-tokens"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/audit"', $dashboardHtml);
+
+        // Live OperationBus content model & queue & auto-escaped XSS title
+        self::assertStringContainsString('<p class="kpi-label">Entity Types</p>', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Entity Types<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Bundles<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Drafts<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
+        self::assertMatchesRegularExpression('/In Review<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Recent AI Agent Actions<\/p>\s*<p class="kpi-value">3<\/p>/', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Denied RBAC Attempts<\/p>\s*<p class="kpi-value">2<\/p>/', $dashboardHtml);
+
+        self::assertStringContainsString('Article', $dashboardHtml);
+        self::assertStringContainsString('content.article', $dashboardHtml);
+        self::assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $dashboardHtml);
+        self::assertStringNotContainsString('<script>alert("xss")</script>', $dashboardHtml);
+        self::assertStringContainsString('Review Ready Post', $dashboardHtml);
+
+        // Live AI Agent activity and denied RBAC attempts (both static and bundle-scoped execution-stage denials)
+        self::assertStringContainsString('agent_writer', $dashboardHtml);
+        self::assertStringContainsString('AI Agent', $dashboardHtml);
+        self::assertStringContainsString('config.delete', $dashboardHtml);
+        self::assertStringContainsString('entity.transition', $dashboardHtml);
+        self::assertStringContainsString('entity.content.article.publish', $dashboardHtml);
+        self::assertStringContainsString('Missing required permissions', $dashboardHtml);
+
+        $csrfToken = self::extractHiddenCsrfToken($dashboardHtml);
+        self::assertNotSame('', $csrfToken);
+
+        // 4. POST /admin/logout without _csrf -> 403
+        $missingCsrfLogout = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/logout')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+        self::assertSame(403, $missingCsrfLogout->getStatusCode());
+        self::assertSecurityHeadersPresent($missingCsrfLogout);
+
+        // 5. POST /admin/logout with invalid _csrf -> 403
+        $invalidCsrfLogout = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/logout')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken])
+                ->withParsedBody(['_csrf' => 'wrong-csrf-token']),
+        );
+        self::assertSame(403, $invalidCsrfLogout->getStatusCode());
+
+        // 6. POST /admin/logout with valid _csrf -> 302, clears cookie, revokes session
+        $logoutResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/logout')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken])
+                ->withParsedBody(['_csrf' => $csrfToken]),
+        );
+
+        self::assertSame(302, $logoutResponse->getStatusCode());
+        self::assertSame('/admin/login', $logoutResponse->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($logoutResponse);
+
+        $clearCookie = $logoutResponse->getHeaderLine('Set-Cookie');
+        self::assertStringContainsString('phrame_session=;', $clearCookie);
+        self::assertStringContainsString('Max-Age=0', $clearCookie);
+        self::assertStringContainsString('Path=/admin', $clearCookie);
+        self::assertStringContainsString('HttpOnly', $clearCookie);
+        self::assertStringContainsString('SameSite=Lax', $clearCookie);
+
+        // 7. Reusing revoked session cookie on GET /admin redirects back to /admin/login
+        $afterLogout = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'https://example.test/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+        self::assertSame(302, $afterLogout->getStatusCode());
+        self::assertSame('/admin/login', $afterLogout->getHeaderLine('Location'));
+        self::assertStringContainsString('Path=/admin', $afterLogout->getHeaderLine('Set-Cookie'));
+    }
+
+    public function testHttpLoginOmitsSecureCookieFlag(): void
+    {
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        );
+
+        self::assertSame(302, $response->getStatusCode());
+        $setCookie = $response->getHeaderLine('Set-Cookie');
+        self::assertStringContainsString('HttpOnly; SameSite=Lax; Path=/admin', $setCookie);
+        self::assertStringNotContainsString('; Secure', $setCookie);
+    }
+
+    public function testDashboardGracefullyDegradesWidgetsAndFiltersSidebarForLimitedRole(): void
+    {
+        $this->seedContentAndAuditActivity();
+
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+        // User with ONLY schema.read (no entity.content.article.read, no audit.read, no user.read, etc.)
+        $schemaOnlySession = $authenticator->loginWithPassword('schema_viewer', 'viewer-password');
+
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $schemaOnlySession->plaintextToken]),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+
+        // Sidebar includes Dashboard, Content, Schema Builder, and omits Audit Log / Users / Roles / Config / Agent Tokens
+        self::assertStringContainsString('href="/admin"', $html);
+        self::assertStringContainsString('href="/admin/content"', $html);
+        self::assertStringContainsString('href="/admin/schema"', $html);
+        self::assertStringNotContainsString('href="/admin/audit"', $html);
+        self::assertStringNotContainsString('href="/admin/users"', $html);
+        self::assertStringNotContainsString('href="/admin/roles"', $html);
+        self::assertStringNotContainsString('href="/admin/agent-tokens"', $html);
+        self::assertStringNotContainsString('href="/admin/config"', $html);
+
+        // Schema widget works; Queue and Audit widgets gracefully degrade
+        self::assertStringContainsString('Article', $html);
+        self::assertStringContainsString('Editorial queue is unavailable', $html);
+        self::assertStringContainsString('Audit activity is unavailable', $html);
+
+        // User with ZERO permissions at all still renders 200 with all widgets degraded
+        $noPermSession = $authenticator->loginWithPassword('basic_user', 'basic-password');
+        $basicResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $noPermSession->plaintextToken]),
+        );
+
+        self::assertSame(200, $basicResponse->getStatusCode());
+        $basicHtml = (string) $basicResponse->getBody();
+        self::assertStringContainsString('Content model summary is unavailable', $basicHtml);
+        self::assertStringContainsString('Editorial queue is unavailable', $basicHtml);
+        self::assertStringContainsString('Audit activity is unavailable', $basicHtml);
+        self::assertStringNotContainsString('href="/admin/content"', $basicHtml);
+    }
+
+    public function testStaticAssetsServeAllowedFilesAndBlockTraversal(): void
+    {
+        // admin.css
+        $cssResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'),
+        );
+
+        self::assertSame(200, $cssResponse->getStatusCode());
+        self::assertSame('text/css; charset=utf-8', $cssResponse->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $cssResponse->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($cssResponse);
+
+        $css = (string) $cssResponse->getBody();
+        self::assertStringContainsString(':root', $css);
+        self::assertStringContainsString('--admin-primary', $css);
+        self::assertStringNotContainsString('https://', $css);
+        self::assertStringNotContainsString('http://', $css);
+        self::assertStringNotContainsString('@import', $css);
+
+        // admin.js
+        $jsResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.js'),
+        );
+
+        self::assertSame(200, $jsResponse->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $jsResponse->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $jsResponse->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($jsResponse);
+
+        $js = (string) $jsResponse->getBody();
+        self::assertStringContainsString('data-copy-target', $js);
+        self::assertStringContainsString('data-repeater-add', $js);
+        self::assertStringContainsString('data-confirm', $js);
+        self::assertStringNotContainsString('eval(', $js);
+
+        // Raw path traversal -> 404
+        $traversalRaw = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/../composer.json'),
+        );
+        self::assertSame(404, $traversalRaw->getStatusCode());
+
+        // URL-encoded path traversal (decoded by Router into ../composer.json) -> 404
+        $traversalEncoded = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/%2e%2e%2fcomposer.json'),
+        );
+        self::assertSame(404, $traversalEncoded->getStatusCode());
+        self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $traversalEncoded->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($traversalEncoded);
+
+        // Unknown file -> 404
+        $unknown = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/secret.env'),
+        );
+        self::assertSame(404, $unknown->getStatusCode());
+        self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $unknown->getHeaderLine('Cache-Control'));
+    }
+
+    public function testAssetControllerHandlesMissingDirectoryGracefully(): void
+    {
+        $controller = new AssetController(
+            responseFactory: $this->psr17,
+            streamFactory: $this->psr17,
+            assetsDirectory: '/nonexistent/phrame/assets',
+        );
+
+        $request = $this->psr17
+            ->createServerRequest('GET', 'http://localhost/admin/assets/admin.css')
+            ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['file' => 'admin.css']);
+
+        $response = $controller->serve($request);
+        self::assertSame(404, $response->getStatusCode());
+    }
+
+    public function testAdminResponderRendersErrorPage(): void
+    {
+        $responder = $this->kernel->container()->get(AdminResponder::class);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+
+        $unauthRequest = $this->psr17->createServerRequest('GET', 'http://localhost/admin/unknown');
+        $unauthError = $responder->error($unauthRequest, 404, 'Not Found', 'Page does not exist.');
+
+        self::assertSame(404, $unauthError->getStatusCode());
+        self::assertStringContainsString('404 — Not Found', (string) $unauthError->getBody());
+        self::assertStringContainsString('/admin/login', (string) $unauthError->getBody());
+
+        $authRequest = $unauthRequest->withAttribute(
+            'phrame.actor',
+            new AuthenticatedActor(id: 'user_admin', type: ActorType::Human),
+        );
+        $authError = $responder->error($authRequest, 403, 'Forbidden', 'Insufficient permissions.');
+
+        self::assertSame(403, $authError->getStatusCode());
+        self::assertStringContainsString('/admin', (string) $authError->getBody());
+        self::assertStringContainsString('Back to Dashboard', (string) $authError->getBody());
+    }
+
+    public function testDashboardControllerRequiresAuthenticatedActorAttribute(): void
+    {
+        $controller = $this->kernel->container()->get(DashboardController::class);
+        self::assertInstanceOf(DashboardController::class, $controller);
+
+        $this->expectException(\PhrameCms\Admin\Exception\AdminException::class);
+        $this->expectExceptionMessage('Authenticated actor is required');
+
+        $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin'));
+    }
+
+    public function testNonAdminRoutesDoNotReceiveAdminSecurityHeaders(): void
+    {
+        $customKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            new class implements \PhrameCms\Core\Contract\ModuleInterface {
+                public function name(): string
+                {
+                    return 'test.public';
+                }
+
+                public function dependencies(): array
+                {
+                    return [RoutingModule::NAME];
+                }
+
+                public function register(\PhrameCms\Core\Contract\ContainerBuilderInterface $builder): void
+                {
+                    $builder->singleton(
+                        'test.public.routes',
+                        static fn(\Psr\Container\ContainerInterface $container): RouteProviderInterface => new class ($container) implements RouteProviderInterface {
+                            public function __construct(private readonly \Psr\Container\ContainerInterface $container) {}
+
+                            public function registerRoutes(RouteCollection $routes): void
+                            {
+                                $routes->add(new Route(
+                                    name: 'test.health',
+                                    methods: ['GET'],
+                                    path: '/health',
+                                    handler: function (ServerRequestInterface $request): ResponseInterface {
+                                        $rf = $this->container->get(ResponseFactoryInterface::class);
+                                        $sf = $this->container->get(StreamFactoryInterface::class);
+                                        assert($rf instanceof ResponseFactoryInterface);
+                                        assert($sf instanceof StreamFactoryInterface);
+
+                                        return $rf->createResponse(200)->withBody($sf->createStream('ok'));
+                                    },
+                                    meta: ['public' => true],
+                                ));
+                            }
+                        },
+                        [RouteProviderInterface::SERVICE_TAG],
+                    );
+                }
+
+                public function boot(\Psr\Container\ContainerInterface $container): void {}
+            },
+        ]);
+        $customKernel->boot();
+
+        $httpKernel = $customKernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+
+        $response = $httpKernel->handle($this->psr17->createServerRequest('GET', 'http://localhost/health'));
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('ok', (string) $response->getBody());
+        self::assertFalse($response->hasHeader('Content-Security-Policy'));
+    }
+
+    private function seedUsersAndRoles(): void
+    {
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_schema_viewer', name: 'schema_viewer', label: 'Schema Viewer', permissions: ['schema.read']));
+        $roles->save(new Role(id: 'role_basic', name: 'basic', label: 'Basic', permissions: []));
+
+        $now = new DateTimeImmutable('2026-11-24T12:00:00Z', new DateTimeZone('UTC'));
+
+        $users->save(new User(
+            id: 'user_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            active: true,
+            roleIds: ['role_admin'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('super-secret-password', PASSWORD_ARGON2ID),
+        ));
+
+        $users->save(new User(
+            id: 'user_schema_viewer',
+            username: 'schema_viewer',
+            email: 'viewer@example.test',
+            active: true,
+            roleIds: ['role_schema_viewer'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('viewer-password', PASSWORD_ARGON2ID),
+        ));
+
+        $users->save(new User(
+            id: 'user_basic',
+            username: 'basic_user',
+            email: 'basic@example.test',
+            active: true,
+            roleIds: ['role_basic'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('basic-password', PASSWORD_ARGON2ID),
+        ));
+    }
+
+    private function seedContentAndAuditActivity(): void
+    {
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        self::assertInstanceOf(AuditLoggerInterface::class, $this->kernel->container()->get(AuditLoggerInterface::class));
+
+        $adminActor = new AuthenticatedActor(
+            id: 'user_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'seed-1');
+
+        $bus->execute(new OperationRequest('entity_type.create', [
+            'id' => 'content',
+            'label' => 'Content',
+        ], $adminCtx));
+
+        $bus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+        ], $adminCtx));
+
+        $bus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => 1,
+        ], $adminCtx));
+
+        $bus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'required' => true,
+        ], $adminCtx));
+
+        // AI Agent creates a draft article (with XSS payload to verify auto-escaping)
+        $agentActor = new AuthenticatedActor(
+            id: 'agent_writer',
+            type: ActorType::Agent,
+            scopes: ['entity.content.article.create', 'entity.content.article.read'],
+            onBehalfOf: 'user_admin',
+        );
+        $agentCtx = new ExecutionContext(actor: $agentActor, correlationId: 'agent-1');
+
+        $agentDraft = $bus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'state' => 'draft',
+            'fields' => [
+                'title' => '<script>alert("xss")</script>',
+            ],
+        ], $agentCtx));
+
+        $agentDraftData = $agentDraft->data['entity'] ?? null;
+        self::assertIsArray($agentDraftData);
+        $agentDraftId = $agentDraftData['id'] ?? null;
+        self::assertIsString($agentDraftId);
+
+        // Agent attempts bundle-scoped publish transition without entity.content.article.publish
+        // -> recorded in audit log with stage=execution and exception=AuthorizationException
+        try {
+            $bus->execute(new OperationRequest('entity.transition', [
+                'id' => $agentDraftId,
+                'state' => 'published',
+            ], $agentCtx));
+            self::fail('Expected AuthorizationException for forbidden bundle-scoped entity.transition.');
+        } catch (AuthorizationException) {
+            // Expected — recorded by OperationBus
+        }
+
+        // Human creates an in_review article
+        $created = $bus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'state' => 'draft',
+            'fields' => [
+                'title' => 'Review Ready Post',
+            ],
+        ], $adminCtx));
+
+        $entityData = $created->data['entity'] ?? null;
+        self::assertIsArray($entityData);
+        $entityId = $entityData['id'] ?? null;
+        self::assertIsString($entityId);
+
+        $bus->execute(new OperationRequest('entity.transition', [
+            'id' => $entityId,
+            'state' => 'in_review',
+        ], $adminCtx));
+
+        // Agent attempts a forbidden operation -> recorded in immutable audit log as denied RBAC attempt
+        try {
+            $bus->execute(new OperationRequest('config.delete', [
+                'name' => 'site.settings',
+            ], $agentCtx));
+            self::fail('Expected AuthorizationException for forbidden agent operation.');
+        } catch (AuthorizationException) {
+            // Expected — recorded by OperationBus
+        }
+    }
+
+    private static function assertSecurityHeadersPresent(ResponseInterface $response): void
+    {
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+            $response->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_FRAME_OPTIONS,
+            $response->getHeaderLine('X-Frame-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_CONTENT_TYPE_OPTIONS,
+            $response->getHeaderLine('X-Content-Type-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::REFERRER_POLICY,
+            $response->getHeaderLine('Referrer-Policy'),
+        );
+    }
+
+    private static function extractCookieValue(string $setCookieHeader, string $cookieName): string
+    {
+        $pattern = sprintf('/\b%s=([^;]+)/', preg_quote($cookieName, '/'));
+        if (preg_match($pattern, $setCookieHeader, $matches) !== 1) {
+            return '';
+        }
+
+        return $matches[1];
+    }
+
+    private static function extractHiddenCsrfToken(string $html): string
+    {
+        if (preg_match('/name="_csrf"\s+value="([^"]+)"/', $html, $matches) !== 1) {
+            return '';
+        }
+
+        return $matches[1];
+    }
+}

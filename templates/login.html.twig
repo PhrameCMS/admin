@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ page_title }} — PhrameCMS Admin</title>
+    <link rel="stylesheet" href="/admin/assets/admin.css">
+    <script src="/admin/assets/admin.js" defer></script>
+</head>
+<body>
+    <main class="auth-page">
+        <section class="card auth-card" aria-labelledby="login-heading">
+            <div class="auth-header">
+                <h1 id="login-heading" class="auth-title">PhrameCMS Admin</h1>
+                <p class="auth-subtitle">Sign in with your administrator account.</p>
+            </div>
+
+            {% if error is not null %}
+                <div class="alert alert-error" role="alert">{{ error }}</div>
+            {% endif %}
+
+            <form class="form-stack" method="post" action="/admin/login">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="login-username">Username</label>
+                    <input
+                        class="form-input"
+                        id="login-username"
+                        name="username"
+                        type="text"
+                        value="{{ username }}"
+                        autocomplete="username"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="login-password">Password</label>
+                    <input
+                        class="form-input"
+                        id="login-password"
+                        name="password"
+                        type="password"
+                        autocomplete="current-password"
+                        required
+                    >
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Sign in</button>
+                </div>
+            </form>
+        </section>
+    </main>
+</body>
+</html>

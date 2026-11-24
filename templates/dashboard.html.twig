@@ -1,0 +1,199 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <section class="kpi-grid" aria-label="Overview metrics">
+        <div class="kpi-card">
+            <p class="kpi-label">Entity Types</p>
+            <p class="kpi-value">{{ schema.permitted ? schema.entity_type_count : '—' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Bundles</p>
+            <p class="kpi-value">{{ schema.permitted ? schema.bundle_count : '—' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Drafts</p>
+            <p class="kpi-value">{{ queue.permitted ? queue.draft_count : '—' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">In Review</p>
+            <p class="kpi-value">{{ queue.permitted ? queue.in_review_count : '—' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Recent AI Agent Actions</p>
+            <p class="kpi-value">{{ audit.permitted ? audit.agent_count : '—' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Denied RBAC Attempts</p>
+            <p class="kpi-value">{{ audit.permitted ? audit.denied_count : '—' }}</p>
+        </div>
+    </section>
+
+    <div class="dashboard-grid">
+        <section class="card" aria-labelledby="content-model-heading">
+            <div class="card-header">
+                <h2 id="content-model-heading" class="card-title">Content Model</h2>
+            </div>
+
+            {% if not schema.permitted %}
+                <div class="alert alert-info">
+                    Content model summary is unavailable for your current permissions (requires <code>schema.read</code>).
+                </div>
+            {% elseif schema.bundles is empty %}
+                <p class="muted-text">No content bundles defined yet.</p>
+            {% else %}
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Entity Type</th>
+                                <th>Bundle</th>
+                                <th>Fields</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for bundle in schema.bundles %}
+                                <tr>
+                                    <td><code>{{ bundle.entity_type }}</code></td>
+                                    <td>
+                                        <a href="/admin/content/{{ bundle.entity_type }}/{{ bundle.bundle }}">
+                                            {{ bundle.title }}
+                                        </a>
+                                    </td>
+                                    <td>{{ bundle.field_count }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="card" aria-labelledby="editorial-queue-heading">
+            <div class="card-header">
+                <h2 id="editorial-queue-heading" class="card-title">Drafts &amp; In-Review Queue</h2>
+            </div>
+
+            {% if not queue.permitted %}
+                <div class="alert alert-info">
+                    Editorial queue is unavailable for your current permissions.
+                </div>
+            {% else %}
+                {% if queue.skipped_bundles > 0 %}
+                    <div class="alert alert-warning">
+                        Some bundles ({{ queue.skipped_bundles }}) are hidden because your role lacks read permission.
+                    </div>
+                {% endif %}
+                {% if queue.items is empty %}
+                    <p class="muted-text">No drafts or items awaiting review.</p>
+                {% else %}
+                    <div class="table-wrap">
+                        <table class="admin-table">
+                            <thead>
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Bundle</th>
+                                    <th>State</th>
+                                    <th>Updated</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for item in queue.items %}
+                                    <tr>
+                                        <td>{{ item.title }}</td>
+                                        <td><code>{{ item.entity_type }}.{{ item.bundle }}</code></td>
+                                        <td>
+                                            <span class="badge badge-{{ item.state }}">{{ item.state }}</span>
+                                        </td>
+                                        <td>{{ item.updated_at }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endif %}
+            {% endif %}
+        </section>
+    </div>
+
+    <section class="card" aria-labelledby="ai-audit-heading">
+        <div class="card-header">
+            <h2 id="ai-audit-heading" class="card-title">Recent AI Agent Activity &amp; Denied RBAC Attempts</h2>
+        </div>
+
+        {% if not audit.permitted %}
+            <div class="alert alert-info">
+                Audit activity is unavailable for your current permissions (requires <code>audit.read</code>).
+            </div>
+        {% else %}
+            <div class="dashboard-grid">
+                <div>
+                    <h3 class="card-title">AI Agent Activity</h3>
+                    {% if audit.agent_activity is empty %}
+                        <p class="muted-text">No recent AI Agent operations recorded.</p>
+                    {% else %}
+                        <div class="table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Actor</th>
+                                        <th>Operation</th>
+                                        <th>Target</th>
+                                        <th>Outcome</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for record in audit.agent_activity %}
+                                        <tr>
+                                            <td>
+                                                <span class="badge badge-actor-agent">AI Agent</span>
+                                                <code>{{ record.actor_id }}</code>
+                                            </td>
+                                            <td><code>{{ record.operation }}</code></td>
+                                            <td>{{ record.target ?? '—' }}</td>
+                                            <td>
+                                                <span class="badge {{ record.success ? 'badge-success' : 'badge-denied' }}">
+                                                    {{ record.success ? 'Allowed' : 'Denied' }}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% endif %}
+                </div>
+
+                <div>
+                    <h3 class="card-title">Denied RBAC Attempts</h3>
+                    {% if audit.denied_attempts is empty %}
+                        <p class="muted-text">No denied RBAC attempts in recent audit logs.</p>
+                    {% else %}
+                        <div class="table-wrap">
+                            <table class="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Actor</th>
+                                        <th>Operation</th>
+                                        <th>Reason</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for record in audit.denied_attempts %}
+                                        <tr>
+                                            <td>
+                                                <span class="badge badge-actor-{{ record.actor_type }}">{{ record.actor_type|capitalize }}</span>
+                                                <code>{{ record.actor_id }}</code>
+                                            </td>
+                                            <td><code>{{ record.operation }}</code></td>
+                                            <td>{{ record.error ?? 'Authorization denied' }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

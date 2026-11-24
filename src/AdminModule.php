@@ -1,0 +1,220 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin;
+
+use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AssetController;
+use PhrameCms\Admin\Http\AuthController;
+use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Navigation\AdminMenuBuilder;
+use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
+use PhrameCms\Admin\Routing\AdminRouteProvider;
+use PhrameCms\Config\ConfigModule;
+use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
+use PhrameCms\Core\Contract\TaggedContainerInterface;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Entity\EntityModule;
+use PhrameCms\Routing\Contract\RouteProviderInterface;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Http\SessionAuthMiddleware;
+use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Security\SessionManager;
+use PhrameCms\User\UserModule;
+use Psr\Container\ContainerInterface;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\StreamFactoryInterface;
+
+final readonly class AdminModule implements ModuleInterface
+{
+    public const string NAME = 'phrame.admin';
+    public const string SESSION_AUTH_MIDDLEWARE_SERVICE = 'phrame.admin.session_auth_middleware';
+
+    public function __construct(
+        private ?string $templatesDir = null,
+        private ?string $cacheDir = null,
+        private ?string $assetsDir = null,
+        private bool $debug = false,
+        private ?bool $secureCookie = null,
+        private int $sessionTtlSeconds = SessionManager::DEFAULT_TTL_SECONDS,
+    ) {}
+
+    public function name(): string
+    {
+        return self::NAME;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function dependencies(): array
+    {
+        return [
+            RoutingModule::NAME,
+            UserModule::NAME,
+            EntityModule::NAME,
+            ConfigModule::NAME,
+        ];
+    }
+
+    public function register(ContainerBuilderInterface $builder): void
+    {
+        $templatesDir = $this->templatesDir;
+        $cacheDir = $this->cacheDir;
+        $assetsDir = $this->assetsDir;
+        $debug = $this->debug;
+        $secureCookie = $this->secureCookie;
+        $sessionTtlSeconds = $this->sessionTtlSeconds;
+
+        $builder->singleton(
+            TwigTemplateRenderer::class,
+            static fn(): TwigTemplateRenderer => new TwigTemplateRenderer(
+                templatePaths: $templatesDir,
+                cacheDir: $cacheDir,
+                debug: $debug,
+            ),
+        );
+        $builder->alias(TemplateRendererInterface::class, TwigTemplateRenderer::class);
+
+        $builder->singleton(
+            SchemaFormMapper::class,
+            static fn(): SchemaFormMapper => new SchemaFormMapper(),
+        );
+
+        $builder->singleton(
+            AdminSecurityHeadersMiddleware::class,
+            static fn(): AdminSecurityHeadersMiddleware => new AdminSecurityHeadersMiddleware(),
+        );
+        $builder->tag(AdminSecurityHeadersMiddleware::class, HttpKernel::MIDDLEWARE_TAG, priority: 200);
+
+        $builder->singleton(
+            self::SESSION_AUTH_MIDDLEWARE_SERVICE,
+            static fn(ContainerInterface $container): SessionAuthMiddleware => new SessionAuthMiddleware(
+                authenticator: self::resolveTyped($container, SessionAuthenticatorInterface::class),
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                loginPath: AuthController::DEFAULT_LOGIN_PATH,
+                cookieName: SessionCookie::DEFAULT_NAME,
+                cookiePath: AuthController::DEFAULT_COOKIE_PATH,
+                secureCookie: $secureCookie,
+            ),
+        );
+
+        $builder->singleton(
+            CoreAdminMenuProvider::class,
+            static fn(): CoreAdminMenuProvider => new CoreAdminMenuProvider(),
+            [AdminMenuProviderInterface::SERVICE_TAG],
+        );
+
+        $builder->singleton(
+            AdminMenuBuilder::class,
+            static function (ContainerInterface $container): AdminMenuBuilder {
+                $providers = [];
+
+                if ($container instanceof TaggedContainerInterface) {
+                    foreach ($container->tagged(AdminMenuProviderInterface::SERVICE_TAG) as $provider) {
+                        if (!$provider instanceof AdminMenuProviderInterface) {
+                            throw new AdminException(sprintf(
+                                'Service tagged "%s" must implement %s, got %s.',
+                                AdminMenuProviderInterface::SERVICE_TAG,
+                                AdminMenuProviderInterface::class,
+                                get_debug_type($provider),
+                            ));
+                        }
+
+                        $providers[] = $provider;
+                    }
+                }
+
+                return new AdminMenuBuilder(
+                    providers: $providers,
+                    policyEnforcer: self::resolveTyped($container, PolicyEnforcerInterface::class),
+                );
+            },
+        );
+
+        $builder->singleton(
+            AdminResponder::class,
+            static fn(ContainerInterface $container): AdminResponder => new AdminResponder(
+                renderer: self::resolveTyped($container, TemplateRendererInterface::class),
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                menuBuilder: self::resolveTyped($container, AdminMenuBuilder::class),
+            ),
+        );
+
+        $builder->singleton(
+            AssetController::class,
+            static fn(ContainerInterface $container): AssetController => new AssetController(
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                assetsDirectory: $assetsDir,
+            ),
+        );
+
+        $builder->singleton(
+            AuthController::class,
+            static fn(ContainerInterface $container): AuthController => new AuthController(
+                authenticator: self::resolveTyped($container, SessionAuthenticatorInterface::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                sessionTtlSeconds: $sessionTtlSeconds,
+                cookieName: SessionCookie::DEFAULT_NAME,
+                cookiePath: AuthController::DEFAULT_COOKIE_PATH,
+                secureCookie: $secureCookie,
+            ),
+        );
+
+        $builder->singleton(
+            DashboardController::class,
+            static fn(ContainerInterface $container): DashboardController => new DashboardController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+            ),
+        );
+
+        $builder->singleton(
+            AdminRouteProvider::class,
+            static fn(ContainerInterface $container): AdminRouteProvider => new AdminRouteProvider(
+                container: $container,
+                sessionAuthMiddlewareId: self::SESSION_AUTH_MIDDLEWARE_SERVICE,
+            ),
+            [RouteProviderInterface::SERVICE_TAG],
+        );
+    }
+
+    public function boot(ContainerInterface $container): void {}
+
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $type
+     *
+     * @return T
+     */
+    private static function resolveTyped(ContainerInterface $container, string $type): object
+    {
+        $service = $container->get($type);
+
+        if (!$service instanceof $type) {
+            throw new AdminException(sprintf(
+                'Service "%s" must be an instance of %s, got %s.',
+                $type,
+                $type,
+                get_debug_type($service),
+            ));
+        }
+
+        return $service;
+    }
+}

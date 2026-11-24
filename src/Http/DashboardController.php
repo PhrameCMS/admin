@@ -1,0 +1,411 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Http;
+
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\OperationNotFoundException;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\User\Http\BearerAuthMiddleware;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+
+final readonly class DashboardController
+{
+    private const int QUEUE_LIMIT_PER_BUNDLE = 5;
+    private const int QUEUE_MAX_ITEMS = 10;
+    private const int AUDIT_FETCH_LIMIT = 25;
+    private const int AUDIT_DISPLAY_LIMIT = 10;
+
+    public function __construct(
+        private OperationBus $operationBus,
+        private AdminResponder $responder,
+    ) {}
+
+    public function index(ServerRequestInterface $request): ResponseInterface
+    {
+        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
+        if (!$actorAttr instanceof ActorInterface) {
+            throw new AdminException('Authenticated actor is required to render the admin dashboard.');
+        }
+
+        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
+        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
+            ? $correlationAttr
+            : 'admin-dashboard';
+
+        $context = new ExecutionContext(
+            actor: $actorAttr,
+            correlationId: $correlationId,
+        );
+
+        $schemaSummary = $this->loadSchemaSummary($context);
+        $queueSummary = $this->loadQueueSummary($context, $schemaSummary);
+        $auditSummary = $this->loadAuditSummary($context);
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: [
+                'schema' => $schemaSummary,
+                'queue' => $queueSummary,
+                'audit' => $auditSummary,
+            ],
+        );
+    }
+
+    /**
+     * @return array{
+     *     permitted: bool,
+     *     entity_type_count: int,
+     *     bundle_count: int,
+     *     bundles: list<array{
+     *         entity_type: string,
+     *         bundle: string,
+     *         title: string,
+     *         field_count: int,
+     *     }>,
+     * }
+     */
+    private function loadSchemaSummary(ExecutionContext $context): array
+    {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.schema',
+                input: [],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return [
+                'permitted' => false,
+                'entity_type_count' => 0,
+                'bundle_count' => 0,
+                'bundles' => [],
+            ];
+        }
+
+        $rawSchemas = $result->data['schemas'] ?? [];
+        if (!is_array($rawSchemas)) {
+            $rawSchemas = [];
+        }
+
+        $bundles = [];
+        $entityTypes = [];
+
+        foreach ($rawSchemas as $entityType => $bundleMap) {
+            if (!is_string($entityType) || !is_array($bundleMap)) {
+                continue;
+            }
+
+            $entityTypes[$entityType] = true;
+
+            foreach ($bundleMap as $bundleId => $compiledSchema) {
+                if (!is_string($bundleId) || !is_array($compiledSchema)) {
+                    continue;
+                }
+
+                $title = is_string($compiledSchema['title'] ?? null) && $compiledSchema['title'] !== ''
+                    ? $compiledSchema['title']
+                    : $bundleId;
+
+                $properties = is_array($compiledSchema['properties'] ?? null)
+                    ? $compiledSchema['properties']
+                    : [];
+
+                $bundles[] = [
+                    'entity_type' => $entityType,
+                    'bundle' => $bundleId,
+                    'title' => $title,
+                    'field_count' => count($properties),
+                ];
+            }
+        }
+
+        return [
+            'permitted' => true,
+            'entity_type_count' => count($entityTypes),
+            'bundle_count' => count($bundles),
+            'bundles' => $bundles,
+        ];
+    }
+
+    /**
+     * @param array{
+     *     permitted: bool,
+     *     entity_type_count: int,
+     *     bundle_count: int,
+     *     bundles: list<array{
+     *         entity_type: string,
+     *         bundle: string,
+     *         title: string,
+     *         field_count: int,
+     *     }>,
+     * } $schemaSummary
+     *
+     * @return array{
+     *     permitted: bool,
+     *     draft_count: int,
+     *     in_review_count: int,
+     *     skipped_bundles: int,
+     *     items: list<array{
+     *         id: string,
+     *         entity_type: string,
+     *         bundle: string,
+     *         state: string,
+     *         title: string,
+     *         updated_at: string,
+     *         updated_by: string,
+     *     }>,
+     * }
+     */
+    private function loadQueueSummary(ExecutionContext $context, array $schemaSummary): array
+    {
+        if (!$schemaSummary['permitted']) {
+            return [
+                'permitted' => false,
+                'draft_count' => 0,
+                'in_review_count' => 0,
+                'skipped_bundles' => 0,
+                'items' => [],
+            ];
+        }
+
+        $draftCount = 0;
+        $inReviewCount = 0;
+        $readableBundles = 0;
+        $skippedBundles = 0;
+        $items = [];
+
+        foreach ($schemaSummary['bundles'] as $bundleInfo) {
+            $entityType = $bundleInfo['entity_type'];
+            $bundle = $bundleInfo['bundle'];
+
+            $draftResult = $this->queryEntitiesByState($context, $entityType, $bundle, WorkflowState::Draft);
+            if ($draftResult === null) {
+                ++$skippedBundles;
+                continue;
+            }
+
+            $inReviewResult = $this->queryEntitiesByState($context, $entityType, $bundle, WorkflowState::InReview);
+            if ($inReviewResult === null) {
+                ++$skippedBundles;
+                continue;
+            }
+
+            ++$readableBundles;
+            $draftCount += $draftResult['total'];
+            $inReviewCount += $inReviewResult['total'];
+
+            foreach ([...$draftResult['items'], ...$inReviewResult['items']] as $item) {
+                $items[] = $item;
+            }
+        }
+
+        usort(
+            $items,
+            static fn(array $a, array $b): int => strcmp($b['updated_at'], $a['updated_at'])
+                ?: strcmp($a['id'], $b['id']),
+        );
+
+        $permitted = $schemaSummary['bundles'] === [] || $readableBundles > 0;
+
+        return [
+            'permitted' => $permitted,
+            'draft_count' => $draftCount,
+            'in_review_count' => $inReviewCount,
+            'skipped_bundles' => $skippedBundles,
+            'items' => array_slice($items, 0, self::QUEUE_MAX_ITEMS),
+        ];
+    }
+
+    /**
+     * @return array{
+     *     total: int,
+     *     items: list<array{
+     *         id: string,
+     *         entity_type: string,
+     *         bundle: string,
+     *         state: string,
+     *         title: string,
+     *         updated_at: string,
+     *         updated_by: string,
+     *     }>,
+     * }|null
+     */
+    private function queryEntitiesByState(
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        WorkflowState $state,
+    ): ?array {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.list',
+                input: [
+                    'entity_type' => $entityType,
+                    'bundle' => $bundle,
+                    'state' => $state->value,
+                    'sort' => [
+                        ['field' => 'updated_at', 'direction' => 'desc'],
+                    ],
+                    'limit' => self::QUEUE_LIMIT_PER_BUNDLE,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return null;
+        }
+
+        $total = is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+        $rawItems = is_array($result->data['items'] ?? null) ? $result->data['items'] : [];
+
+        $normalized = [];
+        foreach ($rawItems as $rawItem) {
+            if (!is_array($rawItem)) {
+                continue;
+            }
+
+            $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
+            $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
+
+            $normalized[] = [
+                'id' => $id,
+                'entity_type' => is_string($rawItem['entityType'] ?? null) ? $rawItem['entityType'] : $entityType,
+                'bundle' => is_string($rawItem['bundle'] ?? null) ? $rawItem['bundle'] : $bundle,
+                'state' => is_string($rawItem['state'] ?? null) ? $rawItem['state'] : $state->value,
+                'title' => self::extractDisplayTitle($fields, $id),
+                'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
+                'updated_by' => is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '',
+            ];
+        }
+
+        return [
+            'total' => $total,
+            'items' => $normalized,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     permitted: bool,
+     *     agent_count: int,
+     *     denied_count: int,
+     *     agent_activity: list<array{
+     *         id: string,
+     *         occurred_at: string,
+     *         actor_id: string,
+     *         actor_type: string,
+     *         on_behalf_of: ?string,
+     *         operation: string,
+     *         target: ?string,
+     *         success: bool,
+     *         dry_run: bool,
+     *         error: ?string,
+     *     }>,
+     *     denied_attempts: list<array{
+     *         id: string,
+     *         occurred_at: string,
+     *         actor_id: string,
+     *         actor_type: string,
+     *         on_behalf_of: ?string,
+     *         operation: string,
+     *         target: ?string,
+     *         success: bool,
+     *         dry_run: bool,
+     *         error: ?string,
+     *     }>,
+     * }
+     */
+    private function loadAuditSummary(ExecutionContext $context): array
+    {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'audit.list',
+                input: [
+                    'limit' => self::AUDIT_FETCH_LIMIT,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return [
+                'permitted' => false,
+                'agent_count' => 0,
+                'denied_count' => 0,
+                'agent_activity' => [],
+                'denied_attempts' => [],
+            ];
+        }
+
+        $rawRecords = is_array($result->data['records'] ?? null) ? $result->data['records'] : [];
+
+        $agentActivity = [];
+        $deniedAttempts = [];
+
+        foreach ($rawRecords as $rawRecord) {
+            if (!is_array($rawRecord)) {
+                continue;
+            }
+
+            $metadata = is_array($rawRecord['metadata'] ?? null) ? $rawRecord['metadata'] : [];
+            $error = is_string($metadata['error'] ?? null) ? $metadata['error'] : null;
+            $stage = is_string($metadata['stage'] ?? null) ? $metadata['stage'] : null;
+            $exception = is_string($metadata['exception'] ?? null) ? $metadata['exception'] : null;
+
+            $entry = [
+                'id' => is_string($rawRecord['id'] ?? null) ? $rawRecord['id'] : '',
+                'occurred_at' => is_string($rawRecord['occurred_at'] ?? null) ? $rawRecord['occurred_at'] : '',
+                'actor_id' => is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '',
+                'actor_type' => is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '',
+                'on_behalf_of' => is_string($rawRecord['on_behalf_of'] ?? null) ? $rawRecord['on_behalf_of'] : null,
+                'operation' => is_string($rawRecord['operation'] ?? null) ? $rawRecord['operation'] : '',
+                'target' => is_string($rawRecord['target'] ?? null) ? $rawRecord['target'] : null,
+                'success' => (bool) ($rawRecord['success'] ?? false),
+                'dry_run' => (bool) ($rawRecord['dry_run'] ?? false),
+                'error' => $error,
+            ];
+
+            if ($entry['actor_type'] === ActorType::Agent->value) {
+                $agentActivity[] = $entry;
+            }
+
+            $isAuthorizationDenial = $stage === 'authorization'
+                || ($exception !== null && is_a($exception, AuthorizationException::class, true));
+
+            if (!$entry['success'] && $isAuthorizationDenial) {
+                $deniedAttempts[] = $entry;
+            }
+        }
+
+        return [
+            'permitted' => true,
+            'agent_count' => count($agentActivity),
+            'denied_count' => count($deniedAttempts),
+            'agent_activity' => array_slice($agentActivity, 0, self::AUDIT_DISPLAY_LIMIT),
+            'denied_attempts' => array_slice($deniedAttempts, 0, self::AUDIT_DISPLAY_LIMIT),
+        ];
+    }
+
+    /**
+     * @param array<array-key, mixed> $fields
+     */
+    private static function extractDisplayTitle(array $fields, string $fallback): string
+    {
+        foreach (['title', 'name', 'label', 'slug'] as $candidate) {
+            $value = $fields[$candidate] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                return $value;
+            }
+        }
+
+        return $fallback;
+    }
+}

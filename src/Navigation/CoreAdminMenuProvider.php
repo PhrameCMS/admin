@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Navigation;
+
+use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+
+final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
+{
+    /**
+     * @return list<AdminMenuItem>
+     */
+    public function items(): array
+    {
+        return [
+            new AdminMenuItem(
+                id: 'dashboard',
+                label: 'Dashboard',
+                path: '/admin',
+                group: 'overview',
+                weight: 0,
+                requiredPermission: null,
+            ),
+            new AdminMenuItem(
+                id: 'content',
+                label: 'Content',
+                path: '/admin/content',
+                group: 'content',
+                weight: 10,
+                requiredPermission: 'schema.read',
+            ),
+            new AdminMenuItem(
+                id: 'schema',
+                label: 'Schema Builder',
+                path: '/admin/schema',
+                group: 'structure',
+                weight: 20,
+                requiredPermission: 'schema.read',
+            ),
+            new AdminMenuItem(
+                id: 'config',
+                label: 'Config Sync',
+                path: '/admin/config',
+                group: 'structure',
+                weight: 30,
+                requiredPermission: 'config.read',
+            ),
+            new AdminMenuItem(
+                id: 'users',
+                label: 'Users',
+                path: '/admin/users',
+                group: 'system',
+                weight: 40,
+                requiredPermission: 'user.read',
+            ),
+            new AdminMenuItem(
+                id: 'roles',
+                label: 'Roles',
+                path: '/admin/roles',
+                group: 'system',
+                weight: 50,
+                requiredPermission: 'role.read',
+            ),
+            new AdminMenuItem(
+                id: 'agent_tokens',
+                label: 'AI Agent Tokens',
+                path: '/admin/agent-tokens',
+                group: 'system',
+                weight: 60,
+                requiredPermission: 'agent_token.read',
+            ),
+            new AdminMenuItem(
+                id: 'audit',
+                label: 'Audit Log',
+                path: '/admin/audit',
+                group: 'system',
+                weight: 70,
+                requiredPermission: 'audit.read',
+            ),
+        ];
+    }
+}

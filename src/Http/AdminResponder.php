@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Http;
+
+use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Navigation\AdminMenuBuilder;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\User\Http\BearerAuthMiddleware;
+use PhrameCms\User\Http\SessionAuthMiddleware;
+use PhrameCms\User\Model\UserSession;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamFactoryInterface;
+
+final readonly class AdminResponder
+{
+    public const string HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
+
+    public function __construct(
+        private TemplateRendererInterface $renderer,
+        private ResponseFactoryInterface $responseFactory,
+        private StreamFactoryInterface $streamFactory,
+        private AdminMenuBuilder $menuBuilder,
+    ) {}
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    public function html(string $template, array $context = [], int $status = 200): ResponseInterface
+    {
+        $body = $this->renderer->render($template, $context);
+
+        return $this->responseFactory
+            ->createResponse($status)
+            ->withHeader('Content-Type', self::HTML_CONTENT_TYPE)
+            ->withBody($this->streamFactory->createStream($body));
+    }
+
+    /**
+     * Renders an authenticated admin page wrapped with shared layout context
+     * (navigation filtered by actor permissions, actor identity, and CSRF token).
+     *
+     * @param array<string, mixed> $context
+     */
+    public function renderPage(
+        ServerRequestInterface $request,
+        string $template,
+        string $pageTitle,
+        array $context = [],
+        int $status = 200,
+    ): ResponseInterface {
+        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
+        $actor = $actorAttr instanceof ActorInterface ? $actorAttr : null;
+
+        $sessionAttr = $request->getAttribute(SessionAuthMiddleware::SESSION_ATTRIBUTE);
+        $session = $sessionAttr instanceof UserSession ? $sessionAttr : null;
+
+        $currentPath = $request->getUri()->getPath();
+
+        $shared = [
+            'page_title' => $pageTitle,
+            'current_path' => $currentPath,
+            'csrf_token' => $session !== null ? $session->csrfToken : '',
+            'actor' => $actor !== null ? [
+                'id' => $actor->id(),
+                'type' => $actor->type()->value,
+            ] : null,
+            'nav_groups' => $actor !== null ? $this->menuBuilder->buildForActor($actor, $currentPath) : [],
+        ];
+
+        return $this->html($template, array_merge($shared, $context), $status);
+    }
+
+    public function error(
+        ServerRequestInterface $request,
+        int $status,
+        string $title,
+        string $message,
+    ): ResponseInterface {
+        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
+        $isAuthenticated = $actorAttr instanceof ActorInterface;
+
+        return $this->html(
+            'error.html.twig',
+            [
+                'page_title' => $title,
+                'status_code' => $status,
+                'error_title' => $title,
+                'error_message' => $message,
+                'back_path' => $isAuthenticated ? '/admin' : '/admin/login',
+                'back_label' => $isAuthenticated ? 'Back to Dashboard' : 'Back to Sign In',
+            ],
+            $status,
+        );
+    }
+
+    public function redirect(string $location, int $status = 302): ResponseInterface
+    {
+        return $this->responseFactory
+            ->createResponse($status)
+            ->withHeader('Location', $location)
+            ->withHeader('Cache-Control', AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL);
+    }
+}

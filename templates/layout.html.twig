@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{{ page_title }} — PhrameCMS Admin{% endblock %}</title>
+    <link rel="stylesheet" href="/admin/assets/admin.css">
+    <script src="/admin/assets/admin.js" defer></script>
+</head>
+<body>
+    <div class="admin-shell">
+        <aside class="admin-sidebar" aria-label="Admin navigation">
+            <div class="admin-brand">
+                <a class="admin-brand-link" href="/admin">PhrameCMS</a>
+            </div>
+            <nav class="admin-nav">
+                {% for group in nav_groups %}
+                    <div class="admin-nav-group">
+                        <div class="admin-nav-group-label">{{ group.label }}</div>
+                        <ul class="admin-nav-list">
+                            {% for item in group.items %}
+                                <li>
+                                    <a
+                                        class="admin-nav-link{% if item.active %} is-active{% endif %}"
+                                        href="{{ item.path }}"
+                                        {% if item.active %}aria-current="page"{% endif %}
+                                    >{{ item.label }}</a>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endfor %}
+            </nav>
+        </aside>
+        <div class="admin-workspace">
+            <header class="admin-topbar">
+                <h1 class="admin-page-title">{{ page_title }}</h1>
+                <div class="admin-topbar-actions">
+                    {% if actor is not null %}
+                        <span class="admin-actor-meta">
+                            <span class="badge badge-actor-{{ actor.type }}">{{ actor.type|capitalize }}</span>
+                            <span>{{ actor.id }}</span>
+                        </span>
+                        <form method="post" action="/admin/logout">
+                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <button type="submit" class="btn btn-secondary btn-sm">Sign out</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </header>
+            <main class="admin-main">
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+</body>
+</html>
