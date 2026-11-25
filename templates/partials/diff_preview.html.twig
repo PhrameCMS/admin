@@ -1,0 +1,144 @@
+{# Shared Diff & Dry-Run Preview Partial (supports both `config_diff` and `object_diff` modes) #}
+<section class="card diff-preview-card" aria-label="{{ diff.title }}">
+    <div class="card-header">
+        <h2 class="card-title">{{ diff.title }}</h2>
+        {% if diff.is_dry_run %}
+            <span class="badge badge-in_review">Dry-Run Preview — No changes saved</span>
+        {% elseif diff.mode == 'config_diff' %}
+            {% if diff.is_empty %}
+                <span class="badge badge-success">In Sync</span>
+            {% else %}
+                <span class="badge badge-in_review">{{ diff.total_changes }} pending change(s)</span>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    {% if diff.mode == 'config_diff' %}
+        {% if diff.summary is not null %}
+            <div class="alert alert-info">{{ diff.summary }}</div>
+        {% endif %}
+
+        <div class="diff-summary-badges">
+            <span class="badge badge-success">Created: {{ diff.created|length }}</span>
+            <span class="badge badge-in_review">Updated: {{ diff.updated|length }}</span>
+            <span class="badge badge-danger">Deleted: {{ diff.deleted|length }}</span>
+        </div>
+
+        {% if diff.is_empty %}
+            <p class="muted-text">No configuration differences detected.</p>
+        {% else %}
+            {% if diff.created is not empty %}
+                <div class="diff-section">
+                    <h3 class="diff-section-title">Created ({{ diff.created|length }})</h3>
+                    {% for item in diff.created %}
+                        <details class="diff-item diff-added">
+                            <summary><code>+ {{ item.name }}</code></summary>
+                            {% if item.after_json is not null %}
+                                <div class="diff-json-single">
+                                    <div class="diff-pane-label">After</div>
+                                    <pre class="code-block"><code>{{ item.after_json }}</code></pre>
+                                </div>
+                            {% endif %}
+                        </details>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            {% if diff.updated is not empty %}
+                <div class="diff-section">
+                    <h3 class="diff-section-title">Updated ({{ diff.updated|length }})</h3>
+                    {% for item in diff.updated %}
+                        <details class="diff-item diff-changed">
+                            <summary><code>~ {{ item.name }}</code></summary>
+                            <div class="diff-grid">
+                                <div>
+                                    <div class="diff-pane-label">Before</div>
+                                    <pre class="code-block"><code>{{ item.before_json ?? 'null' }}</code></pre>
+                                </div>
+                                <div>
+                                    <div class="diff-pane-label">After</div>
+                                    <pre class="code-block"><code>{{ item.after_json ?? 'null' }}</code></pre>
+                                </div>
+                            </div>
+                        </details>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            {% if diff.deleted is not empty %}
+                <div class="diff-section">
+                    <h3 class="diff-section-title">Deleted ({{ diff.deleted|length }})</h3>
+                    {% for item in diff.deleted %}
+                        <details class="diff-item diff-removed">
+                            <summary><code>- {{ item.name }}</code></summary>
+                            {% if item.before_json is not null %}
+                                <div class="diff-json-single">
+                                    <div class="diff-pane-label">Before</div>
+                                    <pre class="code-block"><code>{{ item.before_json }}</code></pre>
+                                </div>
+                            {% endif %}
+                        </details>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endif %}
+    {% elseif diff.mode == 'object_diff' %}
+        <div class="alert alert-info">
+            Target: <code>{{ diff.target }}</code>
+            {% if diff.changed %}
+                — Proposed changes validated successfully. Review below before applying live.
+            {% else %}
+                — No changes relative to current configuration.
+            {% endif %}
+        </div>
+
+        {% if diff.rows is not empty %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Property</th>
+                            <th>Change</th>
+                            <th>Before</th>
+                            <th>After</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in diff.rows %}
+                            <tr class="{% if row.status == 'added' %}diff-added{% elseif row.status == 'removed' %}diff-removed{% elseif row.status == 'changed' %}diff-changed{% endif %}">
+                                <td><code>{{ row.field }}</code></td>
+                                <td>{{ row.status }}</td>
+                                <td><code>{{ row.before }}</code></td>
+                                <td><code>{{ row.after }}</code></td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+
+        <details class="schema-details">
+            <summary>View Raw Canonical JSON Diff</summary>
+            <div class="diff-grid">
+                <div>
+                    <div class="diff-pane-label">Before</div>
+                    <pre class="code-block"><code>{{ diff.before_json ?? 'null' }}</code></pre>
+                </div>
+                <div>
+                    <div class="diff-pane-label">After</div>
+                    <pre class="code-block"><code>{{ diff.after_json ?? 'null' }}</code></pre>
+                </div>
+            </div>
+        </details>
+    {% endif %}
+
+    {% if diff.is_dry_run and diff.confirm_action is not null and diff.confirm_label is not null %}
+        <form class="form-actions diff-confirm-bar" method="post" action="{{ diff.confirm_action }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            {% for field in diff.confirm_fields %}
+                <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+            {% endfor %}
+            <button type="submit" class="btn btn-primary">{{ diff.confirm_label }}</button>
+        </form>
+    {% endif %}
+</section>

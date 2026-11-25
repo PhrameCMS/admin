@@ -1,0 +1,563 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Schema update failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview, csrf_token: csrf_token } only %}
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="Schema summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Entity Types</p>
+            <p class="kpi-value">{{ stats.entity_type_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Bundles</p>
+            <p class="kpi-value">{{ stats.bundle_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Field Storages</p>
+            <p class="kpi-value">{{ stats.field_storage_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Attached Fields</p>
+            <p class="kpi-value">{{ stats.field_instance_count }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="content-model-heading">
+        <div class="card-header">
+            <h2 id="content-model-heading" class="card-title">Content Model &amp; Compiled JSON Schemas</h2>
+        </div>
+
+        {% if entity_types is empty %}
+            <p class="muted-text">No entity types defined yet. Create an entity type below to start building your content model.</p>
+        {% else %}
+            <div class="schema-entity-list">
+                {% for et in entity_types %}
+                    <article class="schema-entity-card">
+                        <div class="card-header">
+                            <div>
+                                <h3 class="card-title">
+                                    {{ et.label }} <code>({{ et.id }})</code>
+                                </h3>
+                                {% if et.description != '' %}
+                                    <p class="muted-text">{{ et.description }}</p>
+                                {% endif %}
+                            </div>
+                            <div class="inline-actions">
+                                <span class="badge {{ et.revisionable ? 'badge-success' : 'badge-draft' }}">
+                                    {{ et.revisionable ? 'Revisionable' : 'Non-revisionable' }}
+                                </span>
+                                {% if et.translatable %}
+                                    <span class="badge badge-actor-human">Translatable</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        {% if et.bundles is empty %}
+                            <p class="muted-text">No bundles defined for <code>{{ et.id }}</code> yet.</p>
+                        {% else %}
+                            <div class="schema-bundle-list">
+                                {% for bundle in et.bundles %}
+                                    <div class="schema-bundle-card">
+                                        <div class="card-header">
+                                            <div>
+                                                <h4 class="card-title">
+                                                    {{ bundle.label }}
+                                                    <code>{{ et.id }}.{{ bundle.id }}</code>
+                                                </h4>
+                                                {% if bundle.description != '' %}
+                                                    <p class="muted-text">{{ bundle.description }}</p>
+                                                {% endif %}
+                                            </div>
+                                            <div class="inline-actions">
+                                                <span class="badge badge-{{ bundle.default_state }}">Default: {{ bundle.default_state }}</span>
+                                                <a
+                                                    class="btn btn-secondary btn-sm"
+                                                    href="/admin/content/{{ et.id|url_encode }}/{{ bundle.id|url_encode }}"
+                                                >View Content</a>
+                                            </div>
+                                        </div>
+
+                                        {% if bundle.fields is empty %}
+                                            <p class="muted-text">No fields attached to this bundle yet.</p>
+                                        {% else %}
+                                            <div class="table-wrap">
+                                                <table class="admin-table">
+                                                    <thead>
+                                                        <tr>
+                                                            <th>Field</th>
+                                                            <th>Label</th>
+                                                            <th>Type</th>
+                                                            <th>Cardinality</th>
+                                                            <th>Required</th>
+                                                            <th>API Visible</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {% for field in bundle.fields %}
+                                                            <tr>
+                                                                <td><code>{{ field.name }}</code></td>
+                                                                <td>{{ field.label }}</td>
+                                                                <td><code>{{ field.type }}</code></td>
+                                                                <td>{{ field.cardinality }}</td>
+                                                                <td>
+                                                                    <span class="badge {{ field.required ? 'badge-in_review' : 'badge-draft' }}">
+                                                                        {{ field.required ? 'Required' : 'Optional' }}
+                                                                    </span>
+                                                                </td>
+                                                                <td>
+                                                                    <span class="badge {{ field.api_visible ? 'badge-success' : 'badge-archived' }}">
+                                                                        {{ field.api_visible ? 'Visible' : 'Hidden' }}
+                                                                    </span>
+                                                                </td>
+                                                            </tr>
+                                                        {% endfor %}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        {% endif %}
+
+                                        <details class="schema-details">
+                                            <summary>Compiled JSON Schema (<code>{{ et.id }}.{{ bundle.id }}</code>)</summary>
+                                            <div class="schema-json-toolbar">
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-secondary btn-sm"
+                                                    data-copy-target="schema-json-{{ et.id }}-{{ bundle.id }}"
+                                                    data-copied-label="Copied JSON Schema"
+                                                >Copy JSON Schema</button>
+                                            </div>
+                                            <pre
+                                                class="code-block"
+                                                id="schema-json-{{ et.id }}-{{ bundle.id }}"
+                                            ><code>{{ bundle.schema_json }}</code></pre>
+                                        </details>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </article>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </section>
+
+    {% if field_storages is not empty %}
+        <section class="card" aria-labelledby="field-storages-heading">
+            <div class="card-header">
+                <h2 id="field-storages-heading" class="card-title">Reusable Field Storages ({{ field_storages|length }})</h2>
+            </div>
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Entity Type</th>
+                            <th>Field Name</th>
+                            <th>Field Type</th>
+                            <th>Cardinality</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for storage in field_storages %}
+                            <tr>
+                                <td><code>{{ storage.entity_type }}</code></td>
+                                <td><code>{{ storage.name }}</code></td>
+                                <td><code>{{ storage.type }}</code></td>
+                                <td>{{ storage.cardinality_label }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+
+    <datalist id="schema-entity-types-list">
+        {% for et in entity_types %}
+            <option value="{{ et.id }}">{{ et.label }}</option>
+        {% endfor %}
+    </datalist>
+
+    <datalist id="schema-bundles-list">
+        {% for bundle_name in bundle_names %}
+            <option value="{{ bundle_name }}"></option>
+        {% endfor %}
+    </datalist>
+
+    <datalist id="schema-field-storages-list">
+        {% for storage in field_storages %}
+            <option value="{{ storage.name }}">{{ storage.entity_type }}.{{ storage.name }} ({{ storage.type }})</option>
+        {% endfor %}
+    </datalist>
+
+    <div class="builder-grid">
+        <section class="card" aria-labelledby="form-entity-type-heading">
+            <div class="card-header">
+                <h2 id="form-entity-type-heading" class="card-title">1. Create Entity Type</h2>
+            </div>
+            <form class="form-stack" method="post" action="/admin/schema/entity-types">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="et_id">Machine Name<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="et_id"
+                        type="text"
+                        name="id"
+                        value="{{ forms.entity_type.id }}"
+                        placeholder="e.g. content"
+                        required
+                    >
+                    <span class="form-help">Lowercase letters, digits, and underscores (starts with a letter).</span>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="et_label">Label<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="et_label"
+                        type="text"
+                        name="label"
+                        value="{{ forms.entity_type.label }}"
+                        placeholder="e.g. Content"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="et_description">Description</label>
+                    <input
+                        class="form-input"
+                        id="et_description"
+                        type="text"
+                        name="description"
+                        value="{{ forms.entity_type.description }}"
+                        placeholder="Optional description"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="revisionable" value="0">
+                    <label class="form-checkbox">
+                        <input
+                            type="checkbox"
+                            name="revisionable"
+                            value="1"
+                            {% if forms.entity_type.revisionable %}checked{% endif %}
+                        >
+                        <span>Revisionable (keep immutable revision history)</span>
+                    </label>
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="translatable" value="0">
+                    <label class="form-checkbox">
+                        <input
+                            type="checkbox"
+                            name="translatable"
+                            value="1"
+                            {% if forms.entity_type.translatable %}checked{% endif %}
+                        >
+                        <span>Translatable</span>
+                    </label>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save Entity Type</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="form-bundle-heading">
+            <div class="card-header">
+                <h2 id="form-bundle-heading" class="card-title">2. Create Bundle</h2>
+            </div>
+            <form class="form-stack" method="post" action="/admin/schema/bundles">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_entity_type">Entity Type<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="bundle_entity_type"
+                        type="text"
+                        name="entity_type"
+                        list="schema-entity-types-list"
+                        value="{{ forms.bundle.entity_type }}"
+                        placeholder="e.g. content"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_id">Bundle Machine Name<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="bundle_id"
+                        type="text"
+                        name="id"
+                        value="{{ forms.bundle.id }}"
+                        placeholder="e.g. article"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_label">Label<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="bundle_label"
+                        type="text"
+                        name="label"
+                        value="{{ forms.bundle.label }}"
+                        placeholder="e.g. Article"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_description">Description</label>
+                    <input
+                        class="form-input"
+                        id="bundle_description"
+                        type="text"
+                        name="description"
+                        value="{{ forms.bundle.description }}"
+                        placeholder="Optional description"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_default_state">Default Workflow State</label>
+                    <select class="form-select" id="bundle_default_state" name="default_state">
+                        {% for wf_state in workflow_states %}
+                            <option
+                                value="{{ wf_state }}"
+                                {% if forms.bundle.default_state == wf_state %}selected{% endif %}
+                            >{{ wf_state }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save Bundle</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="form-field-storage-heading">
+            <div class="card-header">
+                <h2 id="form-field-storage-heading" class="card-title">3. Create Field Storage</h2>
+            </div>
+            <form class="form-stack" method="post" action="/admin/schema/field-storages">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="fs_entity_type">Entity Type<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fs_entity_type"
+                        type="text"
+                        name="entity_type"
+                        list="schema-entity-types-list"
+                        value="{{ forms.field_storage.entity_type }}"
+                        placeholder="e.g. content"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fs_name">Field Name<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fs_name"
+                        type="text"
+                        name="name"
+                        value="{{ forms.field_storage.name }}"
+                        placeholder="e.g. title"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fs_type">Field Type<span class="form-required">*</span></label>
+                    <select class="form-select" id="fs_type" name="type" required>
+                        {% for option in field_types %}
+                            <option
+                                value="{{ option.type }}"
+                                {% if forms.field_storage.type == option.type %}selected{% endif %}
+                            >{{ option.label }} ({{ option.type }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fs_cardinality">Cardinality</label>
+                    <input
+                        class="form-input"
+                        id="fs_cardinality"
+                        type="number"
+                        name="cardinality"
+                        value="{{ forms.field_storage.cardinality }}"
+                        min="-1"
+                        step="1"
+                    >
+                    <span class="form-help">1 = single value, &gt;1 = fixed max items, -1 = unlimited.</span>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fs_settings_json">Settings JSON (optional)</label>
+                    <textarea
+                        class="form-textarea form-textarea-mono"
+                        id="fs_settings_json"
+                        name="settings_json"
+                        rows="2"
+                        placeholder='{"maxLength": 255}'
+                    >{{ forms.field_storage.settings_json }}</textarea>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save Field Storage</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="form-field-instance-heading">
+            <div class="card-header">
+                <h2 id="form-field-instance-heading" class="card-title">4. Attach Field Instance</h2>
+            </div>
+            <form class="form-stack" method="post" action="/admin/schema/field-instances">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_entity_type">Entity Type<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fi_entity_type"
+                        type="text"
+                        name="entity_type"
+                        list="schema-entity-types-list"
+                        value="{{ forms.field_instance.entity_type }}"
+                        placeholder="e.g. content"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_bundle">Bundle<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fi_bundle"
+                        type="text"
+                        name="bundle"
+                        list="schema-bundles-list"
+                        value="{{ forms.field_instance.bundle }}"
+                        placeholder="e.g. article"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_field_name">Field Name<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fi_field_name"
+                        type="text"
+                        name="field_name"
+                        list="schema-field-storages-list"
+                        value="{{ forms.field_instance.field_name }}"
+                        placeholder="e.g. title"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_label">Display Label<span class="form-required">*</span></label>
+                    <input
+                        class="form-input"
+                        id="fi_label"
+                        type="text"
+                        name="label"
+                        value="{{ forms.field_instance.label }}"
+                        placeholder="e.g. Title"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_description">Description</label>
+                    <input
+                        class="form-input"
+                        id="fi_description"
+                        type="text"
+                        name="description"
+                        value="{{ forms.field_instance.description }}"
+                        placeholder="Optional help text"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="required" value="0">
+                    <label class="form-checkbox">
+                        <input
+                            type="checkbox"
+                            name="required"
+                            value="1"
+                            {% if forms.field_instance.required %}checked{% endif %}
+                        >
+                        <span>Required field</span>
+                    </label>
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="api_visible" value="0">
+                    <label class="form-checkbox">
+                        <input
+                            type="checkbox"
+                            name="api_visible"
+                            value="1"
+                            {% if forms.field_instance.api_visible %}checked{% endif %}
+                        >
+                        <span>Visible in HTTP API &amp; MCP schemas</span>
+                    </label>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_constraints_json">Constraints JSON (optional)</label>
+                    <textarea
+                        class="form-textarea form-textarea-mono"
+                        id="fi_constraints_json"
+                        name="constraints_json"
+                        rows="2"
+                        placeholder='{"minLength": 1}'
+                    >{{ forms.field_instance.constraints_json }}</textarea>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Attach Field Instance</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+    </div>
+{% endblock %}

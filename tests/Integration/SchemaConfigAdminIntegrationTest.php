@@ -1,0 +1,948 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\ConfigAdminController;
+use PhrameCms\Admin\Http\SchemaAdminController;
+use PhrameCms\Config\ConfigModule;
+use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Database\DatabaseModule;
+use PhrameCms\Entity\EntityModule;
+use PhrameCms\Entity\Field\FieldTypeRegistry;
+use PhrameCms\Entity\Field\Type\AbstractFieldType;
+use PhrameCms\Entity\Schema\FieldInstanceDefinition;
+use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\RoleRepositoryInterface;
+use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\Role;
+use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
+use PhrameCms\User\UserModule;
+use Psr\Http\Message\ResponseInterface;
+
+final class SchemaConfigAdminIntegrationTest extends TestCase
+{
+    private Kernel $kernel;
+    private HttpKernel $httpKernel;
+    private OperationBus $operationBus;
+    private InMemoryConfigStorage $syncStorage;
+    private Psr17Factory $psr17;
+
+    protected function setUp(): void
+    {
+        $this->psr17 = new Psr17Factory();
+        $this->syncStorage = new InMemoryConfigStorage();
+
+        $this->bootKernelWithSyncStorage($this->syncStorage);
+    }
+
+    public function testSchemaBuilderDryRunAndLiveLifecycleVisibleOnSchemaPage(): void
+    {
+        // Unauthenticated GET /admin/schema redirects to login
+        $unauthResp = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/schema'),
+        );
+        self::assertSame(302, $unauthResp->getStatusCode());
+        self::assertSame('/admin/login', $unauthResp->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($unauthResp);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // Initial GET /admin/schema renders empty state + all 9 field types in dropdown
+        $initialResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $initialResp->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $initialResp->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($initialResp);
+        $initialHtml = (string) $initialResp->getBody();
+
+        self::assertStringContainsString('No entity types defined yet', $initialHtml);
+        foreach (['string', 'text', 'integer', 'float', 'boolean', 'datetime', 'json', 'slug', 'entity_reference'] as $fieldType) {
+            self::assertStringContainsString(sprintf('value="%s"', $fieldType), $initialHtml);
+        }
+        self::assertStringContainsString('name="cardinality"', $initialHtml);
+
+        // 1. Dry-run entity_type.create leaves config untouched
+        $dryRunEntityType = $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'id' => 'content',
+            'label' => 'Content',
+            'description' => 'Primary editorial content',
+            'revisionable' => '1',
+            'translatable' => '0',
+        ]);
+        self::assertSame(200, $dryRunEntityType->getStatusCode());
+        self::assertSecurityHeadersPresent($dryRunEntityType);
+        $dryRunEtHtml = (string) $dryRunEntityType->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Save Entity Type', $dryRunEtHtml);
+        self::assertStringContainsString('entity.type.content', $dryRunEtHtml);
+        self::assertStringContainsString('Apply Entity Type Live', $dryRunEtHtml);
+        self::assertSame([], $this->listConfigNames('entity.type.'));
+
+        // 2. Live entity_type.create via form-urlencoded stream body
+        $liveEntityType = $this->postUrlEncoded('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+            'description' => 'Primary editorial content',
+            'revisionable' => '1',
+            'translatable' => '1',
+        ]);
+        self::assertSame(302, $liveEntityType->getStatusCode());
+        self::assertSame('/admin/schema?status=entity_type_created', $liveEntityType->getHeaderLine('Location'));
+        self::assertSame(['entity.type.content'], $this->listConfigNames('entity.type.'));
+
+        // Entity type with zero bundles is visible on GET /admin/schema
+        $afterEtResp = $this->get('/admin/schema?status=entity_type_created', $cookie);
+        self::assertSame(200, $afterEtResp->getStatusCode());
+        $afterEtHtml = (string) $afterEtResp->getBody();
+        self::assertStringContainsString('Entity type saved successfully.', $afterEtHtml);
+        self::assertStringContainsString('Primary editorial content', $afterEtHtml);
+        self::assertStringContainsString('Translatable', $afterEtHtml);
+
+        // 3. Dry-run bundle.create leaves config unchanged
+        $dryRunBundle = $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+            'description' => 'Long-form news articles',
+            'default_state' => 'draft',
+        ]);
+        self::assertSame(200, $dryRunBundle->getStatusCode());
+        $dryRunBundleHtml = (string) $dryRunBundle->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Save Bundle', $dryRunBundleHtml);
+        self::assertStringContainsString('entity.bundle.content.article', $dryRunBundleHtml);
+        self::assertStringContainsString('Apply Bundle Live', $dryRunBundleHtml);
+        self::assertSame([], $this->listConfigNames('entity.bundle.'));
+
+        // 4. Live bundle.create
+        $liveBundle = $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+            'description' => 'Long-form news articles',
+            'default_state' => 'in_review',
+        ]);
+        self::assertSame(302, $liveBundle->getStatusCode());
+        self::assertSame('/admin/schema?status=bundle_created', $liveBundle->getHeaderLine('Location'));
+        self::assertSame(['entity.bundle.content.article'], $this->listConfigNames('entity.bundle.'));
+
+        // 5. Dry-run field_storage.create leaves config unchanged (also verifies array-form settings preserved in confirm form)
+        $dryRunStorage = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'settings' => ['maxLength' => 180],
+        ]);
+        self::assertSame(200, $dryRunStorage->getStatusCode());
+        $dryRunStorageHtml = (string) $dryRunStorage->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Save Field Storage', $dryRunStorageHtml);
+        self::assertStringContainsString('field.storage.content.title', $dryRunStorageHtml);
+        self::assertStringContainsString('name="settings_json"', $dryRunStorageHtml);
+        self::assertStringContainsString('&quot;maxLength&quot;: 180', $dryRunStorageHtml);
+        self::assertSame([], $this->listConfigNames('field.storage.'));
+
+        // 6. Live field_storage.create (single, unlimited, and fixed cardinality)
+        $liveTitleStorage = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'settings_json' => '{"maxLength": 180}',
+        ]);
+        self::assertSame(302, $liveTitleStorage->getStatusCode());
+        self::assertSame('/admin/schema?status=field_storage_created', $liveTitleStorage->getHeaderLine('Location'));
+
+        $liveTagsStorage = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'tags',
+            'type' => 'string',
+            'cardinality' => '-1',
+        ]);
+        self::assertSame(302, $liveTagsStorage->getStatusCode());
+
+        $liveAuthorsStorage = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'authors',
+            'type' => 'string',
+            'cardinality' => '3',
+        ]);
+        self::assertSame(302, $liveAuthorsStorage->getStatusCode());
+
+        // 7. Dry-run field_instance.attach leaves config unchanged (also verifies array-form constraints preserved in confirm form)
+        $dryRunInstance = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Headline',
+            'description' => 'Primary article title',
+            'required' => '1',
+            'api_visible' => '1',
+            'constraints' => ['minLength' => 3],
+        ]);
+        self::assertSame(200, $dryRunInstance->getStatusCode());
+        $dryRunInstHtml = (string) $dryRunInstance->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Attach Field Instance', $dryRunInstHtml);
+        self::assertStringContainsString('field.instance.content.article.title', $dryRunInstHtml);
+        self::assertStringContainsString('name="constraints_json"', $dryRunInstHtml);
+        self::assertStringContainsString('&quot;minLength&quot;: 3', $dryRunInstHtml);
+        self::assertSame([], $this->listConfigNames('field.instance.'));
+
+        // 8. Live field_instance.attach
+        $liveTitleInstance = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Headline',
+            'description' => 'Primary article title',
+            'required' => '1',
+            'api_visible' => '1',
+            'constraints_json' => '{"minLength": 3}',
+        ]);
+        self::assertSame(302, $liveTitleInstance->getStatusCode());
+        self::assertSame('/admin/schema?status=field_instance_attached', $liveTitleInstance->getHeaderLine('Location'));
+
+        $liveTagsInstance = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'tags',
+            'label' => 'Tags',
+            'required' => '0',
+            'api_visible' => '0',
+        ]);
+        self::assertSame(302, $liveTagsInstance->getStatusCode());
+
+        // 9. GET /admin/schema displays full content model & compiled JSON Schema viewer
+        $finalResp = $this->get('/admin/schema?status=field_instance_attached', $cookie);
+        self::assertSame(200, $finalResp->getStatusCode());
+        $finalHtml = (string) $finalResp->getBody();
+
+        self::assertStringContainsString('Field instance attached to bundle successfully.', $finalHtml);
+        self::assertStringContainsString('content.article', $finalHtml);
+        self::assertStringContainsString('Long-form news articles', $finalHtml);
+        self::assertStringContainsString('Default: in_review', $finalHtml);
+        self::assertStringContainsString('Headline', $finalHtml);
+        self::assertStringContainsString('Single (1)', $finalHtml);
+        self::assertStringContainsString('Unlimited (-1)', $finalHtml);
+        self::assertStringContainsString('Up to 3', $finalHtml);
+        self::assertStringContainsString('Required', $finalHtml);
+        self::assertStringContainsString('Hidden', $finalHtml);
+        self::assertStringContainsString('Compiled JSON Schema', $finalHtml);
+        self::assertStringContainsString('https://json-schema.org/draft/2020-12/schema', $finalHtml);
+        self::assertStringContainsString('&quot;maxLength&quot;: 180', $finalHtml);
+        self::assertStringContainsString('&quot;minLength&quot;: 3', $finalHtml);
+
+        // 10. Schema viewer works cleanly when actor has schema.read ONLY (without config.read)
+        [$schemaReaderCookie] = $this->login('schema_reader', 'reader-password');
+        $readerResp = $this->get('/admin/schema', $schemaReaderCookie);
+        self::assertSame(200, $readerResp->getStatusCode());
+        $readerHtml = (string) $readerResp->getBody();
+        self::assertStringContainsString('content.article', $readerHtml);
+        self::assertStringContainsString('Headline', $readerHtml);
+        self::assertStringContainsString('Compiled JSON Schema', $readerHtml);
+        self::assertStringContainsString('Multiple', $readerHtml);
+    }
+
+    public function testSchemaBuilderValidationAndConflictErrorsReturn422WithEscapedInputs(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // Invalid machine name + XSS payload in label
+        $badEt = $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'INVALID-ID!',
+            'label' => '<script>alert("xss")</script>',
+        ]);
+        self::assertSame(422, $badEt->getStatusCode());
+        self::assertSecurityHeadersPresent($badEt);
+        $badEtHtml = (string) $badEt->getBody();
+        self::assertStringContainsString('Schema update failed', $badEtHtml);
+        self::assertStringNotContainsString('<script>alert("xss")</script>', $badEtHtml);
+        self::assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $badEtHtml);
+
+        // Bundle referencing non-existent parent entity type -> SchemaConflictException -> 422
+        $missingParent = $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'missing_type',
+            'id' => 'post',
+            'label' => 'Post',
+        ]);
+        self::assertSame(422, $missingParent->getStatusCode());
+        self::assertStringContainsString('parent entity type', (string) $missingParent->getBody());
+
+        // Non-integer cardinality -> 422
+        $badCardinality = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => 'many',
+        ]);
+        self::assertSame(422, $badCardinality->getStatusCode());
+        self::assertStringContainsString('Cardinality must be an integer', (string) $badCardinality->getBody());
+
+        // Malformed settings JSON -> 422
+        $badSettingsJson = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'settings_json' => '{broken json',
+        ]);
+        self::assertSame(422, $badSettingsJson->getStatusCode());
+        self::assertStringContainsString('Settings JSON must be valid JSON', (string) $badSettingsJson->getBody());
+
+        // JSON list instead of object in settings_json -> 422
+        $listSettingsJson = $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'settings_json' => '["a", "b"]',
+        ]);
+        self::assertSame(422, $listSettingsJson->getStatusCode());
+        self::assertStringContainsString('Settings JSON must be a JSON object', (string) $listSettingsJson->getBody());
+
+        // Malformed constraints JSON -> 422
+        $badConstraintsJson = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'constraints_json' => '[1, 2, 3]',
+        ]);
+        self::assertSame(422, $badConstraintsJson->getStatusCode());
+        self::assertStringContainsString('Constraints JSON must be a JSON object', (string) $badConstraintsJson->getBody());
+    }
+
+    public function testConfigUiDiffExportMutateDryRunRollbackAndLiveRestore(): void
+    {
+        // Seed initial active config (also creates initial snapshot when mutated later)
+        $this->setConfig('site.settings', [
+            'name' => 'PhrameCMS',
+            'tagline' => 'Original Tagline',
+            'xss_probe' => '<script>alert(1)</script>',
+        ], 'Seed initial settings');
+
+        // Unauthenticated GET /admin/config redirects to login
+        $unauthResp = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/config'),
+        );
+        self::assertSame(302, $unauthResp->getStatusCode());
+        self::assertSame('/admin/login', $unauthResp->getHeaderLine('Location'));
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/config lists active config and shows diff against empty sync storage
+        $indexResp = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $indexResp->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $indexResp->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($indexResp);
+        $indexHtml = (string) $indexResp->getBody();
+
+        self::assertStringContainsString('site.settings', $indexHtml);
+        self::assertStringContainsString('Active Storage vs. Sync Directory Diff', $indexHtml);
+        self::assertStringContainsString('1 pending change(s)', $indexHtml);
+        self::assertStringContainsString('/admin/config/view/site.settings', $indexHtml);
+
+        // Prefix filter narrows list cleanly
+        $prefixResp = $this->get('/admin/config?prefix=nonexistent.', $cookie);
+        self::assertSame(200, $prefixResp->getStatusCode());
+        self::assertStringContainsString('No active configuration objects found', (string) $prefixResp->getBody());
+
+        // 2. GET /admin/config/view/{name} renders canonical JSON & escapes XSS
+        $viewResp = $this->get('/admin/config/view/site.settings', $cookie);
+        self::assertSame(200, $viewResp->getStatusCode());
+        self::assertSecurityHeadersPresent($viewResp);
+        $viewHtml = (string) $viewResp->getBody();
+        self::assertStringContainsString('site.settings', $viewHtml);
+        self::assertStringContainsString('SHA-256:', $viewHtml);
+        self::assertStringContainsString('Original Tagline', $viewHtml);
+        self::assertStringNotContainsString('<script>alert(1)</script>', $viewHtml);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $viewHtml);
+
+        // Nonexistent config returns 404; invalid config name returns 400
+        $missingView = $this->get('/admin/config/view/site.does_not_exist', $cookie);
+        self::assertSame(404, $missingView->getStatusCode());
+        $invalidView = $this->get('/admin/config/view/INVALID_NAME', $cookie);
+        self::assertSame(400, $invalidView->getStatusCode());
+
+        // 3. Dry-run POST /admin/config/export shows preview without writing sync storage
+        $dryRunExport = $this->post('/admin/config/export', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'delete_extra' => '1',
+        ]);
+        self::assertSame(200, $dryRunExport->getStatusCode());
+        $dryRunExportHtml = (string) $dryRunExport->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Export Active Configuration', $dryRunExportHtml);
+        self::assertStringContainsString('Apply Export Live', $dryRunExportHtml);
+        self::assertSame([], $this->syncStorage->listAll());
+
+        // 4. Live POST /admin/config/export writes sync storage and brings diff in sync
+        $liveExport = $this->post('/admin/config/export', $cookie, [
+            '_csrf' => $csrf,
+            'delete_extra' => '1',
+        ]);
+        self::assertSame(302, $liveExport->getStatusCode());
+        self::assertSame('/admin/config?status=exported', $liveExport->getHeaderLine('Location'));
+        self::assertSame(['site.settings'], $this->syncStorage->listAll());
+
+        $inSyncResp = $this->get('/admin/config?status=exported', $cookie);
+        self::assertSame(200, $inSyncResp->getStatusCode());
+        $inSyncHtml = (string) $inSyncResp->getBody();
+        self::assertStringContainsString('Active configuration exported to sync storage successfully.', $inSyncHtml);
+        self::assertStringContainsString('In Sync', $inSyncHtml);
+
+        // 5. Mutate site.settings (creates a pre-mutation snapshot capturing "Original Tagline")
+        $this->setConfig('site.settings', [
+            'name' => 'PhrameCMS',
+            'tagline' => 'Mutated Tagline',
+        ], 'Mutate tagline before rollback test');
+
+        $snapshots = $this->listSnapshots();
+        self::assertNotEmpty($snapshots);
+        $preMutationSnapshotId = $snapshots[0]['id'];
+        self::assertNotSame('', $preMutationSnapshotId);
+
+        // GET /admin/config displays the snapshot and updated diff
+        $mutatedIndex = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $mutatedIndex->getStatusCode());
+        $mutatedIndexHtml = (string) $mutatedIndex->getBody();
+        self::assertStringContainsString($preMutationSnapshotId, $mutatedIndexHtml);
+        self::assertStringContainsString('Mutate tagline before rollback test', $mutatedIndexHtml);
+        self::assertStringContainsString('Updated: 1', $mutatedIndexHtml);
+
+        // 6. Preview config.rollback (dry_run=1) -> 200 diff preview, state remains mutated
+        $dryRunRollback = $this->post('/admin/config/rollback', $cookie, [
+            '_csrf' => $csrf,
+            'snapshot_id' => $preMutationSnapshotId,
+            'reason' => 'Restore original tagline',
+            'dry_run' => '1',
+        ]);
+        self::assertSame(200, $dryRunRollback->getStatusCode());
+        $dryRunRollbackHtml = (string) $dryRunRollback->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Rollback to ' . $preMutationSnapshotId, $dryRunRollbackHtml);
+        self::assertStringContainsString('Apply Rollback Live', $dryRunRollbackHtml);
+        self::assertStringContainsString('Original Tagline', $dryRunRollbackHtml);
+        self::assertStringContainsString('Mutated Tagline', $dryRunRollbackHtml);
+
+        // Confirm dry-run rollback did NOT restore state yet
+        $stillMutated = $this->getConfig('site.settings');
+        self::assertSame('Mutated Tagline', $stillMutated['tagline'] ?? null);
+
+        // 7. Apply live config.rollback -> 302 and exact prior state restored
+        $liveRollback = $this->post('/admin/config/rollback', $cookie, [
+            '_csrf' => $csrf,
+            'snapshot_id' => $preMutationSnapshotId,
+            'reason' => 'Restore original tagline',
+        ]);
+        self::assertSame(302, $liveRollback->getStatusCode());
+        self::assertSame('/admin/config?status=rolled_back', $liveRollback->getHeaderLine('Location'));
+
+        $restored = $this->getConfig('site.settings');
+        self::assertSame('Original Tagline', $restored['tagline'] ?? null);
+
+        $afterRollbackResp = $this->get('/admin/config?status=rolled_back', $cookie);
+        self::assertSame(200, $afterRollbackResp->getStatusCode());
+        self::assertStringContainsString('Active configuration rolled back to the selected snapshot successfully.', (string) $afterRollbackResp->getBody());
+
+        // Unknown snapshot returns 404; empty snapshot_id returns 422
+        $unknownSnap = $this->post('/admin/config/rollback', $cookie, [
+            '_csrf' => $csrf,
+            'snapshot_id' => 'snap_does_not_exist',
+        ]);
+        self::assertSame(404, $unknownSnap->getStatusCode());
+
+        $emptySnap = $this->post('/admin/config/rollback', $cookie, [
+            '_csrf' => $csrf,
+            'snapshot_id' => '',
+        ]);
+        self::assertSame(422, $emptySnap->getStatusCode());
+    }
+
+    public function testConfigImportDryRunAndLiveApplyFromSyncStorage(): void
+    {
+        $this->setConfig('site.settings', ['name' => 'Old Site']);
+        $this->setConfig('site.obsolete', ['flag' => true]);
+
+        // Populate sync storage with created, updated, and deleted differences
+        $this->syncStorage->write('site.settings', ['name' => 'Imported Site']);
+        $this->syncStorage->write('site.added', ['enabled' => true]);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Dry-run import shows exact created/updated/deleted diff without changing active storage
+        $dryRunImport = $this->post('/admin/config/import', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'delete_missing' => '1',
+            'reason' => 'Sync release import',
+        ]);
+        self::assertSame(200, $dryRunImport->getStatusCode());
+        $dryRunHtml = (string) $dryRunImport->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Import from Sync Storage', $dryRunHtml);
+        self::assertStringContainsString('Created: 1', $dryRunHtml);
+        self::assertStringContainsString('Updated: 1', $dryRunHtml);
+        self::assertStringContainsString('Deleted: 1', $dryRunHtml);
+        self::assertStringContainsString('site.added', $dryRunHtml);
+        self::assertStringContainsString('site.settings', $dryRunHtml);
+        self::assertStringContainsString('site.obsolete', $dryRunHtml);
+        self::assertStringContainsString('Apply Import Live', $dryRunHtml);
+
+        // Active storage remains untouched after dry-run
+        self::assertSame('Old Site', $this->getConfig('site.settings')['name'] ?? null);
+        self::assertNull($this->getConfig('site.added'));
+        self::assertNotNull($this->getConfig('site.obsolete'));
+
+        // 2. Live import applies all created/updated/deleted changes atomically
+        $liveImport = $this->postUrlEncoded('/admin/config/import', $cookie, [
+            '_csrf' => $csrf,
+            'delete_missing' => '1',
+            'reason' => 'Sync release import',
+        ]);
+        self::assertSame(302, $liveImport->getStatusCode());
+        self::assertSame('/admin/config?status=imported', $liveImport->getHeaderLine('Location'));
+
+        self::assertSame('Imported Site', $this->getConfig('site.settings')['name'] ?? null);
+        self::assertSame(['enabled' => true], $this->getConfig('site.added'));
+        self::assertNull($this->getConfig('site.obsolete'));
+
+        $afterImport = $this->get('/admin/config?status=imported', $cookie);
+        self::assertSame(200, $afterImport->getStatusCode());
+        self::assertStringContainsString('Configuration imported from sync storage successfully.', (string) $afterImport->getBody());
+        self::assertStringContainsString('In Sync', (string) $afterImport->getBody());
+    }
+
+    public function testConfigUiDegradesGracefullyWhenNoSyncStorageIsConfigured(): void
+    {
+        $this->bootKernelWithSyncStorage(null);
+        $this->setConfig('site.settings', ['name' => 'No Sync Site']);
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        $indexResp = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $indexResp->getStatusCode());
+        $html = (string) $indexResp->getBody();
+        self::assertStringContainsString('Not configured', $html);
+        self::assertStringContainsString('No sync storage configured', $html);
+        self::assertStringContainsString('site.settings', $html);
+
+        // Attempting import without sync storage returns 422 cleanly
+        $importResp = $this->post('/admin/config/import', $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(422, $importResp->getStatusCode());
+        self::assertStringContainsString('No sync storage configured', (string) $importResp->getBody());
+
+        // Attempting export without sync storage also returns 422 instead of a misleading success redirect
+        $exportResp = $this->post('/admin/config/export', $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(422, $exportResp->getStatusCode());
+        self::assertStringContainsString('No sync storage configured for export.', (string) $exportResp->getBody());
+
+        $exportDryRunResp = $this->post('/admin/config/export', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+        ]);
+        self::assertSame(422, $exportDryRunResp->getStatusCode());
+        self::assertStringContainsString('No sync storage configured for export.', (string) $exportDryRunResp->getBody());
+    }
+
+    public function testUnauthorizedUsersReceive403AndCsrfIsEnforcedOnAllMutatingPosts(): void
+    {
+        $this->setConfig('site.settings', ['name' => 'Protected']);
+        $this->setConfig('site.settings', ['name' => 'Protected v2']);
+        $snapshotId = $this->listSnapshots()[0]['id'];
+
+        // 1. User with schema.read + config.read ONLY (lacking schema.modify, config.export, config.import)
+        [$readOnlyCookie, $readOnlyCsrf] = $this->login('readonly_user', 'readonly-password');
+
+        self::assertSame(200, $this->get('/admin/schema', $readOnlyCookie)->getStatusCode());
+        self::assertSame(200, $this->get('/admin/config', $readOnlyCookie)->getStatusCode());
+        self::assertSame(200, $this->get('/admin/config/view/site.settings', $readOnlyCookie)->getStatusCode());
+
+        $forbiddenPosts = [
+            ['/admin/schema/entity-types', ['id' => 'blog', 'label' => 'Blog']],
+            ['/admin/schema/bundles', ['entity_type' => 'blog', 'id' => 'post', 'label' => 'Post']],
+            ['/admin/schema/field-storages', ['entity_type' => 'blog', 'name' => 'title', 'type' => 'string']],
+            ['/admin/schema/field-instances', ['entity_type' => 'blog', 'bundle' => 'post', 'field_name' => 'title', 'label' => 'Title']],
+            ['/admin/config/export', ['delete_extra' => '1']],
+            ['/admin/config/import', ['delete_missing' => '1']],
+            ['/admin/config/rollback', ['snapshot_id' => $snapshotId]],
+        ];
+
+        foreach ($forbiddenPosts as [$path, $payload]) {
+            $resp = $this->post($path, $readOnlyCookie, array_merge(['_csrf' => $readOnlyCsrf], $payload));
+            self::assertSame(403, $resp->getStatusCode(), sprintf('Expected 403 for unauthorized POST %s', $path));
+            self::assertSecurityHeadersPresent($resp);
+            self::assertStringContainsString('Permission Denied', (string) $resp->getBody());
+        }
+
+        // 2. User with zero schema/config permissions gets 403 on GET routes too
+        [$noPermCookie] = $this->login('noperm_user', 'noperm-password');
+        self::assertSame(403, $this->get('/admin/schema', $noPermCookie)->getStatusCode());
+        self::assertSame(403, $this->get('/admin/config', $noPermCookie)->getStatusCode());
+        self::assertSame(403, $this->get('/admin/config/view/site.settings', $noPermCookie)->getStatusCode());
+
+        // 3. Even super-admin receives 403 when _csrf is missing on every mutating POST
+        [$adminCookie] = $this->login('admin', 'admin-password');
+        foreach ($forbiddenPosts as [$path, $payload]) {
+            $missingCsrfResp = $this->post($path, $adminCookie, $payload);
+            self::assertSame(403, $missingCsrfResp->getStatusCode(), sprintf('Expected 403 for missing CSRF on POST %s', $path));
+            self::assertSecurityHeadersPresent($missingCsrfResp);
+        }
+    }
+
+    public function testCustomFieldTypeFromRegistryAppearsInSchemaDropdown(): void
+    {
+        $registry = $this->kernel->container()->get(FieldTypeRegistry::class);
+        self::assertInstanceOf(FieldTypeRegistry::class, $registry);
+        $registry->register(new readonly class extends AbstractFieldType {
+            public function type(): string
+            {
+                return 'color_hex';
+            }
+
+            public function jsonSchema(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): array
+            {
+                return ['type' => 'string'];
+            }
+
+            public function normalize(mixed $value, FieldStorageDefinition $storage): mixed
+            {
+                return $value;
+            }
+
+            public function denormalize(mixed $value, FieldStorageDefinition $storage): mixed
+            {
+                return $value;
+            }
+        });
+
+        [$cookie] = $this->login('admin', 'admin-password');
+        $resp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $resp->getStatusCode());
+        $html = (string) $resp->getBody();
+        self::assertStringContainsString('value="color_hex"', $html);
+        self::assertStringContainsString('Color Hex (color_hex)', $html);
+    }
+
+    public function testControllersRejectRequestsWithoutAuthenticatedActor(): void
+    {
+        $schemaController = $this->kernel->container()->get(SchemaAdminController::class);
+        self::assertInstanceOf(SchemaAdminController::class, $schemaController);
+
+        try {
+            $schemaController->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/schema'));
+            self::fail('Expected AdminException for SchemaAdminController without actor.');
+        } catch (AdminException $exception) {
+            self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
+        }
+
+        $configController = $this->kernel->container()->get(ConfigAdminController::class);
+        self::assertInstanceOf(ConfigAdminController::class, $configController);
+
+        try {
+            $configController->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/config'));
+            self::fail('Expected AdminException for ConfigAdminController without actor.');
+        } catch (AdminException $exception) {
+            self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
+        }
+    }
+
+    private function bootKernelWithSyncStorage(?InMemoryConfigStorage $syncStorage): void
+    {
+        $this->kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(syncStorage: $syncStorage),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+        ]);
+        $this->kernel->boot();
+
+        $httpKernel = $this->kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+        $this->httpKernel = $httpKernel;
+
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        $this->operationBus = $bus;
+
+        $this->seedUsersAndRoles();
+    }
+
+    private function seedUsersAndRoles(): void
+    {
+        $now = new DateTimeImmutable('2026-01-01T00:00:00Z', new DateTimeZone('UTC'));
+
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_readonly', name: 'readonly', label: 'Read Only', permissions: ['schema.read', 'config.read']));
+        $roles->save(new Role(id: 'role_schema_only', name: 'schema_only', label: 'Schema Reader Only', permissions: ['schema.read']));
+        $roles->save(new Role(id: 'role_noperm', name: 'noperm', label: 'No Permissions', permissions: []));
+
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $users->save(new User(
+            id: 'user_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            active: true,
+            roleIds: ['role_admin'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+        ));
+
+        $users->save(new User(
+            id: 'user_readonly',
+            username: 'readonly_user',
+            email: 'readonly@example.test',
+            active: true,
+            roleIds: ['role_readonly'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('readonly-password', PASSWORD_ARGON2ID),
+        ));
+
+        $users->save(new User(
+            id: 'user_schema_reader',
+            username: 'schema_reader',
+            email: 'schema@example.test',
+            active: true,
+            roleIds: ['role_schema_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('reader-password', PASSWORD_ARGON2ID),
+        ));
+
+        $users->save(new User(
+            id: 'user_noperm',
+            username: 'noperm_user',
+            email: 'noperm@example.test',
+            active: true,
+            roleIds: ['role_noperm'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('noperm-password', PASSWORD_ARGON2ID),
+        ));
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function login(string $username, string $password): array
+    {
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+        $issued = $authenticator->loginWithPassword($username, $password);
+
+        return [$issued->plaintextToken, $issued->session->csrfToken];
+    }
+
+    private function get(string $path, string $sessionToken): ResponseInterface
+    {
+        $request = $this->psr17
+            ->createServerRequest('GET', 'http://localhost' . $path)
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]);
+
+        return $this->httpKernel->handle($request);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function post(string $path, string $sessionToken, array $body): ResponseInterface
+    {
+        $request = $this->psr17
+            ->createServerRequest('POST', 'http://localhost' . $path)
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken])
+            ->withParsedBody($body);
+
+        return $this->httpKernel->handle($request);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function postUrlEncoded(string $path, string $sessionToken, array $body): ResponseInterface
+    {
+        $request = $this->psr17
+            ->createServerRequest('POST', 'http://localhost' . $path)
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($this->psr17->createStream(http_build_query($body)));
+
+        if (is_string($body['_csrf'] ?? null) && $body['_csrf'] !== '') {
+            $request = $request->withHeader('X-CSRF-Token', $body['_csrf']);
+        }
+
+        return $this->httpKernel->handle($request);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function setConfig(string $name, array $data, ?string $reason = null): void
+    {
+        $input = ['name' => $name, 'data' => $data];
+        if ($reason !== null) {
+            $input['reason'] = $reason;
+        }
+
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'config.set',
+            input: $input,
+            context: $this->systemContext(),
+        ));
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function getConfig(string $name): ?array
+    {
+        $result = $this->operationBus->execute(new OperationRequest(
+            operation: 'config.get',
+            input: ['name' => $name],
+            context: $this->systemContext(),
+        ));
+
+        if (($result->data['exists'] ?? false) !== true || !is_array($result->data['data'] ?? null)) {
+            return null;
+        }
+
+        $normalized = [];
+        foreach ($result->data['data'] as $key => $value) {
+            $normalized[(string) $key] = $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function listConfigNames(string $prefix): array
+    {
+        $result = $this->operationBus->execute(new OperationRequest(
+            operation: 'config.list',
+            input: ['prefix' => $prefix],
+            context: $this->systemContext(),
+        ));
+
+        $names = is_array($result->data['names'] ?? null) ? $result->data['names'] : [];
+        $list = [];
+        foreach ($names as $name) {
+            if (is_string($name)) {
+                $list[] = $name;
+            }
+        }
+
+        return $list;
+    }
+
+    /**
+     * @return list<array{id: string, reason: string}>
+     */
+    private function listSnapshots(): array
+    {
+        $result = $this->operationBus->execute(new OperationRequest(
+            operation: 'config.snapshots',
+            input: ['limit' => 50],
+            context: $this->systemContext(),
+        ));
+
+        $raw = is_array($result->data['snapshots'] ?? null) ? $result->data['snapshots'] : [];
+        $snapshots = [];
+        foreach ($raw as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $snapshots[] = [
+                'id' => is_string($item['id'] ?? null) ? $item['id'] : '',
+                'reason' => is_string($item['reason'] ?? null) ? $item['reason'] : '',
+            ];
+        }
+
+        return $snapshots;
+    }
+
+    private function systemContext(): ExecutionContext
+    {
+        return new ExecutionContext(
+            actor: new AuthenticatedActor(
+                id: 'user_admin',
+                type: ActorType::Human,
+                roleIds: ['role_admin'],
+            ),
+            correlationId: 'test-setup',
+        );
+    }
+
+    private static function assertSecurityHeadersPresent(ResponseInterface $response): void
+    {
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+            $response->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_FRAME_OPTIONS,
+            $response->getHeaderLine('X-Frame-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_CONTENT_TYPE_OPTIONS,
+            $response->getHeaderLine('X-Content-Type-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::REFERRER_POLICY,
+            $response->getHeaderLine('Referrer-Policy'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL,
+            $response->getHeaderLine('Cache-Control'),
+        );
+    }
+}

@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Http;
+
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Http\DiffViewBuilder;
+
+final class DiffViewBuilderTest extends TestCase
+{
+    public function testBuildConfigDiffNormalizesCreatedUpdatedDeletedAndConfirmForm(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $diff = $builder->buildConfigDiff(
+            rawDiff: [
+                'created' => [
+                    ['name' => 'site.new', 'before' => null, 'after' => ['z' => 1, 'a' => 2]],
+                    ['name' => '', 'before' => null, 'after' => []],
+                    'invalid-entry',
+                ],
+                'updated' => [
+                    [
+                        'name' => 'site.settings',
+                        'before' => ['title' => 'Old'],
+                        'after' => ['title' => 'New'],
+                    ],
+                ],
+                'deleted' => [
+                    [
+                        'name' => 'site.legacy',
+                        'before' => ['enabled' => false],
+                        'after' => null,
+                    ],
+                ],
+            ],
+            title: 'Preview Import',
+            isDryRun: true,
+            summary: '3 changes pending.',
+            confirmAction: '/admin/config/import',
+            confirmLabel: 'Apply Import',
+            confirmFields: [['name' => 'delete_missing', 'value' => '1']],
+        );
+
+        self::assertSame('config_diff', $diff['mode']);
+        self::assertSame('Preview Import', $diff['title']);
+        self::assertTrue($diff['is_dry_run']);
+        self::assertSame('3 changes pending.', $diff['summary']);
+        self::assertFalse($diff['is_empty']);
+        self::assertSame(3, $diff['total_changes']);
+        self::assertSame('/admin/config/import', $diff['confirm_action']);
+        self::assertSame('Apply Import', $diff['confirm_label']);
+        self::assertSame([['name' => 'delete_missing', 'value' => '1']], $diff['confirm_fields']);
+
+        self::assertCount(1, $diff['created']);
+        self::assertSame('site.new', $diff['created'][0]['name']);
+        self::assertNull($diff['created'][0]['before_json']);
+        self::assertSame("{\n    \"a\": 2,\n    \"z\": 1\n}", $diff['created'][0]['after_json']);
+
+        self::assertCount(1, $diff['updated']);
+        self::assertSame('site.settings', $diff['updated'][0]['name']);
+        self::assertSame("{\n    \"title\": \"Old\"\n}", $diff['updated'][0]['before_json']);
+        self::assertSame("{\n    \"title\": \"New\"\n}", $diff['updated'][0]['after_json']);
+
+        self::assertCount(1, $diff['deleted']);
+        self::assertSame('site.legacy', $diff['deleted'][0]['name']);
+        self::assertSame("{\n    \"enabled\": false\n}", $diff['deleted'][0]['before_json']);
+        self::assertNull($diff['deleted'][0]['after_json']);
+    }
+
+    public function testBuildConfigDiffHandlesEmptyAndMalformedInputs(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $diff = $builder->buildConfigDiff(
+            rawDiff: [
+                'created' => 'not-an-array',
+                'updated' => [],
+                'deleted' => [],
+            ],
+            title: 'Empty Diff',
+            isDryRun: false,
+        );
+
+        self::assertTrue($diff['is_empty']);
+        self::assertSame(0, $diff['total_changes']);
+        self::assertFalse($diff['is_dry_run']);
+        self::assertNull($diff['summary']);
+        self::assertSame([], $diff['created']);
+        self::assertSame([], $diff['updated']);
+        self::assertSame([], $diff['deleted']);
+    }
+
+    public function testBuildObjectDiffFormatsStatusesAndValueTypes(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $preview = $builder->buildObjectDiff(
+            title: 'Preview Bundle',
+            target: 'entity.bundle.content.article',
+            before: [
+                'id' => 'article',
+                'label' => 'Old Label',
+                'deprecated' => null,
+                'flag' => true,
+                'empty' => '',
+            ],
+            after: [
+                'id' => 'article',
+                'label' => 'Article',
+                'flag' => false,
+                'count' => 3,
+                'ratio' => 1.5,
+                'meta' => ['b' => 2, 'a' => 1],
+            ],
+            changed: true,
+            confirmAction: '/admin/schema/bundles',
+            confirmLabel: 'Apply Bundle Live',
+            confirmFields: [['name' => 'id', 'value' => 'article']],
+        );
+
+        self::assertSame('object_diff', $preview['mode']);
+        self::assertTrue($preview['is_dry_run']);
+        self::assertTrue($preview['changed']);
+        self::assertSame('entity.bundle.content.article', $preview['target']);
+        self::assertNotNull($preview['before_json']);
+        self::assertNotNull($preview['after_json']);
+
+        $byField = [];
+        foreach ($preview['rows'] as $row) {
+            $byField[$row['field']] = $row;
+        }
+
+        self::assertSame('unchanged', $byField['id']['status']);
+        self::assertSame('article', $byField['id']['before']);
+        self::assertSame('article', $byField['id']['after']);
+
+        self::assertSame('changed', $byField['label']['status']);
+        self::assertSame('Old Label', $byField['label']['before']);
+        self::assertSame('Article', $byField['label']['after']);
+
+        self::assertSame('changed', $byField['flag']['status']);
+        self::assertSame('true', $byField['flag']['before']);
+        self::assertSame('false', $byField['flag']['after']);
+
+        self::assertSame('removed', $byField['deprecated']['status']);
+        self::assertSame('null', $byField['deprecated']['before']);
+        self::assertSame('—', $byField['deprecated']['after']);
+
+        self::assertSame('removed', $byField['empty']['status']);
+        self::assertSame('""', $byField['empty']['before']);
+
+        self::assertSame('added', $byField['count']['status']);
+        self::assertSame('—', $byField['count']['before']);
+        self::assertSame('3', $byField['count']['after']);
+
+        self::assertSame('added', $byField['ratio']['status']);
+        self::assertSame('1.5', $byField['ratio']['after']);
+
+        self::assertSame('added', $byField['meta']['status']);
+        self::assertSame("{\n    \"a\": 1,\n    \"b\": 2\n}", $byField['meta']['after']);
+    }
+
+    public function testEncodeCanonicalJsonFormatsEmptyArrayAsObject(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        self::assertSame('{}', $builder->encodeCanonicalJson([]));
+        self::assertSame("{\n    \"a\": 1,\n    \"b\": 2\n}", $builder->encodeCanonicalJson(['b' => 2, 'a' => 1]));
+    }
+}

@@ -1,0 +1,31 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/admin/config">Config Sync</a>
+        <span>/</span>
+        <span><code>{{ config_name }}</code></span>
+    </nav>
+
+    <section class="card" aria-labelledby="config-view-heading">
+        <div class="card-header">
+            <div>
+                <h2 id="config-view-heading" class="card-title"><code>{{ config_name }}</code></h2>
+                {% if config_hash != '' %}
+                    <p class="muted-text">SHA-256: <code>{{ config_hash }}</code></p>
+                {% endif %}
+            </div>
+            <div class="inline-actions">
+                <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    data-copy-target="config-json-viewer"
+                    data-copied-label="Copied JSON"
+                >Copy JSON</button>
+                <a class="btn btn-secondary btn-sm" href="/admin/config">Back to Config Sync</a>
+            </div>
+        </div>
+
+        <pre class="code-block" id="config-json-viewer"><code>{{ canonical_json }}</code></pre>
+    </section>
+{% endblock %}

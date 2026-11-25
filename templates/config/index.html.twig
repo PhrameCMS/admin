@@ -1,0 +1,242 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Configuration action failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview, csrf_token: csrf_token } only %}
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="Configuration summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Active Configs</p>
+            <p class="kpi-value">{{ config_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Pending Sync Changes</p>
+            <p class="kpi-value">{{ sync_diff is not null ? sync_diff.total_changes : 'N/A' }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Snapshots</p>
+            <p class="kpi-value">{{ snapshot_count }}</p>
+        </div>
+    </section>
+
+    {% if sync_diff is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: sync_diff, csrf_token: csrf_token } only %}
+    {% elseif sync_notice is not null %}
+        <section class="card" aria-labelledby="sync-status-heading">
+            <div class="card-header">
+                <h2 id="sync-status-heading" class="card-title">Sync Directory Status</h2>
+                <span class="badge badge-draft">Not configured</span>
+            </div>
+            <div class="alert alert-info">{{ sync_notice }}</div>
+        </section>
+    {% endif %}
+
+    <div class="builder-grid">
+        <section class="card" aria-labelledby="export-heading">
+            <div class="card-header">
+                <h2 id="export-heading" class="card-title">Export Active Config</h2>
+            </div>
+            <p class="muted-text">Export active database configuration deterministically to <code>config/sync/</code>.</p>
+            <form class="form-stack" method="post" action="/admin/config/export">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="export_prefix">Prefix Filter (optional)</label>
+                    <input
+                        class="form-input"
+                        id="export_prefix"
+                        type="text"
+                        name="prefix"
+                        value="{{ prefix }}"
+                        placeholder="e.g. entity."
+                    >
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="delete_extra" value="0">
+                    <label class="form-checkbox">
+                        <input type="checkbox" name="delete_extra" value="1" checked>
+                        <span>Delete extra files in sync storage not present in active storage</span>
+                    </label>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Export (Dry Run)</button>
+                    <button type="submit" class="btn btn-primary">Export to Sync</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="import-heading">
+            <div class="card-header">
+                <h2 id="import-heading" class="card-title">Import from Sync</h2>
+            </div>
+            <p class="muted-text">Validate and atomically import configuration from <code>config/sync/</code> after recording a snapshot.</p>
+            <form class="form-stack" method="post" action="/admin/config/import">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="import_prefix">Prefix Filter (optional)</label>
+                    <input
+                        class="form-input"
+                        id="import_prefix"
+                        type="text"
+                        name="prefix"
+                        value="{{ prefix }}"
+                        placeholder="e.g. entity."
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="import_reason">Snapshot Reason (optional)</label>
+                    <input
+                        class="form-input"
+                        id="import_reason"
+                        type="text"
+                        name="reason"
+                        placeholder="e.g. Release 1.2 config sync"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <input type="hidden" name="delete_missing" value="0">
+                    <label class="form-checkbox">
+                        <input type="checkbox" name="delete_missing" value="1" checked>
+                        <span>Delete active configs missing from sync storage</span>
+                    </label>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Import (Dry Run)</button>
+                    <button
+                        type="submit"
+                        class="btn btn-primary"
+                        data-confirm="Import configuration from sync storage into active database?"
+                    >Import Live</button>
+                </div>
+            </form>
+        </section>
+    </div>
+
+    <section class="card" aria-labelledby="active-configs-heading">
+        <div class="card-header">
+            <h2 id="active-configs-heading" class="card-title">Active Configuration Objects ({{ config_count }})</h2>
+            <form class="filter-inline-form" method="get" action="/admin/config">
+                <input
+                    class="form-input"
+                    type="text"
+                    name="prefix"
+                    value="{{ prefix }}"
+                    placeholder="Filter by prefix..."
+                    aria-label="Filter configuration prefix"
+                >
+                <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
+                {% if prefix != '' %}
+                    <a class="btn btn-secondary btn-sm" href="/admin/config">Clear</a>
+                {% endif %}
+            </form>
+        </div>
+
+        {% if config_names is empty %}
+            <p class="muted-text">No active configuration objects found{% if prefix != '' %} matching prefix <code>{{ prefix }}</code>{% endif %}.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Configuration Name</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for name in config_names %}
+                            <tr>
+                                <td><code>{{ name }}</code></td>
+                                <td>
+                                    <a
+                                        class="btn btn-secondary btn-sm"
+                                        href="/admin/config/view/{{ name|url_encode }}"
+                                    >View JSON</a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+
+    <section class="card" aria-labelledby="snapshots-heading">
+        <div class="card-header">
+            <h2 id="snapshots-heading" class="card-title">Configuration Snapshots &amp; Rollback ({{ snapshot_count }})</h2>
+        </div>
+
+        {% if snapshots is empty %}
+            <p class="muted-text">No immutable configuration snapshots recorded yet.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Snapshot ID</th>
+                            <th>Created At</th>
+                            <th>Actor</th>
+                            <th>Reason</th>
+                            <th>Configs</th>
+                            <th>Hash</th>
+                            <th>Rollback</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for snap in snapshots %}
+                            <tr>
+                                <td><code>{{ snap.id }}</code></td>
+                                <td>{{ snap.created_at }}</td>
+                                <td><code>{{ snap.actor_id }}</code></td>
+                                <td>{{ snap.reason }}</td>
+                                <td>{{ snap.config_count }}</td>
+                                <td><code title="{{ snap.hash }}">{{ snap.short_hash }}</code></td>
+                                <td>
+                                    <div class="inline-actions">
+                                        <form class="inline-form" method="post" action="/admin/config/rollback">
+                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                            <input type="hidden" name="snapshot_id" value="{{ snap.id }}">
+                                            <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">
+                                                Preview Rollback
+                                            </button>
+                                        </form>
+                                        <form class="inline-form" method="post" action="/admin/config/rollback">
+                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                            <input type="hidden" name="snapshot_id" value="{{ snap.id }}">
+                                            <button
+                                                type="submit"
+                                                class="btn btn-danger btn-sm"
+                                                data-confirm="Roll back active configuration to snapshot {{ snap.id }}?"
+                                            >Rollback</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

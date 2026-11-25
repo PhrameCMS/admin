@@ -7,8 +7,10 @@ namespace PhrameCms\Admin\Routing;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
+use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
@@ -145,6 +147,96 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['GET'],
             path: '/admin/content/{entity_type}/{bundle}/{id}/revisions',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->revisions($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.schema.index',
+            methods: ['GET'],
+            path: '/admin/schema',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.schema.entity_type.create',
+            methods: ['POST'],
+            path: '/admin/schema/entity-types',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->createEntityType($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.schema.bundle.create',
+            methods: ['POST'],
+            path: '/admin/schema/bundles',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->createBundle($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.schema.field_storage.create',
+            methods: ['POST'],
+            path: '/admin/schema/field-storages',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->createFieldStorage($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.schema.field_instance.attach',
+            methods: ['POST'],
+            path: '/admin/schema/field-instances',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->attachFieldInstance($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.config.index',
+            methods: ['GET'],
+            path: '/admin/config',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.config.view',
+            methods: ['GET'],
+            path: '/admin/config/view/{name}',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->view($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.config.export',
+            methods: ['POST'],
+            path: '/admin/config/export',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->export($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.config.import',
+            methods: ['POST'],
+            path: '/admin/config/import',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->import($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.config.rollback',
+            methods: ['POST'],
+            path: '/admin/config/rollback',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->rollback($request),
             middlewares: [$this->sessionAuthMiddlewareId],
             meta: ['auth' => 'session'],
         ));

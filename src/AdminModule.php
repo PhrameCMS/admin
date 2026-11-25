@@ -14,8 +14,11 @@ use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
+use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Http\DiffViewBuilder;
+use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Admin\Routing\AdminRouteProvider;
@@ -25,6 +28,7 @@ use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
@@ -183,6 +187,11 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            DiffViewBuilder::class,
+            static fn(): DiffViewBuilder => new DiffViewBuilder(),
+        );
+
+        $builder->singleton(
             DashboardController::class,
             static fn(ContainerInterface $container): DashboardController => new DashboardController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
@@ -197,6 +206,25 @@ final readonly class AdminModule implements ModuleInterface
                 schemaFormMapper: self::resolveTyped($container, SchemaFormMapper::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
                 formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
+            ),
+        );
+
+        $builder->singleton(
+            SchemaAdminController::class,
+            static fn(ContainerInterface $container): SchemaAdminController => new SchemaAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                fieldTypeRegistry: self::resolveTyped($container, FieldTypeRegistryInterface::class),
+            ),
+        );
+
+        $builder->singleton(
+            ConfigAdminController::class,
+            static fn(ContainerInterface $container): ConfigAdminController => new ConfigAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
             ),
         );
 
