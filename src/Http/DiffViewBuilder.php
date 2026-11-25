@@ -95,6 +95,7 @@ final readonly class DiffViewBuilder
         ?string $confirmAction = null,
         ?string $confirmLabel = null,
         array $confirmFields = [],
+        bool $isDryRun = true,
     ): array {
         $beforeMap = $before ?? [];
         $afterMap = $after ?? [];
@@ -133,7 +134,7 @@ final readonly class DiffViewBuilder
         return [
             'mode' => 'object_diff',
             'title' => $title,
-            'is_dry_run' => true,
+            'is_dry_run' => $isDryRun,
             'target' => $target,
             'changed' => $changed,
             'rows' => $rows,

@@ -10,8 +10,13 @@ use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\User\Security\AuthenticatedActor;
 
@@ -43,6 +48,14 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'content',
                 'weight' => 10,
                 'requiredPermission' => 'schema.read',
+            ],
+            [
+                'id' => 'proposals',
+                'label' => 'Proposals',
+                'path' => '/admin/proposals',
+                'group' => 'content',
+                'weight' => 15,
+                'requiredPermission' => 'proposal.read',
             ],
             [
                 'id' => 'schema',
@@ -186,6 +199,40 @@ final class AdminMenuBuilderTest extends TestCase
         self::assertCount(1, $groups[0]['items']);
         self::assertSame('dashboard', $groups[0]['items'][0]['id']);
         self::assertTrue($groups[0]['items'][0]['active']);
+    }
+
+    public function testCoreAdminMenuProviderOmitsProposalsWhenOperationIsNotRegistered(): void
+    {
+        $emptyRegistry = new OperationRegistry();
+        $providerWithoutProposals = new CoreAdminMenuProvider($emptyRegistry);
+        $idsWithout = array_map(static fn(AdminMenuItem $item): string => $item->id, $providerWithoutProposals->items());
+        self::assertNotContains('proposals', $idsWithout);
+
+        $registryWithProposals = new OperationRegistry([
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'proposal.list',
+                        description: 'Stub proposal list',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        requiredPermissions: ['proposal.read'],
+                        mutatesState: false,
+                        supportsDryRun: false,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult(data: [], dryRun: false);
+                }
+            },
+        ]);
+
+        $providerWithProposals = new CoreAdminMenuProvider($registryWithProposals);
+        $idsWith = array_map(static fn(AdminMenuItem $item): string => $item->id, $providerWithProposals->items());
+        self::assertContains('proposals', $idsWith);
     }
 
     private function createScopeEnforcer(): PolicyEnforcerInterface

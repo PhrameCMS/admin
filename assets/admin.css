@@ -244,6 +244,12 @@ pre {
     margin: 0;
 }
 
+.kpi-link {
+    margin: 0.35rem 0 0;
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
 .dashboard-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
@@ -321,10 +327,29 @@ pre {
 }
 
 .badge-denied,
-.badge-danger {
+.badge-danger,
+.badge-proposal-rejected {
     background-color: var(--admin-danger-bg);
     color: var(--admin-danger);
     border-color: var(--admin-danger-border);
+}
+
+.badge-proposal-pending {
+    background-color: var(--admin-warning-bg);
+    color: var(--admin-warning);
+    border-color: var(--admin-warning-border);
+}
+
+.badge-proposal-approved {
+    background-color: var(--admin-success-bg);
+    color: var(--admin-success);
+    border-color: var(--admin-success-border);
+}
+
+.badge-proposal-cancelled {
+    background-color: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
 }
 
 .badge-actor-human {

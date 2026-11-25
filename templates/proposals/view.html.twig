@@ -1,0 +1,267 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/admin/proposals">Proposals</a>
+        <span>/</span>
+        <span><code>{{ proposal.id }}</code></span>
+    </nav>
+
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Proposal action failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if conflict is not null %}
+        <section class="card danger-zone" role="alert" aria-labelledby="proposal-conflict-heading">
+            <div class="card-header">
+                <h2 id="proposal-conflict-heading" class="card-title">Conflict Detected (409) — Target Changed Since Submission</h2>
+                <span class="badge badge-danger">Stale Proposal</span>
+            </div>
+
+            <div class="alert alert-warning">
+                <strong>Underlying target modified:</strong> {{ conflict.message }}
+                <div class="entity-meta-bar">
+                    <span>Expected <code>beforeHash</code>: <code>{{ conflict.expected_before_hash ?? 'null' }}</code></span>
+                    <span>Current <code>beforeHash</code>: <code>{{ conflict.actual_before_hash ?? 'null' }}</code></span>
+                </div>
+            </div>
+
+            {% if conflict.fresh_diff is not null %}
+                {% include 'partials/diff_preview.html.twig' with { diff: conflict.fresh_diff } only %}
+            {% endif %}
+
+            {% if proposal.status == 'pending' and can_review %}
+                <form class="form-stack" method="post" action="/admin/proposals/{{ proposal.id|url_encode }}/approve">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <input type="hidden" name="force" value="1">
+                    <div class="form-field">
+                        <label class="form-label" for="force_review_note">Review Note (optional)</label>
+                        <textarea
+                            class="form-textarea"
+                            id="force_review_note"
+                            name="review_note"
+                            rows="2"
+                            placeholder="Explain why forcing approval over the changed target is safe"
+                        >{{ approve_note }}</textarea>
+                    </div>
+                    <div class="form-actions">
+                        <button
+                            type="submit"
+                            class="btn btn-danger"
+                            data-confirm="Force approve and apply this proposal despite target drift?"
+                        >Force Approve &amp; Apply</button>
+                        <a class="btn btn-secondary" href="/admin/proposals/{{ proposal.id|url_encode }}">Cancel</a>
+                    </div>
+                </form>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        <section class="card" aria-labelledby="proposal-dry-run-heading">
+            <div class="card-header">
+                <h2 id="proposal-dry-run-heading" class="card-title">Dry-Run Re-Check Result</h2>
+                {% if dry_run_preview.stale %}
+                    <span class="badge badge-danger">Stale — Target Changed</span>
+                {% else %}
+                    <span class="badge badge-success">Up to Date</span>
+                {% endif %}
+            </div>
+
+            {% if dry_run_preview.stale %}
+                <div class="alert alert-warning">
+                    Underlying target changed since submission (expected <code>{{ dry_run_preview.expected_before_hash ?? 'null' }}</code>, current <code>{{ dry_run_preview.actual_before_hash ?? 'null' }}</code>).
+                </div>
+            {% endif %}
+
+            {% if dry_run_preview.diff is not null %}
+                {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview.diff, csrf_token: csrf_token } only %}
+            {% else %}
+                <p class="muted-text">Dry-run re-check completed with no structured diff returned.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    <section class="card" aria-labelledby="proposal-meta-heading">
+        <div class="card-header">
+            <div>
+                <h2 id="proposal-meta-heading" class="card-title">{{ proposal.display_label }}</h2>
+                <div class="audit-submeta">Proposal ID: <code>{{ proposal.id }}</code></div>
+            </div>
+            <span class="badge badge-proposal-{{ proposal.status }}">{{ proposal.status|capitalize }}</span>
+        </div>
+
+        <div class="table-wrap">
+            <table class="admin-table">
+                <tbody>
+                    <tr>
+                        <th>Operation</th>
+                        <td><code>{{ proposal.operation }}</code></td>
+                    </tr>
+                    <tr>
+                        <th>Target</th>
+                        <td>
+                            {% if proposal.target is not null %}
+                                <code>{{ proposal.target }}</code>
+                            {% else %}
+                                <span class="muted-text">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Proposer</th>
+                        <td>
+                            <div class="badge-list">
+                                <span class="badge badge-actor-{{ proposal.proposed_by_type }}">{{ proposal.proposed_by_type_label }}</span>
+                                <span title="{{ proposal.proposed_by }}">{{ proposal.proposed_by_label|default(proposal.proposed_by) }}</span>
+                            </div>
+                        </td>
+                    </tr>
+                    {% if proposal.on_behalf_of is not null %}
+                        <tr>
+                            <th>On Behalf Of</th>
+                            <td>
+                                <span title="{{ proposal.on_behalf_of }}">{{ proposal.on_behalf_of_label|default(proposal.on_behalf_of) }}</span>
+                            </td>
+                        </tr>
+                    {% endif %}
+                    <tr>
+                        <th>Reason</th>
+                        <td>
+                            {% if proposal.reason != '' %}
+                                {{ proposal.reason }}
+                            {% else %}
+                                <span class="muted-text">No reason provided.</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Submitted</th>
+                        <td><code>{{ proposal.created_at }}</code></td>
+                    </tr>
+                    <tr>
+                        <th>Hashes</th>
+                        <td>
+                            <div>Before: <code>{{ proposal.before_hash ?? 'null' }}</code></div>
+                            <div>After: <code>{{ proposal.after_hash ?? 'null' }}</code></div>
+                        </td>
+                    </tr>
+                    {% if proposal.reviewed_by is not null or proposal.reviewed_at is not null or proposal.review_note is not null %}
+                        <tr>
+                            <th>Human Review</th>
+                            <td>
+                                {% if proposal.reviewed_by is not null %}
+                                    <div>
+                                        Reviewed by:
+                                        <span title="{{ proposal.reviewed_by }}">{{ proposal.reviewed_by_label|default(proposal.reviewed_by) }}</span>
+                                    </div>
+                                {% endif %}
+                                {% if proposal.reviewed_at is not null %}
+                                    <div class="audit-submeta">Reviewed at: <code>{{ proposal.reviewed_at }}</code></div>
+                                {% endif %}
+                                {% if proposal.applied_correlation_id is not null %}
+                                    <div class="audit-submeta">Applied correlation ID: <code>{{ proposal.applied_correlation_id }}</code></div>
+                                {% endif %}
+                                {% if proposal.review_note is not null %}
+                                    <p class="revision-log">{{ proposal.review_note }}</p>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    {% if stored_diff is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: stored_diff } only %}
+    {% else %}
+        <section class="card" aria-labelledby="proposal-diff-empty-heading">
+            <div class="card-header">
+                <h2 id="proposal-diff-empty-heading" class="card-title">Proposed Canonical Diff</h2>
+            </div>
+            <p class="muted-text">No structured diff was captured for this proposal.</p>
+        </section>
+    {% endif %}
+
+    <section class="card" aria-labelledby="proposal-input-heading">
+        <div class="card-header">
+            <h2 id="proposal-input-heading" class="card-title">Submitted Operation Input JSON</h2>
+            <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-copy-target="proposal-input-json"
+                data-copied-label="Copied JSON"
+            >Copy JSON</button>
+        </div>
+        <pre class="code-block" id="proposal-input-json"><code>{{ proposal.input_json }}</code></pre>
+    </section>
+
+    {% if proposal.status == 'pending' and can_review %}
+        <div class="builder-grid">
+            <section class="card" aria-labelledby="approve-proposal-heading">
+                <div class="card-header">
+                    <h2 id="approve-proposal-heading" class="card-title">Approve &amp; Apply</h2>
+                    <span class="badge badge-success">Live Execution</span>
+                </div>
+                <p class="muted-text">
+                    Approving executes <code>{{ proposal.operation }}</code> live through <code>OperationBus</code> using your human permissions.
+                </p>
+                <form class="form-stack" method="post" action="/admin/proposals/{{ proposal.id|url_encode }}/approve">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <div class="form-field">
+                        <label class="form-label" for="approve_review_note">Review Note (optional)</label>
+                        <textarea
+                            class="form-textarea"
+                            id="approve_review_note"
+                            name="review_note"
+                            rows="3"
+                            placeholder="Optional note recorded on the approved proposal"
+                        >{{ approve_note }}</textarea>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Approve &amp; Apply</button>
+                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Dry-Run Re-Check</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="card danger-zone" aria-labelledby="reject-proposal-heading">
+                <div class="card-header">
+                    <h2 id="reject-proposal-heading" class="card-title">Reject Proposal</h2>
+                    <span class="badge badge-danger">No State Change</span>
+                </div>
+                <p class="muted-text">
+                    Rejecting marks this proposal as <code>rejected</code> and preserves your feedback for the proposing agent or editor.
+                </p>
+                <form class="form-stack" method="post" action="/admin/proposals/{{ proposal.id|url_encode }}/reject">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <div class="form-field">
+                        <label class="form-label" for="reject_review_note">Review Note / Feedback</label>
+                        <textarea
+                            class="form-textarea"
+                            id="reject_review_note"
+                            name="review_note"
+                            rows="3"
+                            placeholder="Explain what needs to be changed before resubmitting"
+                        >{{ reject_note }}</textarea>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-danger">Reject Proposal</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+    {% endif %}
+{% endblock %}

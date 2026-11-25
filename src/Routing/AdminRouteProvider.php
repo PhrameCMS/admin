@@ -13,6 +13,7 @@ use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\Route;
@@ -339,6 +340,42 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['POST'],
             path: '/admin/appearance',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AppearanceAdminController::class)->update($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.proposals.index',
+            methods: ['GET'],
+            path: '/admin/proposals',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ProposalAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.proposals.view',
+            methods: ['GET'],
+            path: '/admin/proposals/{id}',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ProposalAdminController::class)->view($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.proposals.approve',
+            methods: ['POST'],
+            path: '/admin/proposals/{id}/approve',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ProposalAdminController::class)->approve($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.proposals.reject',
+            methods: ['POST'],
+            path: '/admin/proposals/{id}/reject',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ProposalAdminController::class)->reject($request),
             middlewares: [$this->sessionAuthMiddlewareId],
             meta: ['auth' => 'session'],
         ));

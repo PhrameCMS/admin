@@ -10,6 +10,7 @@ use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Entity\Workflow\WorkflowState;
@@ -29,6 +30,7 @@ final readonly class DashboardController
         private OperationBus $operationBus,
         private AdminResponder $responder,
         private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?OperationRegistry $operationRegistry = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -51,6 +53,7 @@ final readonly class DashboardController
         $schemaSummary = $this->loadSchemaSummary($context);
         $queueSummary = $this->loadQueueSummary($context, $schemaSummary);
         $auditSummary = $this->loadAuditSummary($context);
+        $proposalsSummary = $this->loadProposalsSummary($context);
 
         return $this->responder->renderPage(
             request: $request,
@@ -60,6 +63,7 @@ final readonly class DashboardController
                 'schema' => $schemaSummary,
                 'queue' => $queueSummary,
                 'audit' => $auditSummary,
+                'proposals' => $proposalsSummary,
             ],
         );
     }
@@ -440,6 +444,66 @@ final readonly class DashboardController
         }
 
         return $fallback;
+    }
+
+    /**
+     * @return array{
+     *     available: bool,
+     *     permitted: bool,
+     *     pending_count: int,
+     *     approved_count: int,
+     *     rejected_count: int,
+     * }
+     */
+    private function loadProposalsSummary(ExecutionContext $context): array
+    {
+        if ($this->operationRegistry !== null && !$this->operationRegistry->has('proposal.list')) {
+            return [
+                'available' => false,
+                'permitted' => false,
+                'pending_count' => 0,
+                'approved_count' => 0,
+                'rejected_count' => 0,
+            ];
+        }
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'proposal.list',
+                input: [
+                    'status' => 'pending',
+                    'limit' => 1,
+                ],
+                context: $context,
+            ));
+        } catch (OperationNotFoundException) {
+            return [
+                'available' => false,
+                'permitted' => false,
+                'pending_count' => 0,
+                'approved_count' => 0,
+                'rejected_count' => 0,
+            ];
+        } catch (AuthorizationException) {
+            return [
+                'available' => true,
+                'permitted' => false,
+                'pending_count' => 0,
+                'approved_count' => 0,
+                'rejected_count' => 0,
+            ];
+        }
+
+        $counts = is_array($result->data['counts'] ?? null) ? $result->data['counts'] : [];
+        $fallbackTotal = is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+
+        return [
+            'available' => true,
+            'permitted' => true,
+            'pending_count' => is_int($counts['pending'] ?? null) ? $counts['pending'] : $fallbackTotal,
+            'approved_count' => is_int($counts['approved'] ?? null) ? $counts['approved'] : 0,
+            'rejected_count' => is_int($counts['rejected'] ?? null) ? $counts['rejected'] : 0,
+        ];
     }
 
     private function resolveActorLabel(string $actorId, ?string $actorType = null): string

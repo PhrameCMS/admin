@@ -26,6 +26,15 @@
             <p class="kpi-label">Denied RBAC Attempts</p>
             <p class="kpi-value">{{ audit.permitted ? audit.denied_count : '—' }}</p>
         </div>
+        {% if proposals is defined and proposals.available %}
+            <div class="kpi-card">
+                <p class="kpi-label">Pending Proposals</p>
+                <p class="kpi-value">{{ proposals.permitted ? proposals.pending_count : '—' }}</p>
+                {% if proposals.permitted %}
+                    <p class="kpi-link"><a href="/admin/proposals">Review proposals</a></p>
+                {% endif %}
+            </div>
+        {% endif %}
     </section>
 
     <div class="dashboard-grid">

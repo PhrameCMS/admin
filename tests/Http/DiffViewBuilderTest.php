@@ -160,6 +160,16 @@ final class DiffViewBuilderTest extends TestCase
 
         self::assertSame('added', $byField['meta']['status']);
         self::assertSame("{\n    \"a\": 1,\n    \"b\": 2\n}", $byField['meta']['after']);
+
+        $stored = $builder->buildObjectDiff(
+            title: 'Stored Diff',
+            target: 'ent_1',
+            before: ['a' => 1],
+            after: ['a' => 2],
+            changed: true,
+            isDryRun: false,
+        );
+        self::assertFalse($stored['is_dry_run']);
     }
 
     public function testEncodeCanonicalJsonFormatsEmptyArrayAsObject(): void

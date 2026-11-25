@@ -1,0 +1,135 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <section class="kpi-grid" aria-label="Proposals summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Pending Review</p>
+            <p class="kpi-value">{{ counts.pending }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Approved</p>
+            <p class="kpi-value">{{ counts.approved }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Rejected</p>
+            <p class="kpi-value">{{ counts.rejected }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Cancelled</p>
+            <p class="kpi-value">{{ counts.cancelled }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="proposals-queue-heading">
+        <div class="card-header">
+            <h2 id="proposals-queue-heading" class="card-title">Proposals Review Queue ({{ total }})</h2>
+            <span class="badge badge-in_review">Human-in-the-Loop</span>
+        </div>
+
+        <div class="filter-bar">
+            <div class="filter-tabs" role="navigation" aria-label="Proposal status filter">
+                {% for tab in status_tabs %}
+                    <a
+                        class="filter-tab{% if active_tab == tab %} is-active{% endif %}"
+                        href="/admin/proposals?status={{ tab|url_encode }}&amp;limit={{ limit }}"
+                    >{{ tab|capitalize }} ({{ counts[tab] }})</a>
+                {% endfor %}
+            </div>
+            <span class="muted-text">
+                {% if total > 0 %}
+                    Showing {{ pagination.showing_from }}–{{ pagination.showing_to }} of {{ total }}
+                {% else %}
+                    0 proposals
+                {% endif %}
+            </span>
+        </div>
+
+        {% if items is empty %}
+            <p class="muted-text">No proposals match the current filter.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Proposal</th>
+                            <th>Operation &amp; Target</th>
+                            <th>Proposer</th>
+                            <th>Reason</th>
+                            <th>Status</th>
+                            <th>Submitted</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in items %}
+                            <tr>
+                                <td>
+                                    <a href="/admin/proposals/{{ item.id|url_encode }}">
+                                        <strong>{{ item.display_label }}</strong>
+                                    </a>
+                                    <div class="audit-submeta"><code>{{ item.id }}</code></div>
+                                </td>
+                                <td>
+                                    <code>{{ item.operation }}</code>
+                                    {% if item.target is not null %}
+                                        <div class="audit-submeta">Target: <code>{{ item.target }}</code></div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="badge-list">
+                                        <span class="badge badge-actor-{{ item.proposed_by_type }}">{{ item.proposed_by_type_label }}</span>
+                                        <span title="{{ item.proposed_by }}">{{ item.proposed_by_label|default(item.proposed_by) }}</span>
+                                    </div>
+                                    {% if item.on_behalf_of is not null %}
+                                        <div class="audit-submeta">
+                                            On behalf of: <span title="{{ item.on_behalf_of }}">{{ item.on_behalf_of_label|default(item.on_behalf_of) }}</span>
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if item.reason != '' %}
+                                        {{ item.reason }}
+                                    {% else %}
+                                        <span class="muted-text">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <span class="badge badge-proposal-{{ item.status }}">{{ item.status|capitalize }}</span>
+                                </td>
+                                <td>
+                                    <code>{{ item.created_at }}</code>
+                                </td>
+                                <td>
+                                    <a class="btn btn-secondary btn-sm" href="/admin/proposals/{{ item.id|url_encode }}">
+                                        {{ item.status == 'pending' ? 'Review' : 'Inspect' }}
+                                    </a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+
+        {% if pagination.has_prev or pagination.has_next %}
+            <div class="pagination" aria-label="Pagination">
+                <div>
+                    {% if pagination.has_prev %}
+                        <a
+                            class="btn btn-secondary btn-sm"
+                            href="/admin/proposals?status={{ active_tab|url_encode }}&amp;limit={{ limit }}&amp;offset={{ pagination.prev_offset }}"
+                        >Previous</a>
+                    {% endif %}
+                </div>
+                <div>
+                    {% if pagination.has_next %}
+                        <a
+                            class="btn btn-secondary btn-sm"
+                            href="/admin/proposals?status={{ active_tab|url_encode }}&amp;limit={{ limit }}&amp;offset={{ pagination.next_offset }}"
+                        >Next</a>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Navigation;
 
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Core\Operation\OperationRegistry;
 
 final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
 {
+    public function __construct(
+        private ?OperationRegistry $operationRegistry = null,
+    ) {}
+
     /**
      * @return list<AdminMenuItem>
      */
     public function items(): array
     {
-        return [
+        $items = [
             new AdminMenuItem(
                 id: 'dashboard',
                 label: 'Dashboard',
@@ -30,6 +35,21 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
                 weight: 10,
                 requiredPermission: 'schema.read',
             ),
+        ];
+
+        if ($this->operationRegistry === null || $this->operationRegistry->has('proposal.list')) {
+            $items[] = new AdminMenuItem(
+                id: 'proposals',
+                label: 'Proposals',
+                path: '/admin/proposals',
+                group: 'content',
+                weight: 15,
+                requiredPermission: 'proposal.read',
+            );
+        }
+
+        return [
+            ...$items,
             new AdminMenuItem(
                 id: 'schema',
                 label: 'Schema Builder',

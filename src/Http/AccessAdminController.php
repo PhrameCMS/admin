@@ -67,6 +67,9 @@ final readonly class AccessAdminController
         'agent_token.read',
         'agent_token.write',
         'audit.read',
+        'proposal.read',
+        'proposal.create',
+        'proposal.review',
     ];
 
     /** @var list<string> */
@@ -81,6 +84,12 @@ final readonly class AccessAdminController
         'user.read',
         'role.read',
         'agent_token.read',
+        'proposal.read',
+        'proposal.create',
+        'propose.schema.modify',
+        'propose.config.write',
+        'propose.entity.content.create',
+        'propose.entity.content.update',
     ];
 
     /** @var list<array{value: string, label: string}> */

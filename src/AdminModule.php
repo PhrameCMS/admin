@@ -24,6 +24,7 @@ use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Http\DiffViewBuilder;
+use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
@@ -40,6 +41,7 @@ use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
@@ -203,7 +205,11 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             CoreAdminMenuProvider::class,
-            static fn(): CoreAdminMenuProvider => new CoreAdminMenuProvider(),
+            static fn(ContainerInterface $container): CoreAdminMenuProvider => new CoreAdminMenuProvider(
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
+            ),
             [AdminMenuProviderInterface::SERVICE_TAG],
         );
 
@@ -300,6 +306,9 @@ final readonly class AdminModule implements ModuleInterface
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
             ),
         );
 
@@ -364,6 +373,22 @@ final readonly class AdminModule implements ModuleInterface
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 defaultTheme: $activeTheme,
                 defaultBrandName: $brandName,
+            ),
+        );
+
+        $builder->singleton(
+            ProposalAdminController::class,
+            static fn(ContainerInterface $container): ProposalAdminController => new ProposalAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 
