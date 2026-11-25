@@ -10,9 +10,11 @@ use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
+use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
@@ -23,6 +25,7 @@ use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Admin\Routing\AdminRouteProvider;
 use PhrameCms\Config\ConfigModule;
+use PhrameCms\Core\Clock\SystemClock;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
@@ -38,6 +41,7 @@ use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Security\SessionManager;
 use PhrameCms\User\UserModule;
+use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
@@ -225,6 +229,25 @@ final readonly class AdminModule implements ModuleInterface
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+            ),
+        );
+
+        $builder->singleton(
+            AccessAdminController::class,
+            static fn(ContainerInterface $container): AccessAdminController => new AccessAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                clock: $container->has(ClockInterface::class)
+                    ? self::resolveTyped($container, ClockInterface::class)
+                    : new SystemClock(),
+            ),
+        );
+
+        $builder->singleton(
+            AuditAdminController::class,
+            static fn(ContainerInterface $container): AuditAdminController => new AuditAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
             ),
         );
 

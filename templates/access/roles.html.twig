@@ -1,0 +1,137 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Role creation failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="card" aria-labelledby="roles-table-heading">
+        <div class="card-header">
+            <h2 id="roles-table-heading" class="card-title">RBAC Roles ({{ role_count }})</h2>
+            <a class="btn btn-secondary btn-sm" href="/admin/users">Manage Users</a>
+        </div>
+
+        {% if roles is empty %}
+            <p class="muted-text">No RBAC roles defined yet.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Label</th>
+                            <th>Machine Name</th>
+                            <th>Role ID</th>
+                            <th>Permissions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for role in roles %}
+                            <tr>
+                                <td><strong>{{ role.label }}</strong></td>
+                                <td><code>{{ role.name }}</code></td>
+                                <td><code>{{ role.id }}</code></td>
+                                <td>
+                                    {% if role.permissions is empty %}
+                                        <span class="muted-text">None (deny-all)</span>
+                                    {% else %}
+                                        <div class="badge-list">
+                                            {% for permission in role.permissions %}
+                                                <span class="badge badge-draft"><code>{{ permission }}</code></span>
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+
+    <section class="card" aria-labelledby="create-role-heading">
+        <div class="card-header">
+            <h2 id="create-role-heading" class="card-title">Create RBAC Role</h2>
+        </div>
+
+        <form class="form-stack" method="post" action="/admin/roles/create">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="builder-grid">
+                <div class="form-field">
+                    <label class="form-label" for="role_name">
+                        Machine Name<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="role_name"
+                        type="text"
+                        name="name"
+                        value="{{ create_form.name }}"
+                        placeholder="e.g. content_reviewer"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="role_label">
+                        Display Label<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="role_label"
+                        type="text"
+                        name="label"
+                        value="{{ create_form.label }}"
+                        placeholder="e.g. Content Reviewer"
+                        required
+                    >
+                </div>
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">Permissions</span>
+                <div class="checkbox-grid">
+                    {% for perm in preset_permissions %}
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="permissions[]"
+                                value="{{ perm }}"
+                                {% if perm in create_form.permissions %} checked{% endif %}
+                            >
+                            <code>{{ perm }}</code>
+                        </label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="role_custom_permissions">Additional Permissions (comma or newline separated)</label>
+                <textarea
+                    class="form-textarea form-textarea-mono"
+                    id="role_custom_permissions"
+                    name="custom_permissions"
+                    rows="3"
+                    placeholder="e.g. entity.content.article.read, entity.content.article.create"
+                >{{ create_form.custom_permissions }}</textarea>
+                <span class="form-help">Supports exact permissions or segment prefix wildcards such as <code>entity.content.*</code>.</span>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Create Role</button>
+            </div>
+        </form>
+    </section>
+{% endblock %}

@@ -1,0 +1,201 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Audit query failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="Audit log summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Matching Records</p>
+            <p class="kpi-value">{{ record_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">AI Agent Actions</p>
+            <p class="kpi-value">{{ agent_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Denied / Failed</p>
+            <p class="kpi-value">{{ denied_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Dry-Run Executions</p>
+            <p class="kpi-value">{{ dry_run_count }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="audit-filters-heading">
+        <div class="card-header">
+            <h2 id="audit-filters-heading" class="card-title">Filter Immutable Audit Trail</h2>
+            <span class="badge badge-draft">Append-Only</span>
+        </div>
+
+        <form class="form-stack" method="get" action="/admin/audit">
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label class="form-label" for="audit_actor_type">Actor Type</label>
+                    <select class="form-select" id="audit_actor_type" name="actor_type">
+                        <option value=""{% if filters.actor_type == '' %} selected{% endif %}>All actors</option>
+                        <option value="agent"{% if filters.actor_type == 'agent' %} selected{% endif %}>AI Agent</option>
+                        <option value="human"{% if filters.actor_type == 'human' %} selected{% endif %}>Human</option>
+                        <option value="system"{% if filters.actor_type == 'system' %} selected{% endif %}>System</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="audit_actor_id">Actor ID</label>
+                    <input
+                        class="form-input"
+                        id="audit_actor_id"
+                        type="text"
+                        name="actor_id"
+                        value="{{ filters.actor_id }}"
+                        placeholder="e.g. usr_... or tok_..."
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="audit_operation">Operation</label>
+                    <input
+                        class="form-input"
+                        id="audit_operation"
+                        type="text"
+                        name="operation"
+                        value="{{ filters.operation }}"
+                        placeholder="e.g. entity.delete"
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="audit_outcome">Outcome</label>
+                    <select class="form-select" id="audit_outcome" name="outcome">
+                        <option value=""{% if filters.outcome == '' %} selected{% endif %}>All outcomes</option>
+                        <option value="success"{% if filters.outcome == 'success' %} selected{% endif %}>Allowed (Success)</option>
+                        <option value="denied"{% if filters.outcome == 'denied' %} selected{% endif %}>Denied / Failed</option>
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="audit_limit">Limit</label>
+                    <input
+                        class="form-input"
+                        id="audit_limit"
+                        type="number"
+                        name="limit"
+                        min="1"
+                        max="200"
+                        value="{{ filters.limit }}"
+                    >
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
+                {% if has_active_filters %}
+                    <a class="btn btn-secondary btn-sm" href="/admin/audit">Reset Filters</a>
+                {% endif %}
+            </div>
+        </form>
+    </section>
+
+    <section class="card" aria-labelledby="audit-table-heading">
+        <div class="card-header">
+            <h2 id="audit-table-heading" class="card-title">Audit Records ({{ record_count }})</h2>
+        </div>
+
+        {% if records is empty %}
+            <p class="muted-text">No audit records match the current filters.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Actor</th>
+                            <th>Operation &amp; Target</th>
+                            <th>Outcome &amp; Details</th>
+                            <th>Correlation ID</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for record in records %}
+                            <tr class="{% if not record.success %}audit-row-denied{% endif %}">
+                                <td>
+                                    <code>{{ record.occurred_at }}</code>
+                                    <div class="audit-submeta"><code>{{ record.id }}</code></div>
+                                </td>
+                                <td>
+                                    <div class="badge-list">
+                                        <span class="badge badge-actor-{{ record.actor_type }}">{{ record.actor_label }}</span>
+                                        <code>{{ record.actor_id }}</code>
+                                    </div>
+                                    {% if record.on_behalf_of is not null %}
+                                        <div class="audit-submeta">
+                                            On behalf of: <code>{{ record.on_behalf_of }}</code>
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="badge-list">
+                                        <code>{{ record.operation }}</code>
+                                        {% if record.dry_run %}
+                                            <span class="badge badge-dry-run">Dry Run</span>
+                                        {% endif %}
+                                        {% if record.replayed %}
+                                            <span class="badge badge-draft">Replayed</span>
+                                        {% endif %}
+                                    </div>
+                                    {% if record.target is not null %}
+                                        <div class="audit-submeta">Target: <code>{{ record.target }}</code></div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if record.success %}
+                                        <span class="badge badge-success">Allowed</span>
+                                    {% elseif record.is_rbac_denial %}
+                                        <span class="badge badge-denied">Denied (RBAC)</span>
+                                    {% else %}
+                                        <span class="badge badge-denied">Failed</span>
+                                    {% endif %}
+
+                                    {% if not record.success %}
+                                        <div class="audit-denial-detail">
+                                            {% if record.missing_permissions is not empty %}
+                                                <div class="badge-list">
+                                                    <span>Missing permissions:</span>
+                                                    {% for perm in record.missing_permissions %}
+                                                        <span class="badge badge-denied"><code>{{ perm }}</code></span>
+                                                    {% endfor %}
+                                                </div>
+                                            {% elseif record.required_permissions is not empty %}
+                                                <div class="badge-list">
+                                                    <span>Required permissions:</span>
+                                                    {% for perm in record.required_permissions %}
+                                                        <span class="badge badge-denied"><code>{{ perm }}</code></span>
+                                                    {% endfor %}
+                                                </div>
+                                            {% endif %}
+                                            {% if record.error is not null %}
+                                                <div>{{ record.error }}</div>
+                                            {% endif %}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <code>{{ record.correlation_id }}</code>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

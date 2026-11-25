@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Routing;
 
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AssetController;
+use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
@@ -237,6 +239,87 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['POST'],
             path: '/admin/config/rollback',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ConfigAdminController::class)->rollback($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.users.index',
+            methods: ['GET'],
+            path: '/admin/users',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->users($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.users.create',
+            methods: ['POST'],
+            path: '/admin/users/create',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createUser($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.users.assign_role',
+            methods: ['POST'],
+            path: '/admin/users/assign-role',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->assignRole($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.roles.index',
+            methods: ['GET'],
+            path: '/admin/roles',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->roles($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.roles.create',
+            methods: ['POST'],
+            path: '/admin/roles/create',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createRole($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.agent_tokens.index',
+            methods: ['GET'],
+            path: '/admin/agent-tokens',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->agentTokens($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.agent_tokens.create',
+            methods: ['POST'],
+            path: '/admin/agent-tokens/create',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createAgentToken($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.agent_tokens.revoke',
+            methods: ['POST'],
+            path: '/admin/agent-tokens/revoke',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->revokeAgentToken($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.audit.index',
+            methods: ['GET'],
+            path: '/admin/audit',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuditAdminController::class)->index($request),
             middlewares: [$this->sessionAuthMiddlewareId],
             meta: ['auth' => 'session'],
         ));

@@ -1,0 +1,951 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Http;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Core\Clock\SystemClock;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\OperationNotFoundException;
+use PhrameCms\Core\Exception\ValidationException;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\User\Exception\UserException;
+use PhrameCms\User\Http\BearerAuthMiddleware;
+use Psr\Clock\ClockInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Throwable;
+
+final readonly class AccessAdminController
+{
+    private const int LIST_LIMIT = 200;
+    private const int MAX_TTL_HOURS = 87600;
+
+    /** @var array<string, string> */
+    private const array USER_STATUS_NOTICES = [
+        'user_created' => 'User account created successfully.',
+        'role_assigned' => 'Role assigned to user successfully.',
+    ];
+
+    /** @var array<string, string> */
+    private const array ROLE_STATUS_NOTICES = [
+        'role_created' => 'Role created successfully.',
+    ];
+
+    /** @var array<string, string> */
+    private const array TOKEN_STATUS_NOTICES = [
+        'token_revoked' => 'AI Agent Token revoked successfully.',
+    ];
+
+    /** @var list<string> */
+    private const array PRESET_ROLE_PERMISSIONS = [
+        'schema.read',
+        'schema.write',
+        'entity.content.read',
+        'entity.content.create',
+        'entity.content.update',
+        'entity.content.delete',
+        'entity.content.transition',
+        'config.read',
+        'config.export',
+        'config.import',
+        'config.rollback',
+        'user.read',
+        'user.write',
+        'user.admin',
+        'role.read',
+        'role.admin',
+        'agent_token.read',
+        'agent_token.write',
+        'audit.read',
+    ];
+
+    /** @var list<string> */
+    private const array PRESET_AGENT_SCOPES = [
+        'schema.read',
+        'entity.content.read',
+        'entity.content.create',
+        'entity.content.update',
+        'entity.content.transition',
+        'config.read',
+        'audit.read',
+        'user.read',
+        'role.read',
+        'agent_token.read',
+    ];
+
+    /** @var list<array{value: string, label: string}> */
+    private const array TTL_OPTIONS = [
+        ['value' => '', 'label' => 'No expiration'],
+        ['value' => '1', 'label' => '1 hour'],
+        ['value' => '24', 'label' => '24 hours'],
+        ['value' => '168', 'label' => '7 days'],
+        ['value' => '720', 'label' => '30 days'],
+        ['value' => '2160', 'label' => '90 days'],
+    ];
+
+    public function __construct(
+        private OperationBus $operationBus,
+        private AdminResponder $responder,
+        private ClockInterface $clock = new SystemClock(),
+    ) {}
+
+    public function users(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-index');
+        $query = $request->getQueryParams();
+
+        return $this->renderUsersPage(
+            request: $request,
+            context: $context,
+            statusNotice: self::resolveStatusNotice($query, self::USER_STATUS_NOTICES),
+            enforceReadPermission: true,
+        );
+    }
+
+    public function createUser(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-create');
+        $form = self::extractFormData($request);
+
+        $username = self::stringParam($form, 'username');
+        $email = self::stringParam($form, 'email');
+        $password = is_string($form['password'] ?? null) ? $form['password'] : '';
+        $active = array_key_exists('active', $form) ? self::isTruthyFlag($form['active']) : true;
+        $roleIds = self::extractTokenList($form['role_ids'] ?? null, self::stringParam($form, 'custom_role_ids'));
+
+        $input = [
+            'username' => $username,
+            'email' => $email,
+            'active' => $active,
+            'role_ids' => $roleIds,
+        ];
+        if ($password !== '') {
+            $input['password'] = $password;
+        }
+
+        $stickyForm = [
+            'username' => $username,
+            'email' => $email,
+            'active' => $active,
+            'role_ids' => $roleIds,
+        ];
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'user.create',
+                input: $input,
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                createForm: $stickyForm,
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                createForm: $stickyForm,
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/users?status=user_created');
+    }
+
+    public function assignRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-assign-role');
+        $form = self::extractFormData($request);
+
+        $userId = self::stringParam($form, 'user_id');
+        $roleId = self::stringParam($form, 'role_id');
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'user.assign_role',
+                input: [
+                    'user_id' => $userId,
+                    'role_id' => $roleId,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/users?status=role_assigned');
+    }
+
+    public function roles(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-roles-index');
+        $query = $request->getQueryParams();
+
+        return $this->renderRolesPage(
+            request: $request,
+            context: $context,
+            statusNotice: self::resolveStatusNotice($query, self::ROLE_STATUS_NOTICES),
+            enforceReadPermission: true,
+        );
+    }
+
+    public function createRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-roles-create');
+        $form = self::extractFormData($request);
+
+        $name = self::stringParam($form, 'name');
+        $label = self::stringParam($form, 'label');
+        $customPermissions = self::stringParam($form, 'custom_permissions');
+        $selectedPermissions = self::extractStringArray($form['permissions'] ?? null);
+        $permissions = self::extractTokenList($selectedPermissions, $customPermissions);
+
+        $stickyForm = [
+            'name' => $name,
+            'label' => $label,
+            'permissions' => $selectedPermissions,
+            'custom_permissions' => $customPermissions,
+        ];
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'role.create',
+                input: [
+                    'name' => $name,
+                    'label' => $label,
+                    'permissions' => $permissions,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                createForm: $stickyForm,
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                createForm: $stickyForm,
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/roles?status=role_created');
+    }
+
+    public function agentTokens(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-agent-tokens-index');
+        $query = $request->getQueryParams();
+
+        return $this->renderAgentTokensPage(
+            request: $request,
+            context: $context,
+            statusNotice: self::resolveStatusNotice($query, self::TOKEN_STATUS_NOTICES),
+            enforceReadPermission: true,
+        );
+    }
+
+    public function createAgentToken(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-agent-tokens-create');
+        $form = self::extractFormData($request);
+
+        $name = self::stringParam($form, 'name');
+        $selectedScopes = self::extractStringArray($form['scopes'] ?? null);
+        $customScopes = self::stringParam($form, 'custom_scopes');
+        $scopes = self::extractTokenList($selectedScopes, $customScopes);
+
+        $rawOnBehalfOf = self::stringParam($form, 'on_behalf_of');
+        $onBehalfOf = $rawOnBehalfOf !== '' ? $rawOnBehalfOf : $context->actor->id();
+
+        $ttlHours = self::stringParam($form, 'ttl_hours');
+        $rawExpiresAt = self::stringParam($form, 'expires_at');
+
+        $stickyForm = [
+            'name' => $name,
+            'scopes' => $selectedScopes,
+            'custom_scopes' => $customScopes,
+            'on_behalf_of' => $onBehalfOf,
+            'ttl_hours' => $ttlHours,
+            'expires_at' => $rawExpiresAt,
+        ];
+
+        $expiresAt = null;
+        if ($rawExpiresAt !== '') {
+            $expiresAt = $rawExpiresAt;
+        } elseif ($ttlHours !== '') {
+            if (!ctype_digit($ttlHours)) {
+                return $this->renderAgentTokensPage(
+                    request: $request,
+                    context: $context,
+                    formErrors: ['TTL hours must be a positive integer.'],
+                    createForm: $stickyForm,
+                    status: 422,
+                );
+            }
+
+            $hoursInt = (int) $ttlHours;
+            if ($hoursInt < 1 || $hoursInt > self::MAX_TTL_HOURS) {
+                return $this->renderAgentTokensPage(
+                    request: $request,
+                    context: $context,
+                    formErrors: [sprintf('TTL hours must be between 1 and %d.', self::MAX_TTL_HOURS)],
+                    createForm: $stickyForm,
+                    status: 422,
+                );
+            }
+
+            $expiresAt = $this->clock->now()
+                ->modify(sprintf('+%d hours', $hoursInt))
+                ->setTimezone(new DateTimeZone('UTC'))
+                ->format(DateTimeInterface::ATOM);
+        }
+
+        $input = [
+            'name' => $name,
+            'scopes' => $scopes,
+            'on_behalf_of' => $onBehalfOf,
+        ];
+        if ($expiresAt !== null) {
+            $input['expires_at'] = $expiresAt;
+        }
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'agent_token.create',
+                input: $input,
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderAgentTokensPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                createForm: $stickyForm,
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderAgentTokensPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                createForm: $stickyForm,
+                status: 422,
+            );
+        }
+
+        $plaintextToken = is_string($result->data['plaintext_token'] ?? null)
+            ? $result->data['plaintext_token']
+            : '';
+        $rawToken = is_array($result->data['token'] ?? null) ? $result->data['token'] : [];
+        $normalizedToken = $this->normalizeAgentToken($rawToken);
+
+        $issuedToken = [
+            'id' => $normalizedToken['id'],
+            'name' => $normalizedToken['name'],
+            'token_prefix' => $normalizedToken['token_prefix'],
+            'scopes' => $normalizedToken['scopes'],
+            'on_behalf_of' => $normalizedToken['on_behalf_of'],
+            'expires_at' => $normalizedToken['expires_at'],
+            'plaintext_token' => $plaintextToken,
+            'http_mcp_snippet' => self::buildStreamableHttpMcpSnippet($request, $plaintextToken),
+            'stdio_mcp_snippet' => self::buildStdioMcpSnippet($plaintextToken),
+        ];
+
+        return $this->renderAgentTokensPage(
+            request: $request,
+            context: $context,
+            issuedToken: $issuedToken,
+            status: 201,
+        )->withHeader('Cache-Control', AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL);
+    }
+
+    public function revokeAgentToken(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-agent-tokens-revoke');
+        $form = self::extractFormData($request);
+        $tokenId = self::stringParam($form, 'token_id');
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'agent_token.revoke',
+                input: [
+                    'token_id' => $tokenId,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderAgentTokensPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderAgentTokensPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/agent-tokens?status=token_revoked');
+    }
+
+    /**
+     * @param list<string> $formErrors
+     * @param array{
+     *     username?: string,
+     *     email?: string,
+     *     active?: bool,
+     *     role_ids?: list<string>,
+     * } $createForm
+     */
+    private function renderUsersPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        ?string $statusNotice = null,
+        array $formErrors = [],
+        array $createForm = [],
+        int $status = 200,
+        bool $enforceReadPermission = false,
+    ): ResponseInterface {
+        $users = [];
+        try {
+            $usersResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawUsers = is_array($usersResult->data['users'] ?? null) ? $usersResult->data['users'] : [];
+            foreach ($rawUsers as $rawUser) {
+                if (!is_array($rawUser)) {
+                    continue;
+                }
+
+                $users[] = [
+                    'id' => is_string($rawUser['id'] ?? null) ? $rawUser['id'] : '',
+                    'username' => is_string($rawUser['username'] ?? null) ? $rawUser['username'] : '',
+                    'email' => is_string($rawUser['email'] ?? null) ? $rawUser['email'] : '',
+                    'active' => (bool) ($rawUser['active'] ?? false),
+                    'role_ids' => self::extractStringArray($rawUser['roleIds'] ?? null),
+                    'created_at' => is_string($rawUser['createdAt'] ?? null) ? $rawUser['createdAt'] : '',
+                    'updated_at' => is_string($rawUser['updatedAt'] ?? null) ? $rawUser['updatedAt'] : '',
+                ];
+            }
+        } catch (AuthorizationException $exception) {
+            if ($enforceReadPermission) {
+                return $this->renderForbidden($request, $exception->getMessage());
+            }
+        } catch (OperationNotFoundException) {
+            $users = [];
+        }
+
+        $roles = $this->loadRoles($context, throwOnForbidden: false);
+        $roleLabels = [];
+        foreach ($roles as $role) {
+            $roleLabels[$role['id']] = $role['label'] !== '' ? $role['label'] : $role['name'];
+        }
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'access/users.html.twig',
+            pageTitle: 'Users',
+            context: [
+                'status_notice' => $statusNotice,
+                'form_errors' => $formErrors,
+                'users' => $users,
+                'user_count' => count($users),
+                'roles' => $roles,
+                'role_labels' => $roleLabels,
+                'create_form' => [
+                    'username' => $createForm['username'] ?? '',
+                    'email' => $createForm['email'] ?? '',
+                    'active' => $createForm['active'] ?? true,
+                    'role_ids' => $createForm['role_ids'] ?? [],
+                ],
+            ],
+            status: $status,
+        );
+    }
+
+    /**
+     * @param list<string> $formErrors
+     * @param array{
+     *     name?: string,
+     *     label?: string,
+     *     permissions?: list<string>,
+     *     custom_permissions?: string,
+     * } $createForm
+     */
+    private function renderRolesPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        ?string $statusNotice = null,
+        array $formErrors = [],
+        array $createForm = [],
+        int $status = 200,
+        bool $enforceReadPermission = false,
+    ): ResponseInterface {
+        try {
+            $roles = $this->loadRoles($context, throwOnForbidden: $enforceReadPermission);
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        }
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'access/roles.html.twig',
+            pageTitle: 'Roles',
+            context: [
+                'status_notice' => $statusNotice,
+                'form_errors' => $formErrors,
+                'roles' => $roles,
+                'role_count' => count($roles),
+                'preset_permissions' => self::PRESET_ROLE_PERMISSIONS,
+                'create_form' => [
+                    'name' => $createForm['name'] ?? '',
+                    'label' => $createForm['label'] ?? '',
+                    'permissions' => $createForm['permissions'] ?? [],
+                    'custom_permissions' => $createForm['custom_permissions'] ?? '',
+                ],
+            ],
+            status: $status,
+        );
+    }
+
+    /**
+     * @param list<string> $formErrors
+     * @param array{
+     *     name?: string,
+     *     scopes?: list<string>,
+     *     custom_scopes?: string,
+     *     on_behalf_of?: string,
+     *     ttl_hours?: string,
+     *     expires_at?: string,
+     * } $createForm
+     * @param array{
+     *     id: string,
+     *     name: string,
+     *     token_prefix: string,
+     *     scopes: list<string>,
+     *     on_behalf_of: ?string,
+     *     expires_at: ?string,
+     *     plaintext_token: string,
+     *     http_mcp_snippet: string,
+     *     stdio_mcp_snippet: string,
+     * }|null $issuedToken
+     */
+    private function renderAgentTokensPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        ?string $statusNotice = null,
+        array $formErrors = [],
+        array $createForm = [],
+        ?array $issuedToken = null,
+        int $status = 200,
+        bool $enforceReadPermission = false,
+    ): ResponseInterface {
+        $tokens = [];
+        try {
+            $tokensResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'agent_token.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawTokens = is_array($tokensResult->data['tokens'] ?? null) ? $tokensResult->data['tokens'] : [];
+            foreach ($rawTokens as $rawToken) {
+                if (!is_array($rawToken)) {
+                    continue;
+                }
+
+                $tokens[] = $this->normalizeAgentToken($rawToken);
+            }
+        } catch (AuthorizationException $exception) {
+            if ($enforceReadPermission) {
+                return $this->renderForbidden($request, $exception->getMessage());
+            }
+        } catch (OperationNotFoundException) {
+            $tokens = [];
+        }
+
+        $activeCount = 0;
+        $revokedCount = 0;
+        foreach ($tokens as $token) {
+            if ($token['status'] === 'active') {
+                ++$activeCount;
+            } elseif ($token['status'] === 'revoked') {
+                ++$revokedCount;
+            }
+        }
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'access/agent_tokens.html.twig',
+            pageTitle: 'AI Agent Tokens',
+            context: [
+                'status_notice' => $statusNotice,
+                'form_errors' => $formErrors,
+                'issued_token' => $issuedToken,
+                'tokens' => $tokens,
+                'token_count' => count($tokens),
+                'active_token_count' => $activeCount,
+                'revoked_token_count' => $revokedCount,
+                'preset_scopes' => self::PRESET_AGENT_SCOPES,
+                'ttl_options' => self::TTL_OPTIONS,
+                'create_form' => [
+                    'name' => $createForm['name'] ?? '',
+                    'scopes' => $createForm['scopes'] ?? [],
+                    'custom_scopes' => $createForm['custom_scopes'] ?? '',
+                    'on_behalf_of' => $createForm['on_behalf_of'] ?? $context->actor->id(),
+                    'ttl_hours' => $createForm['ttl_hours'] ?? '',
+                    'expires_at' => $createForm['expires_at'] ?? '',
+                ],
+            ],
+            status: $status,
+        );
+    }
+
+    /**
+     * @return list<array{
+     *     id: string,
+     *     name: string,
+     *     label: string,
+     *     permissions: list<string>,
+     * }>
+     *
+     * @throws AuthorizationException
+     */
+    private function loadRoles(ExecutionContext $context, bool $throwOnForbidden): array
+    {
+        $roles = [];
+
+        try {
+            $rolesResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'role.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawRoles = is_array($rolesResult->data['roles'] ?? null) ? $rolesResult->data['roles'] : [];
+            foreach ($rawRoles as $rawRole) {
+                if (!is_array($rawRole)) {
+                    continue;
+                }
+
+                $roles[] = [
+                    'id' => is_string($rawRole['id'] ?? null) ? $rawRole['id'] : '',
+                    'name' => is_string($rawRole['name'] ?? null) ? $rawRole['name'] : '',
+                    'label' => is_string($rawRole['label'] ?? null) ? $rawRole['label'] : '',
+                    'permissions' => self::extractStringArray($rawRole['permissions'] ?? null),
+                ];
+            }
+        } catch (AuthorizationException $exception) {
+            if ($throwOnForbidden) {
+                throw $exception;
+            }
+        } catch (OperationNotFoundException) {
+            return [];
+        }
+
+        return $roles;
+    }
+
+    /**
+     * @param array<array-key, mixed> $rawToken
+     *
+     * @return array{
+     *     id: string,
+     *     name: string,
+     *     token_prefix: string,
+     *     scopes: list<string>,
+     *     on_behalf_of: ?string,
+     *     expires_at: ?string,
+     *     revoked_at: ?string,
+     *     last_used_at: ?string,
+     *     created_at: string,
+     *     status: string,
+     * }
+     */
+    private function normalizeAgentToken(array $rawToken): array
+    {
+        $expiresAt = is_string($rawToken['expiresAt'] ?? null) && $rawToken['expiresAt'] !== ''
+            ? $rawToken['expiresAt']
+            : null;
+        $revokedAt = is_string($rawToken['revokedAt'] ?? null) && $rawToken['revokedAt'] !== ''
+            ? $rawToken['revokedAt']
+            : null;
+        $lastUsedAt = is_string($rawToken['lastUsedAt'] ?? null) && $rawToken['lastUsedAt'] !== ''
+            ? $rawToken['lastUsedAt']
+            : null;
+        $onBehalfOf = is_string($rawToken['onBehalfOf'] ?? null) && $rawToken['onBehalfOf'] !== ''
+            ? $rawToken['onBehalfOf']
+            : null;
+
+        $status = 'active';
+        if ($revokedAt !== null) {
+            $status = 'revoked';
+        } elseif ($expiresAt !== null) {
+            try {
+                if (new DateTimeImmutable($expiresAt) <= $this->clock->now()) {
+                    $status = 'expired';
+                }
+            } catch (Throwable) {
+                // Keep default status if timestamp cannot be parsed.
+            }
+        }
+
+        return [
+            'id' => is_string($rawToken['id'] ?? null) ? $rawToken['id'] : '',
+            'name' => is_string($rawToken['name'] ?? null) ? $rawToken['name'] : '',
+            'token_prefix' => is_string($rawToken['tokenPrefix'] ?? null) ? $rawToken['tokenPrefix'] : '',
+            'scopes' => self::extractStringArray($rawToken['scopes'] ?? null),
+            'on_behalf_of' => $onBehalfOf,
+            'expires_at' => $expiresAt,
+            'revoked_at' => $revokedAt,
+            'last_used_at' => $lastUsedAt,
+            'created_at' => is_string($rawToken['createdAt'] ?? null) ? $rawToken['createdAt'] : '',
+            'status' => $status,
+        ];
+    }
+
+    private static function buildStreamableHttpMcpSnippet(ServerRequestInterface $request, string $plaintextToken): string
+    {
+        $uri = $request->getUri();
+        $scheme = $uri->getScheme() !== '' ? $uri->getScheme() : 'http';
+        $authority = $uri->getAuthority();
+        $origin = $authority !== ''
+            ? sprintf('%s://%s', $scheme, $authority)
+            : 'http://127.0.0.1:8080';
+
+        return json_encode(
+            [
+                'mcpServers' => [
+                    'phramecms' => [
+                        'url' => $origin . '/mcp',
+                        'headers' => [
+                            'Authorization' => 'Bearer ' . $plaintextToken,
+                        ],
+                    ],
+                ],
+            ],
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+        );
+    }
+
+    private static function buildStdioMcpSnippet(string $plaintextToken): string
+    {
+        return json_encode(
+            [
+                'mcpServers' => [
+                    'phramecms' => [
+                        'command' => '/path/to/your-project/bin/phrame-mcp',
+                        'env' => [
+                            'PHRAME_MCP_TOKEN' => $plaintextToken,
+                        ],
+                    ],
+                ],
+            ],
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+        );
+    }
+
+    private function renderForbidden(ServerRequestInterface $request, string $message): ResponseInterface
+    {
+        return $this->responder->error(
+            request: $request,
+            status: 403,
+            title: 'Permission Denied',
+            message: $message !== '' ? $message : 'You do not have permission to perform this action.',
+        );
+    }
+
+    private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
+    {
+        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
+        if (!$actorAttr instanceof ActorInterface) {
+            throw new AdminException('Authenticated actor is required to manage access control.');
+        }
+
+        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
+        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
+            ? $correlationAttr
+            : $defaultCorrelationId;
+
+        return new ExecutionContext(
+            actor: $actorAttr,
+            correlationId: $correlationId,
+        );
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private static function extractFormData(ServerRequestInterface $request): array
+    {
+        $parsedBody = $request->getParsedBody();
+        if (is_array($parsedBody) && $parsedBody !== []) {
+            return $parsedBody;
+        }
+
+        $contentType = strtolower($request->getHeaderLine('Content-Type'));
+        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
+            $rawBody = (string) $request->getBody();
+            if ($rawBody !== '') {
+                $decoded = [];
+                parse_str($rawBody, $decoded);
+
+                return $decoded;
+            }
+        }
+
+        return is_array($parsedBody) ? $parsedBody : [];
+    }
+
+    /**
+     * @param array<array-key, mixed> $form
+     */
+    private static function stringParam(array $form, string $key): string
+    {
+        $value = $form[$key] ?? null;
+
+        return is_string($value) ? trim($value) : '';
+    }
+
+    private static function isTruthyFlag(mixed $value): bool
+    {
+        if ($value === true || $value === 1) {
+            return true;
+        }
+
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 'on', 'yes'], true);
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function extractStringArray(mixed $value): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($value as $item) {
+            if (!is_string($item)) {
+                continue;
+            }
+            $trimmed = trim($item);
+            if ($trimmed !== '') {
+                $result[] = $trimmed;
+            }
+        }
+
+        return array_values(array_unique($result));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function extractTokenList(mixed $selected, string $delimitedText = ''): array
+    {
+        $values = self::extractStringArray($selected);
+
+        if (is_string($selected) && trim($selected) !== '') {
+            $delimitedText = $delimitedText !== '' ? $selected . "\n" . $delimitedText : $selected;
+        }
+
+        if ($delimitedText !== '') {
+            $parts = preg_split('/[\r\n,]+/', $delimitedText);
+            if (is_array($parts)) {
+                foreach ($parts as $part) {
+                    $trimmed = trim($part);
+                    if ($trimmed !== '') {
+                        $values[] = $trimmed;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($values));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function extractValidationMessages(ValidationException $exception): array
+    {
+        $messages = [];
+        foreach ($exception->errors() as $error) {
+            $messages[] = $error->path !== ''
+                ? sprintf('%s: %s', $error->path, $error->message)
+                : $error->message;
+        }
+
+        if ($messages === []) {
+            $messages[] = $exception->getMessage();
+        }
+
+        return $messages;
+    }
+
+    /**
+     * @param array<array-key, mixed> $query
+     * @param array<string, string> $notices
+     */
+    private static function resolveStatusNotice(array $query, array $notices): ?string
+    {
+        $status = $query['status'] ?? null;
+        if (!is_string($status)) {
+            return null;
+        }
+
+        return $notices[$status] ?? null;
+    }
+}

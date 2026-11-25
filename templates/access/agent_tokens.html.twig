@@ -1,0 +1,266 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>AI Agent Token action failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if issued_token is not null %}
+        <section class="token-callout" role="region" aria-labelledby="issued-token-heading">
+            <div class="card-header">
+                <h2 id="issued-token-heading" class="card-title">
+                    New AI Agent Token Minted: {{ issued_token.name }}
+                </h2>
+                <span class="badge badge-actor-agent">Shown Once Only</span>
+            </div>
+
+            <div class="alert alert-warning">
+                <strong>Copy and store this token now.</strong>
+                For security, PhrameCMS only persists a SHA-256 hash — this plaintext bearer token will never be shown again.
+            </div>
+
+            <div class="token-secret-row">
+                <code id="minted-agent-token" class="token-secret-value">{{ issued_token.plaintext_token }}</code>
+                <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    data-copy-target="minted-agent-token"
+                    data-copied-label="Token Copied"
+                >Copy Token</button>
+            </div>
+
+            <div class="entity-meta-bar">
+                <span>Token ID: <code>{{ issued_token.id }}</code></span>
+                <span>Prefix: <code>{{ issued_token.token_prefix }}</code></span>
+                <span>On behalf of: <code>{{ issued_token.on_behalf_of ?? '—' }}</code></span>
+                <span>Expires: {{ issued_token.expires_at ?? 'Never' }}</span>
+            </div>
+
+            <div class="snippet-grid">
+                <div class="snippet-card">
+                    <div class="snippet-header">
+                        <h3 class="card-title">Streamable HTTP MCP (<code>mcp.json</code>)</h3>
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            data-copy-target="mcp-http-snippet"
+                            data-copied-label="Copied"
+                        >Copy JSON</button>
+                    </div>
+                    <pre id="mcp-http-snippet" class="code-block">{{ issued_token.http_mcp_snippet }}</pre>
+                </div>
+
+                <div class="snippet-card">
+                    <div class="snippet-header">
+                        <h3 class="card-title">Stdio MCP (<code>mcp.json</code>)</h3>
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            data-copy-target="mcp-stdio-snippet"
+                            data-copied-label="Copied"
+                        >Copy JSON</button>
+                    </div>
+                    <pre id="mcp-stdio-snippet" class="code-block">{{ issued_token.stdio_mcp_snippet }}</pre>
+                </div>
+            </div>
+        </section>
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="AI Agent Token summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Total Tokens</p>
+            <p class="kpi-value">{{ token_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Active</p>
+            <p class="kpi-value">{{ active_token_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Revoked</p>
+            <p class="kpi-value">{{ revoked_token_count }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="mint-token-heading">
+        <div class="card-header">
+            <h2 id="mint-token-heading" class="card-title">Mint Scoped AI Agent Token</h2>
+            <span class="badge badge-actor-agent">Least-Privilege Scopes</span>
+        </div>
+        <p class="muted-text">
+            AI Agent Tokens authenticate via Bearer header or <code>PHRAME_MCP_TOKEN</code> and are strictly restricted to their explicit scopes — they never inherit human RBAC roles.
+        </p>
+
+        <form class="form-stack" method="post" action="/admin/agent-tokens/create">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="builder-grid">
+                <div class="form-field">
+                    <label class="form-label" for="token_name">
+                        Agent Token Name<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="token_name"
+                        type="text"
+                        name="name"
+                        value="{{ create_form.name }}"
+                        placeholder="e.g. editorial-draft-assistant"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="token_on_behalf_of">On Behalf Of (Human Attribution)</label>
+                    <input
+                        class="form-input"
+                        id="token_on_behalf_of"
+                        type="text"
+                        name="on_behalf_of"
+                        value="{{ create_form.on_behalf_of }}"
+                        placeholder="Defaults to your user ID"
+                    >
+                    <span class="form-help">Recorded in the immutable audit log for accountability; does not grant human permissions.</span>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="token_ttl_hours">Expiration (TTL)</label>
+                    <select class="form-select" id="token_ttl_hours" name="ttl_hours">
+                        {% for option in ttl_options %}
+                            <option
+                                value="{{ option.value }}"
+                                {% if option.value == create_form.ttl_hours %} selected{% endif %}
+                            >{{ option.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">Allowed Scopes</span>
+                <div class="checkbox-grid">
+                    {% for scope in preset_scopes %}
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="scopes[]"
+                                value="{{ scope }}"
+                                {% if scope in create_form.scopes %} checked{% endif %}
+                            >
+                            <code>{{ scope }}</code>
+                        </label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="token_custom_scopes">Custom Scopes (comma or newline separated)</label>
+                <textarea
+                    class="form-textarea form-textarea-mono"
+                    id="token_custom_scopes"
+                    name="custom_scopes"
+                    rows="2"
+                    placeholder="e.g. entity.content.article.read, entity.content.article.create"
+                >{{ create_form.custom_scopes }}</textarea>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Mint Scoped Agent Token</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card" aria-labelledby="tokens-table-heading">
+        <div class="card-header">
+            <h2 id="tokens-table-heading" class="card-title">Issued AI Agent Tokens ({{ token_count }})</h2>
+        </div>
+
+        {% if tokens is empty %}
+            <p class="muted-text">No AI Agent Tokens have been minted yet.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Token</th>
+                            <th>Prefix</th>
+                            <th>Status</th>
+                            <th>Scopes</th>
+                            <th>On Behalf Of</th>
+                            <th>Expires</th>
+                            <th>Last Used</th>
+                            <th>Revoked</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for token in tokens %}
+                            <tr>
+                                <td>
+                                    <strong>{{ token.name }}</strong>
+                                    <div class="audit-submeta"><code>{{ token.id }}</code></div>
+                                </td>
+                                <td><code>{{ token.token_prefix }}…</code></td>
+                                <td>
+                                    {% if token.status == 'active' %}
+                                        <span class="badge badge-success">Active</span>
+                                    {% elseif token.status == 'revoked' %}
+                                        <span class="badge badge-denied">Revoked</span>
+                                    {% else %}
+                                        <span class="badge badge-archived">Expired</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if token.scopes is empty %}
+                                        <span class="muted-text">No scopes</span>
+                                    {% else %}
+                                        <div class="badge-list">
+                                            {% for scope in token.scopes %}
+                                                <span class="badge badge-actor-agent"><code>{{ scope }}</code></span>
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if token.on_behalf_of is not null %}
+                                        <code>{{ token.on_behalf_of }}</code>
+                                    {% else %}
+                                        <span class="muted-text">—</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ token.expires_at ?? 'Never' }}</td>
+                                <td>{{ token.last_used_at ?? 'Never' }}</td>
+                                <td>{{ token.revoked_at ?? '—' }}</td>
+                                <td>
+                                    {% if token.status != 'revoked' %}
+                                        <form class="inline-form" method="post" action="/admin/agent-tokens/revoke">
+                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                            <input type="hidden" name="token_id" value="{{ token.id }}">
+                                            <button
+                                                type="submit"
+                                                class="btn btn-danger btn-sm"
+                                                data-confirm="Revoke AI Agent Token {{ token.name }}? Any agent using it will immediately lose access."
+                                            >Revoke</button>
+                                        </form>
+                                    {% else %}
+                                        <span class="muted-text">Revoked</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

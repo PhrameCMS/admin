@@ -1,0 +1,202 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>User action failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="User summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Users</p>
+            <p class="kpi-value">{{ user_count }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Available Roles</p>
+            <p class="kpi-value">{{ roles|length }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="users-table-heading">
+        <div class="card-header">
+            <h2 id="users-table-heading" class="card-title">Human User Accounts ({{ user_count }})</h2>
+            <a class="btn btn-secondary btn-sm" href="/admin/roles">Manage Roles</a>
+        </div>
+
+        {% if users is empty %}
+            <p class="muted-text">No user accounts found.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>User</th>
+                            <th>Email</th>
+                            <th>Status</th>
+                            <th>Roles</th>
+                            <th>Created</th>
+                            <th>Assign Role</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for user in users %}
+                            <tr>
+                                <td>
+                                    <strong>{{ user.username }}</strong>
+                                    <div class="audit-submeta"><code>{{ user.id }}</code></div>
+                                </td>
+                                <td>{{ user.email }}</td>
+                                <td>
+                                    <span class="badge {{ user.active ? 'badge-success' : 'badge-archived' }}">
+                                        {{ user.active ? 'Active' : 'Inactive' }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if user.role_ids is empty %}
+                                        <span class="muted-text">No roles</span>
+                                    {% else %}
+                                        <div class="badge-list">
+                                            {% for roleId in user.role_ids %}
+                                                <span class="badge badge-actor-human">
+                                                    {{ role_labels[roleId] ?? roleId }}
+                                                </span>
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
+                                </td>
+                                <td>{{ user.created_at }}</td>
+                                <td>
+                                    <form class="filter-inline-form" method="post" action="/admin/users/assign-role">
+                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                        <input type="hidden" name="user_id" value="{{ user.id }}">
+                                        {% if roles is not empty %}
+                                            <select
+                                                class="form-select"
+                                                name="role_id"
+                                                aria-label="Select role for {{ user.username }}"
+                                                required
+                                            >
+                                                <option value="">Choose role…</option>
+                                                {% for role in roles %}
+                                                    <option value="{{ role.id }}">
+                                                        {{ role.label }} ({{ role.name }})
+                                                    </option>
+                                                {% endfor %}
+                                            </select>
+                                        {% else %}
+                                            <input
+                                                class="form-input"
+                                                type="text"
+                                                name="role_id"
+                                                placeholder="Role ID"
+                                                aria-label="Role ID for {{ user.username }}"
+                                                required
+                                            >
+                                        {% endif %}
+                                        <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+    </section>
+
+    <section class="card" aria-labelledby="create-user-heading">
+        <div class="card-header">
+            <h2 id="create-user-heading" class="card-title">Create Human User</h2>
+        </div>
+
+        <form class="form-stack" method="post" action="/admin/users/create">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="builder-grid">
+                <div class="form-field">
+                    <label class="form-label" for="user_username">
+                        Username<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="user_username"
+                        type="text"
+                        name="username"
+                        value="{{ create_form.username }}"
+                        placeholder="e.g. jane.editor"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="user_email">
+                        Email<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="user_email"
+                        type="email"
+                        name="email"
+                        value="{{ create_form.email }}"
+                        placeholder="e.g. jane@example.com"
+                        required
+                    >
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="user_password">Password (optional)</label>
+                <input
+                    class="form-input"
+                    id="user_password"
+                    type="password"
+                    name="password"
+                    autocomplete="new-password"
+                    placeholder="Leave blank to provision without a password"
+                >
+                <span class="form-help">Passwords are hashed with Argon2id via <code>user.create</code> and never displayed again.</span>
+            </div>
+
+            <div class="form-field">
+                <input type="hidden" name="active" value="0">
+                <label class="form-checkbox">
+                    <input type="checkbox" name="active" value="1"{% if create_form.active %} checked{% endif %}>
+                    <span>Account is active</span>
+                </label>
+            </div>
+
+            {% if roles is not empty %}
+                <div class="form-field">
+                    <span class="form-label">Initial Roles</span>
+                    <div class="checkbox-grid">
+                        {% for role in roles %}
+                            <label class="form-checkbox">
+                                <input
+                                    type="checkbox"
+                                    name="role_ids[]"
+                                    value="{{ role.id }}"
+                                    {% if role.id in create_form.role_ids %} checked{% endif %}
+                                >
+                                <span>{{ role.label }} (<code>{{ role.name }}</code>)</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Create User</button>
+            </div>
+        </form>
+    </section>
+{% endblock %}
