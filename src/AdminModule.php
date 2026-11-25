@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin;
 
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
@@ -14,6 +15,7 @@ use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Admin\Http\AuthController;
@@ -25,9 +27,12 @@ use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Admin\Routing\AdminRouteProvider;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\ConfigModule;
+use PhrameCms\Config\Contract\ConfigSchemaProviderInterface;
+use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Core\Clock\SystemClock;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
@@ -102,6 +107,12 @@ final readonly class AdminModule implements ModuleInterface
         $brandName = $this->brandName;
 
         $builder->singleton(
+            AdminSettingsSchemaProvider::class,
+            static fn(): AdminSettingsSchemaProvider => new AdminSettingsSchemaProvider(),
+            [ConfigSchemaProviderInterface::SERVICE_TAG],
+        );
+
+        $builder->singleton(
             DefaultAdminTheme::class,
             static fn(): DefaultAdminTheme => new DefaultAdminTheme(
                 templatesDir: $templatesDir,
@@ -135,23 +146,31 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            AdminSettingsResolver::class,
+            static fn(ContainerInterface $container): AdminSettingsResolver => new AdminSettingsResolver(
+                themeRegistry: self::resolveTyped($container, AdminThemeRegistry::class),
+                configStorage: $container->has(ConfigStorageInterface::class)
+                    ? self::resolveTyped($container, ConfigStorageInterface::class)
+                    : null,
+                defaultTheme: $activeTheme,
+                defaultBrandName: $brandName,
+            ),
+        );
+
+        $builder->singleton(
             AdminThemeInterface::class,
-            static fn(ContainerInterface $container): AdminThemeInterface => self::resolveTyped($container, AdminThemeRegistry::class)->resolve($activeTheme),
+            static fn(ContainerInterface $container): AdminThemeInterface => self::resolveTyped($container, AdminSettingsResolver::class)->activeTheme(),
         );
 
         $builder->singleton(
             TwigTemplateRenderer::class,
-            static function (ContainerInterface $container) use ($templatesDir, $templateOverridePaths, $cacheDir, $debug): TwigTemplateRenderer {
-                $theme = self::resolveTyped($container, AdminThemeInterface::class);
-
-                return TwigTemplateRenderer::fromLayers(
-                    projectOverridePaths: $templateOverridePaths,
-                    activeThemePaths: $theme->templatePaths(),
-                    builtInTemplatesDir: $templatesDir,
-                    cacheDir: $cacheDir,
-                    debug: $debug,
-                );
-            },
+            static fn(ContainerInterface $container): TwigTemplateRenderer => TwigTemplateRenderer::fromSettingsResolver(
+                settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+                projectOverridePaths: $templateOverridePaths,
+                builtInTemplatesDir: $templatesDir,
+                cacheDir: $cacheDir,
+                debug: $debug,
+            ),
         );
         $builder->alias(TemplateRendererInterface::class, TwigTemplateRenderer::class);
 
@@ -219,28 +238,22 @@ final readonly class AdminModule implements ModuleInterface
                 responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
                 menuBuilder: self::resolveTyped($container, AdminMenuBuilder::class),
-                theme: self::resolveTyped($container, AdminThemeInterface::class),
+                theme: self::resolveTyped($container, DefaultAdminTheme::class),
                 brandName: $brandName,
+                settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
             ),
         );
 
         $builder->singleton(
             AssetController::class,
-            static function (ContainerInterface $container) use ($assetsDir, $assetsOverrideDir): AssetController {
-                $defaultTheme = self::resolveTyped($container, DefaultAdminTheme::class);
-                $activeTheme = self::resolveTyped($container, AdminThemeInterface::class);
-                $themes = $activeTheme->id() === $defaultTheme->id()
-                    ? [$defaultTheme]
-                    : [$defaultTheme, $activeTheme];
-
-                return new AssetController(
-                    responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
-                    streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
-                    assetsDirectory: $assetsDir,
-                    themes: $themes,
-                    overrideDirectory: $assetsOverrideDir,
-                );
-            },
+            static fn(ContainerInterface $container): AssetController => new AssetController(
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                assetsDirectory: $assetsDir,
+                themes: [self::resolveTyped($container, DefaultAdminTheme::class)],
+                overrideDirectory: $assetsOverrideDir,
+                settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+            ),
         );
 
         $builder->singleton(
@@ -318,6 +331,18 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): AuditAdminController => new AuditAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
+            ),
+        );
+
+        $builder->singleton(
+            AppearanceAdminController::class,
+            static fn(ContainerInterface $container): AppearanceAdminController => new AppearanceAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                themeRegistry: self::resolveTyped($container, AdminThemeRegistry::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                defaultTheme: $activeTheme,
+                defaultBrandName: $brandName,
             ),
         );
 

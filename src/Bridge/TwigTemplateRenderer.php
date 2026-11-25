@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Bridge;
 
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use Twig\Environment;
 use Twig\Error\Error as TwigError;
 use Twig\Loader\FilesystemLoader;
@@ -16,11 +17,21 @@ use Twig\Loader\FilesystemLoader;
  * Twig types are strictly encapsulated inside this bridge and never exposed in
  * any public contract or method signature.
  */
-final readonly class TwigTemplateRenderer implements TemplateRendererInterface
+final class TwigTemplateRenderer implements TemplateRendererInterface
 {
     public const string BASE_NAMESPACE = 'admin_base';
 
-    private Environment $twig;
+    private readonly string $builtInTemplatesDir;
+
+    /** @var list<string> */
+    private readonly array $projectOverridePaths;
+
+    private readonly ?string $cacheDir;
+    private readonly bool $debug;
+    private readonly ?AdminSettingsResolver $settingsResolver;
+
+    /** @var array<string, Environment> */
+    private array $environments = [];
 
     /**
      * @param string|list<string>|null $templatePaths
@@ -32,31 +43,28 @@ final readonly class TwigTemplateRenderer implements TemplateRendererInterface
         ?string $cacheDir = null,
         bool $debug = false,
         ?string $baseTemplatesDir = null,
+        ?AdminSettingsResolver $settingsResolver = null,
     ) {
         $builtInTemplatesDir = self::normalizeBaseTemplatesDir($baseTemplatesDir);
-        $paths = self::normalizeTemplatePaths($templatePaths, $builtInTemplatesDir);
 
         if ($cacheDir !== null && trim($cacheDir) === '') {
             throw new AdminTemplateException('Template cache directory must be a non-empty path or null.');
         }
 
-        try {
-            $loader = new FilesystemLoader($paths);
-            $loader->addPath($builtInTemplatesDir, self::BASE_NAMESPACE);
-        } catch (TwigError $exception) {
-            throw new AdminTemplateException(
-                sprintf('Failed to initialize template loader: %s', $exception->getMessage()),
-                0,
-                $exception,
-            );
+        $this->builtInTemplatesDir = $builtInTemplatesDir;
+        $this->cacheDir = $cacheDir;
+        $this->debug = $debug;
+        $this->settingsResolver = $settingsResolver;
+
+        if ($settingsResolver !== null) {
+            $this->projectOverridePaths = self::validateOverridePaths($templatePaths);
+
+            return;
         }
 
-        $this->twig = new Environment($loader, [
-            'autoescape' => 'html',
-            'strict_variables' => true,
-            'debug' => $debug,
-            'cache' => $cacheDir ?? false,
-        ]);
+        $this->projectOverridePaths = [];
+        $paths = self::normalizeTemplatePaths($templatePaths, $builtInTemplatesDir);
+        $this->environments['static'] = self::createEnvironment($paths, $builtInTemplatesDir, $cacheDir, $debug);
     }
 
     /**
@@ -86,6 +94,30 @@ final readonly class TwigTemplateRenderer implements TemplateRendererInterface
     }
 
     /**
+     * Builds a renderer that dynamically resolves active theme template paths on each render
+     * via {@see AdminSettingsResolver} so theme switches take effect immediately.
+     *
+     * @param list<string> $projectOverridePaths
+     *
+     * @throws AdminTemplateException
+     */
+    public static function fromSettingsResolver(
+        AdminSettingsResolver $settingsResolver,
+        array $projectOverridePaths = [],
+        ?string $builtInTemplatesDir = null,
+        ?string $cacheDir = null,
+        bool $debug = false,
+    ): self {
+        return new self(
+            templatePaths: $projectOverridePaths === [] ? null : $projectOverridePaths,
+            cacheDir: $cacheDir,
+            debug: $debug,
+            baseTemplatesDir: $builtInTemplatesDir,
+            settingsResolver: $settingsResolver,
+        );
+    }
+
+    /**
      * @param array<string, mixed> $context
      *
      * @throws AdminTemplateException
@@ -96,8 +128,10 @@ final readonly class TwigTemplateRenderer implements TemplateRendererInterface
             throw new AdminTemplateException('Template name must be a non-empty string.');
         }
 
+        $twig = $this->resolveEnvironment();
+
         try {
-            return $this->twig->render($template, $context);
+            return $twig->render($template, $context);
         } catch (TwigError $exception) {
             throw new AdminTemplateException(
                 sprintf('Failed to render template "%s": %s', $template, $exception->getMessage()),
@@ -105,6 +139,92 @@ final readonly class TwigTemplateRenderer implements TemplateRendererInterface
                 $exception,
             );
         }
+    }
+
+    /**
+     * @throws AdminTemplateException
+     */
+    private function resolveEnvironment(): Environment
+    {
+        if ($this->settingsResolver === null) {
+            return $this->environments['static'];
+        }
+
+        $activeThemePaths = $this->settingsResolver->activeTheme()->templatePaths();
+        $layeredPaths = [...$this->projectOverridePaths, ...$activeThemePaths];
+        $paths = self::normalizeTemplatePaths(
+            $layeredPaths === [] ? null : $layeredPaths,
+            $this->builtInTemplatesDir,
+        );
+        $cacheKey = implode("\0", $paths);
+
+        if (!isset($this->environments[$cacheKey])) {
+            $this->environments[$cacheKey] = self::createEnvironment(
+                $paths,
+                $this->builtInTemplatesDir,
+                $this->cacheDir,
+                $this->debug,
+            );
+        }
+
+        return $this->environments[$cacheKey];
+    }
+
+    /**
+     * @param non-empty-list<string> $paths
+     *
+     * @throws AdminTemplateException
+     */
+    private static function createEnvironment(
+        array $paths,
+        string $builtInTemplatesDir,
+        ?string $cacheDir,
+        bool $debug,
+    ): Environment {
+        try {
+            $loader = new FilesystemLoader($paths);
+            $loader->addPath($builtInTemplatesDir, self::BASE_NAMESPACE);
+        } catch (TwigError $exception) {
+            throw new AdminTemplateException(
+                sprintf('Failed to initialize template loader: %s', $exception->getMessage()),
+                0,
+                $exception,
+            );
+        }
+
+        return new Environment($loader, [
+            'autoescape' => 'html',
+            'strict_variables' => true,
+            'debug' => $debug,
+            'cache' => $cacheDir ?? false,
+        ]);
+    }
+
+    /**
+     * @param string|list<string>|null $templatePaths
+     *
+     * @return list<string>
+     *
+     * @throws AdminTemplateException
+     */
+    private static function validateOverridePaths(string|array|null $templatePaths): array
+    {
+        if ($templatePaths === null) {
+            return [];
+        }
+
+        $rawPaths = is_string($templatePaths) ? [$templatePaths] : $templatePaths;
+        $validated = [];
+
+        foreach ($rawPaths as $path) {
+            if (trim($path) === '') {
+                throw new AdminTemplateException('Template directory path must be a non-empty string.');
+            }
+
+            $validated[] = $path;
+        }
+
+        return $validated;
     }
 
     /**

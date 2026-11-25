@@ -1,0 +1,155 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Appearance settings update failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview, csrf_token: csrf_token } only %}
+    {% endif %}
+
+    <section class="kpi-grid" aria-label="Appearance summary">
+        <div class="kpi-card">
+            <p class="kpi-label">Active Theme</p>
+            <p class="kpi-value">{{ active_theme.label }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Brand Name</p>
+            <p class="kpi-value">{{ current_brand_name }}</p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Installed Themes</p>
+            <p class="kpi-value">{{ themes|length }}</p>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="appearance-settings-heading">
+        <div class="card-header">
+            <h2 id="appearance-settings-heading" class="card-title">Theme &amp; Branding Settings</h2>
+            {% if has_stored_config %}
+                <span class="badge badge-success">Configured in <code>admin.settings</code></span>
+            {% else %}
+                <span class="badge badge-draft">Using defaults</span>
+            {% endif %}
+        </div>
+
+        <p class="muted-text">
+            Manage the active admin theme and brand title stored in <code>admin.settings</code>.
+            Every live save validates against the JSON Schema, creates an immutable configuration snapshot, and records an audit log entry.
+        </p>
+
+        <form class="form-stack" method="post" action="/admin/appearance">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="form-field">
+                <label class="form-label" for="appearance-theme">Active Admin Theme</label>
+                <select class="form-input" id="appearance-theme" name="theme" required>
+                    {% for theme_option in themes %}
+                        <option
+                            value="{{ theme_option.id }}"
+                            {% if theme_option.id == form_values.theme %}selected{% endif %}
+                        >{{ theme_option.label }} ({{ theme_option.id }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="appearance-brand-name">Brand Name</label>
+                <input
+                    class="form-input"
+                    id="appearance-brand-name"
+                    type="text"
+                    name="brand_name"
+                    value="{{ form_values.brand_name }}"
+                    maxlength="100"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="appearance-reason">Snapshot Reason (optional)</label>
+                <input
+                    class="form-input"
+                    id="appearance-reason"
+                    type="text"
+                    name="reason"
+                    value="{{ form_values.reason }}"
+                    placeholder="e.g. Switch to dark editorial theme"
+                >
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Changes (Dry Run)</button>
+                <button type="submit" class="btn btn-primary">Save Appearance Settings</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card" aria-labelledby="installed-themes-heading">
+        <div class="card-header">
+            <h2 id="installed-themes-heading" class="card-title">Installed Admin Themes ({{ themes|length }})</h2>
+            {% if config_hash is not null %}
+                <span class="muted-text">Config hash: <code>{{ config_hash|slice(0, 12) }}</code></span>
+            {% endif %}
+        </div>
+
+        <div class="table-wrap">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>Theme</th>
+                        <th>Machine ID</th>
+                        <th>Status</th>
+                        <th>Stylesheets</th>
+                        <th>Scripts</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for theme_option in themes %}
+                        <tr>
+                            <td><strong>{{ theme_option.label }}</strong></td>
+                            <td><code>{{ theme_option.id }}</code></td>
+                            <td>
+                                {% if theme_option.is_active %}
+                                    <span class="badge badge-success">Active</span>
+                                {% else %}
+                                    <span class="badge badge-draft">Available</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if theme_option.stylesheets is empty %}
+                                    <span class="muted-text">None</span>
+                                {% else %}
+                                    {% for stylesheet in theme_option.stylesheets %}
+                                        <code>{{ stylesheet }}</code>{% if not loop.last %}, {% endif %}
+                                    {% endfor %}
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if theme_option.scripts is empty %}
+                                    <span class="muted-text">None</span>
+                                {% else %}
+                                    {% for script in theme_option.scripts %}
+                                        <code>{{ script }}</code>{% if not loop.last %}, {% endif %}
+                                    {% endfor %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endblock %}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Routing\HttpKernel;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -57,6 +58,7 @@ final readonly class AssetController
         ?array $allowlist = null,
         array $themes = [],
         ?string $overrideDirectory = null,
+        private ?AdminSettingsResolver $settingsResolver = null,
     ) {
         $resolved = [];
         $baseAssetsDirectory = $assetsDirectory ?? dirname(__DIR__, 2) . '/assets';
@@ -111,11 +113,13 @@ final readonly class AssetController
             return $this->serveFile($overrideAsset['path'], $overrideAsset['contentType']);
         }
 
-        if (!array_key_exists($requestedFile, $this->assets)) {
+        $assets = $this->resolveActiveAssets();
+
+        if (!array_key_exists($requestedFile, $assets)) {
             return $this->notFound();
         }
 
-        $entry = $this->assets[$requestedFile];
+        $entry = $assets[$requestedFile];
         $resolvedPath = $this->resolveAllowlistedPath($entry['path'], $entry['baseDir']);
 
         if ($resolvedPath === null) {
@@ -123,6 +127,32 @@ final readonly class AssetController
         }
 
         return $this->serveFile($resolvedPath, $entry['contentType']);
+    }
+
+    /**
+     * @return array<string, array{path: string, contentType: string, baseDir: ?string}>
+     */
+    private function resolveActiveAssets(): array
+    {
+        if ($this->settingsResolver === null) {
+            return $this->assets;
+        }
+
+        $resolved = $this->assets;
+
+        foreach ($this->settingsResolver->activeTheme()->assets() as $key => $entry) {
+            if (!self::isValidAssetKey($key)) {
+                continue;
+            }
+
+            $resolved[$key] = [
+                'path' => $entry['path'],
+                'contentType' => $entry['contentType'],
+                'baseDir' => null,
+            ];
+        }
+
+        return $resolved;
     }
 
     private static function isValidAssetKey(string $key): bool

@@ -235,6 +235,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('href="/admin/roles"', $dashboardHtml);
         self::assertStringContainsString('href="/admin/agent-tokens"', $dashboardHtml);
         self::assertStringContainsString('href="/admin/audit"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/appearance"', $dashboardHtml);
 
         // Live OperationBus content model & queue & auto-escaped XSS title
         self::assertStringContainsString('<p class="kpi-label">Entity Types</p>', $dashboardHtml);
@@ -355,6 +356,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringNotContainsString('href="/admin/roles"', $html);
         self::assertStringNotContainsString('href="/admin/agent-tokens"', $html);
         self::assertStringNotContainsString('href="/admin/config"', $html);
+        self::assertStringNotContainsString('href="/admin/appearance"', $html);
 
         // Schema widget works; Queue and Audit widgets gracefully degrade
         self::assertStringContainsString('Article', $html);

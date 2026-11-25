@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Routing;
 
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AccessAdminController;
+use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Admin\Http\AuthController;
@@ -320,6 +321,24 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['GET'],
             path: '/admin/audit',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuditAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.appearance.index',
+            methods: ['GET'],
+            path: '/admin/appearance',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AppearanceAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.appearance.update',
+            methods: ['POST'],
+            path: '/admin/appearance',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AppearanceAdminController::class)->update($request),
             middlewares: [$this->sessionAuthMiddlewareId],
             meta: ['auth' => 'session'],
         ));

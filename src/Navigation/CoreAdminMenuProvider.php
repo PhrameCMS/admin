@@ -78,6 +78,14 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
                 weight: 70,
                 requiredPermission: 'audit.read',
             ),
+            new AdminMenuItem(
+                id: 'appearance',
+                label: 'Appearance',
+                path: '/admin/appearance',
+                group: 'system',
+                weight: 80,
+                requiredPermission: 'config.read',
+            ),
         ];
     }
 }

@@ -92,6 +92,14 @@ final class AdminMenuBuilderTest extends TestCase
                 'weight' => 70,
                 'requiredPermission' => 'audit.read',
             ],
+            [
+                'id' => 'appearance',
+                'label' => 'Appearance',
+                'path' => '/admin/appearance',
+                'group' => 'system',
+                'weight' => 80,
+                'requiredPermission' => 'config.read',
+            ],
         ], $summary);
     }
 

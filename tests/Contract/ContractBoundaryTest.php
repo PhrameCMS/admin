@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Contract;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
@@ -14,8 +15,11 @@ use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
+use PhrameCms\Admin\Theme\AdminSettings;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Exception\CoreException;
@@ -33,7 +37,7 @@ final class ContractBoundaryTest extends TestCase
         $srcRoot = dirname(__DIR__, 2) . '/src';
         $pathsToCheck = [];
 
-        foreach (['Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Exception'] as $subDir) {
+        foreach (['Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Exception'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             self::assertDirectoryExists($dir);
 
@@ -66,11 +70,15 @@ final class ContractBoundaryTest extends TestCase
             AdminThemeInterface::class,
             DefaultAdminTheme::class,
             AdminThemeRegistry::class,
+            AdminSettings::class,
+            AdminSettingsResolver::class,
+            AdminSettingsSchemaProvider::class,
             AdminMenuItem::class,
             FormFieldDescriptor::class,
             SchemaFormMapper::class,
             AdminResponder::class,
             AdminSecurityHeadersMiddleware::class,
+            AppearanceAdminController::class,
             AssetController::class,
             AdminException::class,
             AdminTemplateException::class,

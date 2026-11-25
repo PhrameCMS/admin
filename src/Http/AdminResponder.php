@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Http;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\User\Http\BearerAuthMiddleware;
@@ -32,6 +33,7 @@ final readonly class AdminResponder
         private AdminMenuBuilder $menuBuilder,
         ?AdminThemeInterface $theme = null,
         string $brandName = self::DEFAULT_BRAND_NAME,
+        private ?AdminSettingsResolver $settingsResolver = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);
@@ -132,13 +134,20 @@ final readonly class AdminResponder
      */
     private function themeContext(): array
     {
+        $theme = $this->settingsResolver !== null
+            ? $this->settingsResolver->activeTheme()
+            : $this->theme;
+        $brandName = $this->settingsResolver !== null
+            ? $this->settingsResolver->brandName()
+            : $this->brandName;
+
         return [
-            'id' => $this->theme->id(),
-            'label' => $this->theme->label(),
-            'brand_name' => $this->brandName,
-            'stylesheets' => $this->theme->stylesheets(),
-            'scripts' => $this->theme->scripts(),
-            'variables' => $this->theme->variables(),
+            'id' => $theme->id(),
+            'label' => $theme->label(),
+            'brand_name' => $brandName,
+            'stylesheets' => $theme->stylesheets(),
+            'scripts' => $theme->scripts(),
+            'variables' => $theme->variables(),
         ];
     }
 }

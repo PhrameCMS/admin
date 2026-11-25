@@ -1,0 +1,695 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AppearanceAdminController;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
+use PhrameCms\Config\ConfigModule;
+use PhrameCms\Config\Contract\ConfigStorageInterface;
+use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Database\DatabaseModule;
+use PhrameCms\Entity\EntityModule;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\RoleRepositoryInterface;
+use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\Role;
+use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
+use PhrameCms\User\UserModule;
+use Psr\Container\ContainerInterface;
+use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
+
+final class AppearanceAdminIntegrationTest extends TestCase
+{
+    private Kernel $kernel;
+    private HttpKernel $httpKernel;
+    private OperationBus $operationBus;
+    private InMemoryConfigStorage $syncStorage;
+    private Psr17Factory $psr17;
+
+    /** @var list<string> */
+    private array $tempDirs = [];
+
+    protected function setUp(): void
+    {
+        $this->psr17 = new Psr17Factory();
+        $this->syncStorage = new InMemoryConfigStorage();
+
+        $darkTemplatesDir = $this->createTempDir();
+        $darkAssetsDir = $this->createTempDir();
+
+        file_put_contents(
+            $darkTemplatesDir . '/layout.html.twig',
+            <<<'TWIG'
+            {% extends '@admin_base/layout.html.twig' %}
+
+            {% block brand %}
+                <a class="admin-brand-link" href="/admin" data-theme-brand="custom_dark">{{ theme.brand_name }} (Dark)</a>
+            {% endblock %}
+            TWIG,
+        );
+        file_put_contents($darkAssetsDir . '/custom_dark.css', ':root { --admin-bg: #0b1120; }');
+
+        $customDarkTheme = new class ($darkTemplatesDir, $darkAssetsDir) implements AdminThemeInterface {
+            public function __construct(
+                private readonly string $templatesDir,
+                private readonly string $assetsDir,
+            ) {}
+
+            public function id(): string
+            {
+                return 'custom_dark';
+            }
+
+            public function label(): string
+            {
+                return 'Custom Dark';
+            }
+
+            public function templatePaths(): array
+            {
+                return [$this->templatesDir];
+            }
+
+            public function assets(): array
+            {
+                return [
+                    'custom_dark.css' => [
+                        'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'custom_dark.css',
+                        'contentType' => 'text/css; charset=utf-8',
+                    ],
+                ];
+            }
+
+            public function stylesheets(): array
+            {
+                return ['/admin/assets/admin.css', '/admin/assets/custom_dark.css'];
+            }
+
+            public function scripts(): array
+            {
+                return ['/admin/assets/admin.js'];
+            }
+
+            public function variables(): array
+            {
+                return ['mode' => 'dark'];
+            }
+        };
+
+        $themeModule = new class ($customDarkTheme) implements ModuleInterface {
+            public function __construct(private readonly AdminThemeInterface $theme) {}
+
+            public function name(): string
+            {
+                return 'test.custom_dark_theme';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $theme = $this->theme;
+                $builder->singleton(
+                    'test.custom_dark_theme.theme',
+                    static fn(): AdminThemeInterface => $theme,
+                    [AdminThemeInterface::SERVICE_TAG],
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $this->kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(syncStorage: $this->syncStorage),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            $themeModule,
+        ]);
+        $this->kernel->boot();
+
+        $container = $this->kernel->container();
+        $httpKernel = $container->get(HttpKernel::class);
+        $operationBus = $container->get(OperationBus::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+        self::assertInstanceOf(OperationBus::class, $operationBus);
+        self::assertInstanceOf(AdminSettingsResolver::class, $container->get(AdminSettingsResolver::class));
+        self::assertInstanceOf(AppearanceAdminController::class, $container->get(AppearanceAdminController::class));
+
+        $this->httpKernel = $httpKernel;
+        $this->operationBus = $operationBus;
+
+        $this->seedUsersAndRoles();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->tempDirs as $dir) {
+            self::removeDirectory($dir);
+        }
+
+        $this->tempDirs = [];
+    }
+
+    public function testAppearanceLifecycleDryRunLiveSwitchExportAndRollback(): void
+    {
+        // Unauthenticated GET /admin/appearance redirects to login
+        $unauthResp = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance'),
+        );
+        self::assertSame(302, $unauthResp->getStatusCode());
+        self::assertSame('/admin/login', $unauthResp->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($unauthResp);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/appearance lists both default and custom_dark themes and shows default settings
+        $initialResp = $this->get('/admin/appearance', $cookie);
+        self::assertSame(200, $initialResp->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $initialResp->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($initialResp);
+
+        $initialHtml = (string) $initialResp->getBody();
+        self::assertStringContainsString('PhrameCMS Default', $initialHtml);
+        self::assertStringContainsString('value="default"', $initialHtml);
+        self::assertStringContainsString('Custom Dark', $initialHtml);
+        self::assertStringContainsString('value="custom_dark"', $initialHtml);
+        self::assertStringContainsString('Using defaults', $initialHtml);
+        self::assertStringContainsString('value="PhrameCMS"', $initialHtml);
+        self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $initialHtml);
+
+        // custom_dark.css is not served while default theme is active
+        $assetBefore = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/custom_dark.css'),
+        );
+        self::assertSame(404, $assetBefore->getStatusCode());
+
+        // 2. POST /admin/appearance with dry_run=1 previews diff without switching active theme
+        $dryRunResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'theme' => 'custom_dark',
+            'brand_name' => 'Dark Editorial',
+            'reason' => 'Preview dark switch',
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        self::assertSecurityHeadersPresent($dryRunResp);
+
+        $dryRunHtml = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Update Appearance Settings', $dryRunHtml);
+        self::assertStringContainsString('admin.settings', $dryRunHtml);
+        self::assertStringContainsString('Apply Appearance Settings Live', $dryRunHtml);
+        self::assertStringContainsString('Dark Editorial', $dryRunHtml);
+
+        // Verify dry-run did NOT mutate active theme or brand name
+        $dashAfterDryRun = $this->get('/admin', $cookie);
+        self::assertSame(200, $dashAfterDryRun->getStatusCode());
+        $dashAfterDryRunHtml = (string) $dashAfterDryRun->getBody();
+        self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', $dashAfterDryRunHtml);
+        self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $dashAfterDryRunHtml);
+        self::assertStringNotContainsString('Dark Editorial', $dashAfterDryRunHtml);
+
+        // 3. Live POST /admin/appearance switches active theme & brand_name via OperationBus
+        $liveResp = $this->postUrlEncoded('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'custom_dark',
+            'brand_name' => 'Dark Editorial',
+            'reason' => 'Switch admin theme to Custom Dark',
+        ]);
+        self::assertSame(302, $liveResp->getStatusCode());
+        self::assertSame('/admin/appearance?status=saved', $liveResp->getHeaderLine('Location'));
+        self::assertSecurityHeadersPresent($liveResp);
+
+        // Subsequent GET /admin/appearance?status=saved reflects new settings and configured state
+        $savedResp = $this->get('/admin/appearance?status=saved', $cookie);
+        self::assertSame(200, $savedResp->getStatusCode());
+        $savedHtml = (string) $savedResp->getBody();
+        self::assertStringContainsString('Appearance settings saved successfully.', $savedHtml);
+        self::assertStringContainsString('Configured in <code>admin.settings</code>', $savedHtml);
+        self::assertStringContainsString('Config hash:', $savedHtml);
+        self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $savedHtml);
+
+        // Subsequent GET /admin immediately renders the new brand name, overridden layout block, and custom_dark stylesheet
+        $dashAfterLive = $this->get('/admin', $cookie);
+        self::assertSame(200, $dashAfterLive->getStatusCode());
+        $dashAfterLiveHtml = (string) $dashAfterLive->getBody();
+        self::assertStringContainsString('<title>Dashboard — Dark Editorial Admin</title>', $dashAfterLiveHtml);
+        self::assertStringContainsString('data-theme-brand="custom_dark"', $dashAfterLiveHtml);
+        self::assertStringContainsString('Dark Editorial (Dark)', $dashAfterLiveHtml);
+        self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $dashAfterLiveHtml);
+
+        // Subsequent GET /admin/assets/custom_dark.css immediately serves the custom theme stylesheet
+        $assetAfter = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/custom_dark.css'),
+        );
+        self::assertSame(200, $assetAfter->getStatusCode());
+        self::assertSame('text/css; charset=utf-8', $assetAfter->getHeaderLine('Content-Type'));
+        self::assertSame(':root { --admin-bg: #0b1120; }', (string) $assetAfter->getBody());
+
+        // Login page also inherits the updated brand name and theme stylesheet immediately
+        $loginAfter = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
+        );
+        self::assertSame(200, $loginAfter->getStatusCode());
+        $loginAfterHtml = (string) $loginAfter->getBody();
+        self::assertStringContainsString('<title>Sign in — Dark Editorial Admin</title>', $loginAfterHtml);
+        self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $loginAfterHtml);
+
+        // Verify immutable snapshot + audit log entry were recorded
+        $adminContext = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'user_admin', type: ActorType::Human, roleIds: ['role_admin']),
+            correlationId: 'test-verify-snapshot',
+        );
+        $snapshotsResult = $this->operationBus->execute(new OperationRequest(
+            operation: 'config.snapshots',
+            input: ['limit' => 10],
+            context: $adminContext,
+        ));
+        $snapshots = $snapshotsResult->data['snapshots'] ?? null;
+        self::assertIsArray($snapshots);
+        self::assertCount(1, $snapshots);
+        $firstSnapshot = $snapshots[0] ?? null;
+        self::assertIsArray($firstSnapshot);
+        $snapshotId = $firstSnapshot['id'] ?? null;
+        self::assertIsString($snapshotId);
+        self::assertSame('Switch admin theme to Custom Dark', $firstSnapshot['reason'] ?? null);
+
+        $auditResult = $this->operationBus->execute(new OperationRequest(
+            operation: 'audit.list',
+            input: ['operation' => 'config.set', 'limit' => 10],
+            context: $adminContext,
+        ));
+        $auditEntries = $auditResult->data['records'] ?? null;
+        self::assertIsArray($auditEntries);
+        $liveRecords = array_values(array_filter(
+            $auditEntries,
+            static fn(mixed $record): bool => is_array($record)
+                && ($record['target'] ?? null) === 'admin.settings'
+                && ($record['dry_run'] ?? null) === false
+                && ($record['success'] ?? null) === true,
+        ));
+        self::assertCount(1, $liveRecords);
+        self::assertIsArray($liveRecords[0]);
+        self::assertSame(ActorType::Human->value, $liveRecords[0]['actor_type'] ?? null);
+        self::assertSame('user_admin', $liveRecords[0]['actor_id'] ?? null);
+
+        // Re-submitting unchanged values redirects cleanly with status=unchanged
+        $unchangedResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'custom_dark',
+            'brand_name' => 'Dark Editorial',
+        ]);
+        self::assertSame(302, $unchangedResp->getStatusCode());
+        self::assertSame('/admin/appearance?status=unchanged', $unchangedResp->getHeaderLine('Location'));
+
+        $unchangedPage = $this->get('/admin/appearance?status=unchanged', $cookie);
+        self::assertStringContainsString('No changes detected', (string) $unchangedPage->getBody());
+
+        // Export & diff via config.* operations
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'config.export',
+            input: ['delete_extra' => true],
+            context: $adminContext,
+        ));
+        self::assertSame(
+            ['brand_name' => 'Dark Editorial', 'theme' => 'custom_dark'],
+            $this->syncStorage->read('admin.settings'),
+        );
+
+        $diffAfterExport = $this->operationBus->execute(new OperationRequest(
+            operation: 'config.diff',
+            input: [],
+            context: $adminContext,
+        ));
+        self::assertTrue($diffAfterExport->data['empty']);
+
+        // Rollback via config.rollback immediately reverts active theme & brand name on GET /admin
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'config.rollback',
+            input: ['snapshot_id' => $snapshotId],
+            context: $adminContext,
+        ));
+
+        $dashAfterRollback = $this->get('/admin', $cookie);
+        self::assertSame(200, $dashAfterRollback->getStatusCode());
+        $dashAfterRollbackHtml = (string) $dashAfterRollback->getBody();
+        self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', $dashAfterRollbackHtml);
+        self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $dashAfterRollbackHtml);
+        self::assertStringNotContainsString('data-theme-brand="custom_dark"', $dashAfterRollbackHtml);
+
+        $assetAfterRollback = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/custom_dark.css'),
+        );
+        self::assertSame(404, $assetAfterRollback->getStatusCode());
+    }
+
+    public function testValidationErrorsReturn422AndPreserveSubmittedInput(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Unknown theme ID -> 422
+        $unknownThemeResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'nonexistent_theme',
+            'brand_name' => 'My Brand',
+        ]);
+        self::assertSame(422, $unknownThemeResp->getStatusCode());
+        self::assertSecurityHeadersPresent($unknownThemeResp);
+        $unknownHtml = (string) $unknownThemeResp->getBody();
+        self::assertStringContainsString('Unknown admin theme &quot;nonexistent_theme&quot;', $unknownHtml);
+        self::assertStringContainsString('value="My Brand"', $unknownHtml);
+
+        // 2. Empty theme ID -> 422
+        $emptyThemeResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => '',
+            'brand_name' => 'My Brand',
+        ]);
+        self::assertSame(422, $emptyThemeResp->getStatusCode());
+        self::assertStringContainsString('Please select an installed admin theme.', (string) $emptyThemeResp->getBody());
+
+        // 3. Empty brand_name -> 422 via AdminSettingsSchemaProvider validation
+        $emptyBrandResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'default',
+            'brand_name' => '   ',
+        ]);
+        self::assertSame(422, $emptyBrandResp->getStatusCode());
+        self::assertStringContainsString('/brand_name', (string) $emptyBrandResp->getBody());
+
+        // 4. Overly long brand_name (>100 chars) -> 422 via AdminSettingsSchemaProvider validation
+        $longBrandResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'default',
+            'brand_name' => str_repeat('X', 101),
+        ]);
+        self::assertSame(422, $longBrandResp->getStatusCode());
+        self::assertStringContainsString('/brand_name', (string) $longBrandResp->getBody());
+    }
+
+    public function testEnforcesRbacAndCsrfProtection(): void
+    {
+        // 1. Role with config.read ONLY can view GET /admin/appearance (200) but POST returns 403
+        [$readerCookie, $readerCsrf] = $this->login('config_reader', 'reader-password');
+
+        $readerGet = $this->get('/admin/appearance', $readerCookie);
+        self::assertSame(200, $readerGet->getStatusCode());
+        self::assertSecurityHeadersPresent($readerGet);
+
+        $readerPost = $this->post('/admin/appearance', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'theme' => 'custom_dark',
+            'brand_name' => 'Unauthorized Brand',
+        ]);
+        self::assertSame(403, $readerPost->getStatusCode());
+        self::assertSecurityHeadersPresent($readerPost);
+        self::assertStringContainsString('Permission Denied', (string) $readerPost->getBody());
+
+        // 2. Role with NO config permissions receives 403 on both GET and POST
+        [$viewerCookie, $viewerCsrf] = $this->login('no_config_user', 'noconfig-password');
+
+        $viewerGet = $this->get('/admin/appearance', $viewerCookie);
+        self::assertSame(403, $viewerGet->getStatusCode());
+
+        $viewerPost = $this->post('/admin/appearance', $viewerCookie, [
+            '_csrf' => $viewerCsrf,
+            'theme' => 'default',
+            'brand_name' => 'Nope',
+        ]);
+        self::assertSame(403, $viewerPost->getStatusCode());
+
+        // 3. Authorized admin submitting POST without _csrf or with wrong _csrf -> 403
+        [$adminCookie, $_adminCsrf] = $this->login('admin', 'admin-password');
+
+        $missingCsrf = $this->post('/admin/appearance', $adminCookie, [
+            'theme' => 'custom_dark',
+            'brand_name' => 'No CSRF',
+        ]);
+        self::assertSame(403, $missingCsrf->getStatusCode());
+        self::assertSecurityHeadersPresent($missingCsrf);
+
+        $invalidCsrf = $this->post('/admin/appearance', $adminCookie, [
+            '_csrf' => 'invalid-csrf-token',
+            'theme' => 'custom_dark',
+            'brand_name' => 'Bad CSRF',
+        ]);
+        self::assertSame(403, $invalidCsrf->getStatusCode());
+        self::assertSecurityHeadersPresent($invalidCsrf);
+
+        // Verify none of the rejected requests modified active theme
+        $dashResp = $this->get('/admin', $adminCookie);
+        self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', (string) $dashResp->getBody());
+    }
+
+    public function testLoginDoesNotCrashWhenConfigStorageThrowsOnUninstalledDatabase(): void
+    {
+        $uninstalledStorage = new class implements ConfigStorageInterface {
+            public function exists(string $name): bool
+            {
+                throw new RuntimeException('SQLSTATE[HY000]: no such table: phrame_config');
+            }
+
+            public function read(string $name): ?array
+            {
+                throw new RuntimeException('SQLSTATE[HY000]: no such table: phrame_config');
+            }
+
+            public function write(string $name, array $data): void
+            {
+                throw new RuntimeException('SQLSTATE[HY000]: no such table: phrame_config');
+            }
+
+            public function delete(string $name): void
+            {
+                throw new RuntimeException('SQLSTATE[HY000]: no such table: phrame_config');
+            }
+
+            public function listAll(string $prefix = ''): array
+            {
+                return [];
+            }
+
+            public function readAll(string $prefix = ''): array
+            {
+                return [];
+            }
+        };
+
+        $freshKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(storage: $uninstalledStorage),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+        ]);
+        $freshKernel->boot();
+
+        $freshHttp = $freshKernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $freshHttp);
+
+        $loginResponse = $freshHttp->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
+        );
+        self::assertSame(200, $loginResponse->getStatusCode());
+        self::assertSecurityHeadersPresent($loginResponse);
+        $loginHtml = (string) $loginResponse->getBody();
+        self::assertStringContainsString('<title>Sign in — PhrameCMS Admin</title>', $loginHtml);
+        self::assertStringContainsString('href="/admin/assets/admin.css"', $loginHtml);
+    }
+
+    public function testAppearanceTemplateSatisfiesSecurityInvariantsAndControllerRequiresActor(): void
+    {
+        $templatePath = dirname(__DIR__, 2) . '/templates/appearance/index.html.twig';
+        self::assertFileExists($templatePath);
+
+        $source = file_get_contents($templatePath);
+        self::assertIsString($source);
+        self::assertStringNotContainsString('|raw', $source);
+        self::assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)/i', $source);
+        self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $source);
+        self::assertStringNotContainsString('https://', $source);
+        self::assertStringNotContainsString('http://', $source);
+
+        $controller = $this->kernel->container()->get(AppearanceAdminController::class);
+        self::assertInstanceOf(AppearanceAdminController::class, $controller);
+
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Authenticated actor is required');
+
+        $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance'));
+    }
+
+    private function seedUsersAndRoles(): void
+    {
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_config_reader', name: 'config_reader', label: 'Config Reader', permissions: ['config.read']));
+        $roles->save(new Role(id: 'role_no_config', name: 'no_config', label: 'Basic User', permissions: ['schema.read']));
+
+        $now = new DateTimeImmutable('2026-11-25T09:00:00Z', new DateTimeZone('UTC'));
+
+        $users->save(new User(
+            id: 'user_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            active: true,
+            roleIds: ['role_admin'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_config_reader',
+            username: 'config_reader',
+            email: 'reader@example.test',
+            active: true,
+            roleIds: ['role_config_reader'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('reader-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_no_config',
+            username: 'no_config_user',
+            email: 'noconfig@example.test',
+            active: true,
+            roleIds: ['role_no_config'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('noconfig-password', PASSWORD_ARGON2ID),
+        ));
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function login(string $username, string $password): array
+    {
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+        $result = $authenticator->loginWithPassword($username, $password);
+
+        return [$result->plaintextToken, $result->session->csrfToken];
+    }
+
+    private function get(string $path, string $cookie): ResponseInterface
+    {
+        return $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost' . $path)
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $cookie]),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function post(string $path, string $cookie, array $body): ResponseInterface
+    {
+        return $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost' . $path)
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $cookie])
+                ->withParsedBody($body),
+        );
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    private function postUrlEncoded(string $path, string $cookie, array $body): ResponseInterface
+    {
+        $request = $this->psr17
+            ->createServerRequest('POST', 'http://localhost' . $path)
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $cookie])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withBody($this->psr17->createStream(http_build_query($body)));
+
+        if (isset($body['_csrf'])) {
+            $request = $request->withHeader('X-CSRF-Token', $body['_csrf']);
+        }
+
+        return $this->httpKernel->handle($request);
+    }
+
+    private static function assertSecurityHeadersPresent(ResponseInterface $response): void
+    {
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+            $response->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame('DENY', $response->getHeaderLine('X-Frame-Options'));
+        self::assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame('same-origin', $response->getHeaderLine('Referrer-Policy'));
+    }
+
+    private function createTempDir(): string
+    {
+        $dir = sys_get_temp_dir() . '/phrame_admin_appearance_it_' . bin2hex(random_bytes(8));
+        mkdir($dir, 0o777, true);
+        $this->tempDirs[] = $dir;
+
+        return $dir;
+    }
+
+    private static function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $entries = scandir($dir);
+        if (!is_array($entries)) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+
+            $path = $dir . '/' . $entry;
+            if (is_dir($path)) {
+                self::removeDirectory($path);
+            } else {
+                unlink($path);
+            }
+        }
+
+        rmdir($dir);
+    }
+}
