@@ -1,0 +1,178 @@
+{% for field in fields %}
+    <div class="form-field" data-field-name="{{ field.name }}" data-field-type="{{ field.field_type }}">
+        {% if field.multiple %}
+            <label class="form-label" for="field_{{ field.name }}_0">
+                {{ field.label }}
+                {% if field.required %}<span class="form-required" aria-hidden="true">*</span>{% endif %}
+            </label>
+            <div data-repeater{% if field.cardinality > 1 %} data-repeater-max="{{ field.cardinality }}"{% endif %}>
+                <div data-repeater-list>
+                    {% for item_value in field.values %}
+                        <div class="repeater-row" data-repeater-row>
+                            {% if field.enum_options is not empty %}
+                                <select
+                                    class="form-select"
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    name="fields[{{ field.name }}][]"
+                                >
+                                    <option value="">— Select —</option>
+                                    {% for option in field.enum_options %}
+                                        <option value="{{ option }}"{% if item_value == option %} selected{% endif %}>{{ option }}</option>
+                                    {% endfor %}
+                                </select>
+                            {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
+                                <textarea
+                                    class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    name="fields[{{ field.name }}][]"
+                                    rows="3"
+                                >{{ item_value }}</textarea>
+                            {% elseif field.input_type == 'checkbox' %}
+                                <select
+                                    class="form-select"
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    name="fields[{{ field.name }}][]"
+                                >
+                                    <option value="">— Select —</option>
+                                    <option value="1"{% if item_value == '1' or item_value == 'true' %} selected{% endif %}>True</option>
+                                    <option value="0"{% if item_value == '0' or item_value == 'false' %} selected{% endif %}>False</option>
+                                </select>
+                            {% else %}
+                                <input
+                                    class="form-input"
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    type="{{ field.input_type }}"
+                                    name="fields[{{ field.name }}][]"
+                                    value="{{ item_value }}"
+                                    {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                                    {% if field.min is not null %}min="{{ field.min }}"{% endif %}
+                                    {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                                    {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
+                                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                                >
+                            {% endif %}
+                            <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
+                        </div>
+                    {% endfor %}
+                </div>
+                <template data-repeater-template>
+                    <div class="repeater-row" data-repeater-row>
+                        {% if field.enum_options is not empty %}
+                            <select class="form-select" name="fields[{{ field.name }}][]">
+                                <option value="">— Select —</option>
+                                {% for option in field.enum_options %}
+                                    <option value="{{ option }}">{{ option }}</option>
+                                {% endfor %}
+                            </select>
+                        {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
+                            <textarea
+                                class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
+                                name="fields[{{ field.name }}][]"
+                                rows="3"
+                            ></textarea>
+                        {% elseif field.input_type == 'checkbox' %}
+                            <select class="form-select" name="fields[{{ field.name }}][]">
+                                <option value="">— Select —</option>
+                                <option value="1">True</option>
+                                <option value="0">False</option>
+                            </select>
+                        {% else %}
+                            <input
+                                class="form-input"
+                                type="{{ field.input_type }}"
+                                name="fields[{{ field.name }}][]"
+                                value=""
+                                {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                                {% if field.min is not null %}min="{{ field.min }}"{% endif %}
+                                {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                                {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
+                                {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                            >
+                        {% endif %}
+                        <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
+                    </div>
+                </template>
+                <button type="button" class="btn btn-secondary btn-sm" data-repeater-add>+ Add {{ field.label }}</button>
+            </div>
+        {% elseif field.input_type == 'checkbox' %}
+            <input type="hidden" name="fields[{{ field.name }}]" value="0">
+            <label class="form-checkbox" for="field_{{ field.name }}">
+                <input
+                    id="field_{{ field.name }}"
+                    type="checkbox"
+                    name="fields[{{ field.name }}]"
+                    value="1"
+                    {% if field.checked %}checked{% endif %}
+                >
+                <span>
+                    {{ field.label }}
+                    {% if field.required %}<span class="form-required" aria-hidden="true">*</span>{% endif %}
+                </span>
+            </label>
+        {% else %}
+            <label class="form-label" for="field_{{ field.name }}">
+                {{ field.label }}
+                {% if field.required %}<span class="form-required" aria-hidden="true">*</span>{% endif %}
+            </label>
+
+            {% if field.enum_options is not empty %}
+                <select
+                    class="form-select"
+                    id="field_{{ field.name }}"
+                    name="fields[{{ field.name }}]"
+                    {% if field.required %}required{% endif %}
+                >
+                    <option value="">— Select —</option>
+                    {% for option in field.enum_options %}
+                        <option value="{{ option }}"{% if field.value == option %} selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                </select>
+            {% elseif field.input_type == 'textarea' %}
+                <textarea
+                    class="form-textarea"
+                    id="field_{{ field.name }}"
+                    name="fields[{{ field.name }}]"
+                    rows="6"
+                    {% if field.required %}required{% endif %}
+                >{{ field.value }}</textarea>
+            {% elseif field.input_type == 'json' %}
+                <textarea
+                    class="form-textarea form-textarea-mono"
+                    id="field_{{ field.name }}"
+                    name="fields[{{ field.name }}]"
+                    rows="5"
+                    placeholder='{"key": "value"}'
+                    {% if field.required %}required{% endif %}
+                >{{ field.value }}</textarea>
+            {% else %}
+                <input
+                    class="form-input"
+                    id="field_{{ field.name }}"
+                    type="{{ field.input_type }}"
+                    name="fields[{{ field.name }}]"
+                    value="{{ field.value }}"
+                    {% if field.required %}required{% endif %}
+                    {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                    {% if field.min is not null %}min="{{ field.min }}"{% endif %}
+                    {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                    {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
+                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                >
+            {% endif %}
+        {% endif %}
+
+        {% if field.description != '' %}
+            <div class="form-help">{{ field.description }}</div>
+        {% elseif field.field_type == 'slug' %}
+            <div class="form-help">Lowercase letters, digits, and hyphens (e.g. <code>hello-world</code>).</div>
+        {% elseif field.field_type == 'json' %}
+            <div class="form-help">Valid JSON object or array.</div>
+        {% elseif field.field_type == 'datetime' %}
+            <div class="form-help">UTC date and time.</div>
+        {% endif %}
+
+        {% for error in field.errors %}
+            <div class="form-error" role="alert">{{ error }}</div>
+        {% endfor %}
+    </div>
+{% endfor %}

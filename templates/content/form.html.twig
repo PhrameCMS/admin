@@ -1,0 +1,189 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/admin/content">Content</a>
+        <span>/</span>
+        <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}">{{ bundle_title }}</a>
+        <span>/</span>
+        <span>{{ mode == 'edit' and entity is not null ? entity.id : 'Create' }}</span>
+    </nav>
+
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if permission_error is not null %}
+        <div class="alert alert-error" role="alert">
+            <strong>Permission Denied:</strong> {{ permission_error }}
+        </div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Validation failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        <section class="card" aria-labelledby="dry-run-heading">
+            <div class="card-header">
+                <h2 id="dry-run-heading" class="card-title">Dry-Run Preview — {{ dry_run_preview.action }}</h2>
+                <span class="badge badge-in_review">No changes saved</span>
+            </div>
+            <div class="alert alert-info">
+                Dry-run preview succeeded. Review the proposed changes below before saving.
+            </div>
+            {% if dry_run_preview.state_before != dry_run_preview.state_after %}
+                <p>
+                    Workflow State:
+                    <code>{{ dry_run_preview.state_before ?? 'none' }}</code>
+                    &rarr;
+                    <code>{{ dry_run_preview.state_after ?? 'deleted' }}</code>
+                </p>
+            {% endif %}
+            {% if dry_run_preview.rows is not empty %}
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Field</th>
+                                <th>Change</th>
+                                <th>Before</th>
+                                <th>After</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in dry_run_preview.rows %}
+                                <tr class="{% if row.status == 'added' %}diff-added{% elseif row.status == 'removed' %}diff-removed{% elseif row.status == 'changed' %}diff-changed{% endif %}">
+                                    <td><code>{{ row.field }}</code></td>
+                                    <td>{{ row.status }}</td>
+                                    <td>{{ row.before }}</td>
+                                    <td>{{ row.after }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    {% if mode == 'edit' and entity is not null %}
+        <section class="card">
+            <div class="card-header">
+                <div class="entity-meta-bar">
+                    <span class="badge badge-{{ entity.state }}">{{ entity.state }}</span>
+                    <span>ID: <code>{{ entity.id }}</code></span>
+                    <span>Revision: <code>{{ entity.revision_id }}</code></span>
+                    <span>Updated: {{ entity.updated_at }}</span>
+                </div>
+                <a
+                    class="btn btn-secondary btn-sm"
+                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/revisions"
+                >Revision History</a>
+            </div>
+
+            {% if entity.allowed_transitions is not empty %}
+                <div class="inline-actions">
+                    <span class="form-label">Workflow Transitions:</span>
+                    {% for target_state in entity.allowed_transitions %}
+                        <form
+                            class="inline-form"
+                            method="post"
+                            action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/transition"
+                        >
+                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <input type="hidden" name="state" value="{{ target_state }}">
+                            <button
+                                type="submit"
+                                class="btn {{ target_state == 'published' ? 'btn-primary' : 'btn-secondary' }} btn-sm"
+                            >Move to {{ target_state }}</button>
+                        </form>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    <section class="card">
+        <div class="card-header">
+            <h2 class="card-title">{{ mode == 'edit' ? 'Edit Fields' : 'Create ' ~ bundle_title }}</h2>
+        </div>
+
+        <form class="form-stack" method="post" action="{{ action_url }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            {% if fields is empty %}
+                <p class="muted-text">This bundle has no custom fields attached yet.</p>
+            {% else %}
+                {% include 'partials/form_fields.html.twig' with { fields: fields } only %}
+            {% endif %}
+
+            {% if mode == 'create' %}
+                <div class="form-field">
+                    <label class="form-label" for="content_state">Initial Workflow State</label>
+                    <select class="form-select" id="content_state" name="state">
+                        <option value="">Bundle default</option>
+                        {% for wf_state in workflow_states %}
+                            <option value="{{ wf_state }}"{% if selected_state == wf_state %} selected{% endif %}>{{ wf_state }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            {% endif %}
+
+            <div class="form-field">
+                <label class="form-label" for="content_log_message">Revision Log Message</label>
+                <input
+                    class="form-input"
+                    id="content_log_message"
+                    type="text"
+                    name="log_message"
+                    value="{{ log_message }}"
+                    placeholder="Optional note recorded on the immutable revision"
+                >
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">
+                    {{ mode == 'edit' ? 'Save Changes' : 'Create ' ~ bundle_title }}
+                </button>
+                <button type="submit" name="dry_run" value="1" class="btn btn-secondary">
+                    Preview (Dry Run)
+                </button>
+                <a class="btn btn-secondary" href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}">
+                    Cancel
+                </a>
+            </div>
+        </form>
+    </section>
+
+    {% if mode == 'edit' and entity is not null %}
+        <section class="card danger-zone" aria-labelledby="delete-heading">
+            <div class="card-header">
+                <h2 id="delete-heading" class="card-title">Delete Content Item</h2>
+            </div>
+            <p class="muted-text">Deleting this item removes it and its revision history permanently.</p>
+            <form
+                class="form-actions"
+                method="post"
+                action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/delete"
+            >
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">
+                    Preview Delete (Dry Run)
+                </button>
+                <button
+                    type="submit"
+                    class="btn btn-danger btn-sm"
+                    data-confirm="Delete this content item permanently?"
+                >Delete Permanently</button>
+            </form>
+        </section>
+    {% endif %}
+{% endblock %}

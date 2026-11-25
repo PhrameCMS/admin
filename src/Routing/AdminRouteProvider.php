@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Routing;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
+use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\Route;
@@ -63,6 +64,87 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['GET'],
             path: '/admin',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(DashboardController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.index',
+            methods: ['GET'],
+            path: '/admin/content',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->index($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.list',
+            methods: ['GET'],
+            path: '/admin/content/{entity_type}/{bundle}',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->list($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.create.form',
+            methods: ['GET'],
+            path: '/admin/content/{entity_type}/{bundle}/create',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->createForm($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.create.submit',
+            methods: ['POST'],
+            path: '/admin/content/{entity_type}/{bundle}/create',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->createSubmit($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.edit.form',
+            methods: ['GET'],
+            path: '/admin/content/{entity_type}/{bundle}/{id}/edit',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->editForm($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.edit.submit',
+            methods: ['POST'],
+            path: '/admin/content/{entity_type}/{bundle}/{id}/edit',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->editSubmit($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.transition',
+            methods: ['POST'],
+            path: '/admin/content/{entity_type}/{bundle}/{id}/transition',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->transition($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.delete',
+            methods: ['POST'],
+            path: '/admin/content/{entity_type}/{bundle}/{id}/delete',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->delete($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.content.revisions',
+            methods: ['GET'],
+            path: '/admin/content/{entity_type}/{bundle}/{id}/revisions',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->revisions($request),
             middlewares: [$this->sessionAuthMiddlewareId],
             meta: ['auth' => 'session'],
         ));

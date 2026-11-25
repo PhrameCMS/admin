@@ -1,0 +1,86 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/admin/content">Content</a>
+        <span>/</span>
+        <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}">{{ bundle_title }}</a>
+        <span>/</span>
+        <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/edit">{{ entity.title }}</a>
+        <span>/</span>
+        <span>Revisions</span>
+    </nav>
+
+    <section class="card">
+        <div class="card-header">
+            <div>
+                <h2 class="card-title">Revision History ({{ revision_count }})</h2>
+                <div class="entity-meta-bar">
+                    <span>Entity: <code>{{ entity.id }}</code></span>
+                    <span>Current State: <span class="badge badge-{{ entity.state }}">{{ entity.state }}</span></span>
+                </div>
+            </div>
+            <div class="inline-actions">
+                <a
+                    class="btn btn-primary btn-sm"
+                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/edit"
+                >Edit Item</a>
+                <a
+                    class="btn btn-secondary btn-sm"
+                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}"
+                >Back to {{ bundle_title }}</a>
+            </div>
+        </div>
+
+        {% if revisions is empty %}
+            <p class="muted-text">No revisions recorded for this content item.</p>
+        {% else %}
+            <div class="revision-timeline">
+                {% for revision in revisions %}
+                    <article class="revision-card" data-revision-id="{{ revision.revision_id }}">
+                        <div class="revision-header">
+                            <div class="revision-meta">
+                                <strong>Revision #{{ revision.revision_number }}</strong>
+                                <code>{{ revision.revision_id }}</code>
+                                {% if revision.is_current %}
+                                    <span class="badge badge-success">Current</span>
+                                {% endif %}
+                                <span class="badge badge-{{ revision.state }}">{{ revision.state }}</span>
+                                <span class="badge badge-actor-{{ revision.actor_type }}">{{ revision.actor_badge_label }}</span>
+                                <code>{{ revision.actor_id }}</code>
+                            </div>
+                            <span class="muted-text">{{ revision.created_at }}</span>
+                        </div>
+
+                        {% if revision.log_message != '' %}
+                            <p class="revision-log">{{ revision.log_message }}</p>
+                        {% endif %}
+
+                        {% if revision.fields is empty %}
+                            <p class="muted-text">No field values recorded in this revision.</p>
+                        {% else %}
+                            <div class="table-wrap">
+                                <table class="admin-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Field</th>
+                                            <th>Value</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for field in revision.fields %}
+                                            <tr>
+                                                <td><code>{{ field.name }}</code></td>
+                                                <td>{{ field.value }}</td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        {% endif %}
+                    </article>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

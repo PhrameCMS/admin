@@ -1,0 +1,127 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/admin/content">Content</a>
+        <span>/</span>
+        <span><code>{{ entity_type }}.{{ bundle }}</code></span>
+    </nav>
+
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    <section class="card">
+        <div class="card-header">
+            <h2 class="card-title">{{ bundle_title }} ({{ total }})</h2>
+            <a class="btn btn-primary" href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/create">
+                + Create {{ bundle_title }}
+            </a>
+        </div>
+
+        <div class="filter-bar">
+            <div class="filter-tabs" role="navigation" aria-label="Workflow state filter">
+                <a
+                    class="filter-tab{% if state_filter is null %} is-active{% endif %}"
+                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?limit={{ limit }}"
+                >All</a>
+                {% for wf_state in workflow_states %}
+                    <a
+                        class="filter-tab{% if state_filter == wf_state %} is-active{% endif %}"
+                        href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?state={{ wf_state|url_encode }}&amp;limit={{ limit }}"
+                    >{{ wf_state }}</a>
+                {% endfor %}
+            </div>
+            <span class="muted-text">
+                {% if total > 0 %}
+                    Showing {{ pagination.showing_from }}–{{ pagination.showing_to }} of {{ total }}
+                {% else %}
+                    0 items
+                {% endif %}
+            </span>
+        </div>
+
+        {% if items is empty %}
+            <p class="muted-text">No content items match the current filter.</p>
+        {% else %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>State</th>
+                            <th>Updated</th>
+                            <th>Updated By</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in items %}
+                            <tr>
+                                <td>
+                                    <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/edit">
+                                        <strong>{{ item.title }}</strong>
+                                    </a>
+                                    <div class="form-help"><code>{{ item.id }}</code></div>
+                                </td>
+                                <td>
+                                    <span class="badge badge-{{ item.state }}">{{ item.state }}</span>
+                                </td>
+                                <td>{{ item.updated_at }}</td>
+                                <td><code>{{ item.updated_by }}</code></td>
+                                <td>
+                                    <div class="inline-actions">
+                                        <a
+                                            class="btn btn-secondary btn-sm"
+                                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/edit"
+                                        >Edit</a>
+                                        <a
+                                            class="btn btn-secondary btn-sm"
+                                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/revisions"
+                                        >Revisions</a>
+                                        {% for target_state in item.allowed_transitions %}
+                                            <form
+                                                class="inline-form"
+                                                method="post"
+                                                action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/transition"
+                                            >
+                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                <input type="hidden" name="state" value="{{ target_state }}">
+                                                <input type="hidden" name="return_to" value="list">
+                                                <button
+                                                    type="submit"
+                                                    class="btn {{ target_state == 'published' ? 'btn-primary' : 'btn-secondary' }} btn-sm"
+                                                >{{ target_state }}</button>
+                                            </form>
+                                        {% endfor %}
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% endif %}
+
+        {% if pagination.has_prev or pagination.has_next %}
+            <div class="pagination" aria-label="Pagination">
+                <div>
+                    {% if pagination.has_prev %}
+                        <a
+                            class="btn btn-secondary btn-sm"
+                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?{% if state_filter is not null %}state={{ state_filter|url_encode }}&amp;{% endif %}limit={{ limit }}&amp;offset={{ pagination.prev_offset }}"
+                        >Previous</a>
+                    {% endif %}
+                </div>
+                <div>
+                    {% if pagination.has_next %}
+                        <a
+                            class="btn btn-secondary btn-sm"
+                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?{% if state_filter is not null %}state={{ state_filter|url_encode }}&amp;{% endif %}limit={{ limit }}&amp;offset={{ pagination.next_offset }}"
+                        >Next</a>
+                    {% endif %}
+                </div>
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}

@@ -1,0 +1,446 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Form;
+
+use JsonException;
+use PhrameCms\Core\Exception\ValidationException;
+use PhrameCms\Entity\Exception\EntityException;
+
+/**
+ * Pure helper for formatting dynamic content form view-models, mapping validation errors
+ * to per-field messages, and building human-readable dry-run diff previews.
+ */
+final readonly class FormViewBuilder
+{
+    private const string UTC_DATETIME_LOCAL_REGEX = '/\A(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}(?::\d{2})?)(?:\.\d{1,9})?[Zz]\z/';
+
+    /**
+     * Builds Twig-ready field view arrays from SchemaFormMapper descriptors,
+     * current/submitted values, and per-field error messages.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     * @param array<string, mixed> $values
+     * @param array<string, list<string>> $fieldErrors
+     *
+     * @return list<array{
+     *     name: string,
+     *     label: string,
+     *     field_type: string,
+     *     input_type: string,
+     *     required: bool,
+     *     multiple: bool,
+     *     cardinality: int,
+     *     description: string,
+     *     pattern: ?string,
+     *     min: int|float|null,
+     *     max: int|float|null,
+     *     enum_options: list<string>,
+     *     value: string,
+     *     checked: bool,
+     *     values: list<string>,
+     *     errors: list<string>,
+     * }>
+     */
+    public function buildFieldViews(
+        array $descriptors,
+        array $values = [],
+        array $fieldErrors = [],
+        bool $isRawSubmission = false,
+    ): array {
+        $views = [];
+
+        foreach ($descriptors as $descriptor) {
+            $hasValue = array_key_exists($descriptor->name, $values);
+            $rawValue = $hasValue
+                ? $values[$descriptor->name]
+                : ($isRawSubmission ? null : $descriptor->defaultValue);
+
+            $singleValue = '';
+            $checked = false;
+            $multiValues = [];
+
+            if ($descriptor->multiple) {
+                $multiValues = $this->formatMultipleValues($descriptor, $rawValue, $isRawSubmission);
+            } elseif ($descriptor->fieldType === 'boolean') {
+                $checked = self::toBool($rawValue);
+                $singleValue = $checked ? '1' : '0';
+            } else {
+                $singleValue = $this->formatScalarInputValue($descriptor, $rawValue, $isRawSubmission);
+            }
+
+            $views[] = [
+                'name' => $descriptor->name,
+                'label' => $descriptor->label,
+                'field_type' => $descriptor->fieldType,
+                'input_type' => $descriptor->inputType,
+                'required' => $descriptor->required,
+                'multiple' => $descriptor->multiple,
+                'cardinality' => $descriptor->cardinality,
+                'description' => $descriptor->description,
+                'pattern' => $descriptor->pattern,
+                'min' => $descriptor->min,
+                'max' => $descriptor->max,
+                'enum_options' => $descriptor->enumOptions,
+                'value' => $singleValue,
+                'checked' => $checked,
+                'values' => $multiValues,
+                'errors' => $fieldErrors[$descriptor->name] ?? [],
+            ];
+        }
+
+        return $views;
+    }
+
+    /**
+     * Maps a ValidationException's RFC 6901 error paths to per-field and general form errors.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array{
+     *     field_errors: array<string, list<string>>,
+     *     form_errors: list<string>,
+     * }
+     */
+    public function mapValidationException(ValidationException $exception, array $descriptors): array
+    {
+        $knownFields = self::indexFieldNames($descriptors);
+        $fieldErrors = [];
+        $formErrors = [];
+
+        foreach ($exception->errors() as $error) {
+            $fieldName = self::extractFieldNameFromPointer($error->path, $knownFields);
+            if ($fieldName !== null) {
+                $fieldErrors[$fieldName][] = $error->message;
+                continue;
+            }
+
+            $formErrors[] = $error->path !== ''
+                ? sprintf('%s: %s', $error->path, $error->message)
+                : $error->message;
+        }
+
+        if ($fieldErrors === [] && $formErrors === []) {
+            $formErrors[] = $exception->getMessage();
+        }
+
+        return [
+            'field_errors' => $fieldErrors,
+            'form_errors' => $formErrors,
+        ];
+    }
+
+    /**
+     * Parses structured EntityException field validation messages (from entity.create / entity.update)
+     * into per-field and general form errors.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array{
+     *     field_errors: array<string, list<string>>,
+     *     form_errors: list<string>,
+     * }
+     */
+    public function mapEntityException(EntityException $exception, array $descriptors): array
+    {
+        $knownFields = self::indexFieldNames($descriptors);
+        $message = $exception->getMessage();
+        $fieldErrors = [];
+        $formErrors = [];
+
+        if (preg_match('/\AEntity fields validation failed for "[^"]+":\s*(.+)\z/s', $message, $matches) === 1) {
+            $parts = explode('; ', $matches[1]);
+            foreach ($parts as $part) {
+                $trimmed = trim($part);
+                if ($trimmed === '') {
+                    continue;
+                }
+
+                if (preg_match('/\A(\/[^:]*):\s*(.+)\z/s', $trimmed, $partMatch) === 1) {
+                    $fieldName = self::extractFieldNameFromPointer($partMatch[1], $knownFields);
+                    if ($fieldName !== null) {
+                        $fieldErrors[$fieldName][] = trim($partMatch[2]);
+                        continue;
+                    }
+                }
+
+                $formErrors[] = $trimmed;
+            }
+
+            return [
+                'field_errors' => $fieldErrors,
+                'form_errors' => $formErrors,
+            ];
+        }
+
+        if (preg_match('/\AField "([^"\[]+)(?:\[\d+\])?" validation failed:\s*(.+)\z/s', $message, $matches) === 1) {
+            if (isset($knownFields[$matches[1]])) {
+                return [
+                    'field_errors' => [$matches[1] => [trim($matches[2])]],
+                    'form_errors' => [],
+                ];
+            }
+        }
+
+        if (
+            preg_match('/for field "([^"]+)"/', $message, $matches) === 1
+            || preg_match('/\A(?:Multi-value|Entity reference) field "([^"]+)"/', $message, $matches) === 1
+        ) {
+            if (isset($knownFields[$matches[1]])) {
+                return [
+                    'field_errors' => [$matches[1] => [$message]],
+                    'form_errors' => [],
+                ];
+            }
+        }
+
+        return [
+            'field_errors' => [],
+            'form_errors' => [$message],
+        ];
+    }
+
+    /**
+     * Builds a structured diff preview summary for dry-run operation results.
+     *
+     * @param array<string, mixed>|null $before
+     * @param array<string, mixed>|null $after
+     *
+     * @return array{
+     *     action: string,
+     *     state_before: ?string,
+     *     state_after: ?string,
+     *     rows: list<array{
+     *         field: string,
+     *         status: 'added'|'removed'|'changed'|'unchanged',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     *     before_json: ?string,
+     *     after_json: ?string,
+     * }
+     */
+    public function buildDiffPreview(string $actionLabel, ?array $before, ?array $after): array
+    {
+        $stateBefore = is_string($before['state'] ?? null) ? $before['state'] : null;
+        $stateAfter = is_string($after['state'] ?? null) ? $after['state'] : null;
+
+        $beforeFields = is_array($before['fields'] ?? null) ? $before['fields'] : [];
+        $afterFields = is_array($after['fields'] ?? null) ? $after['fields'] : [];
+
+        $allFieldNames = [];
+        foreach (array_keys($beforeFields) as $name) {
+            $allFieldNames[(string) $name] = true;
+        }
+        foreach (array_keys($afterFields) as $name) {
+            $allFieldNames[(string) $name] = true;
+        }
+
+        $rows = [];
+        foreach (array_keys($allFieldNames) as $fieldName) {
+            $hasBefore = array_key_exists($fieldName, $beforeFields);
+            $hasAfter = array_key_exists($fieldName, $afterFields);
+
+            $formattedBefore = $hasBefore ? self::formatDisplayValue($beforeFields[$fieldName]) : '—';
+            $formattedAfter = $hasAfter ? self::formatDisplayValue($afterFields[$fieldName]) : '—';
+
+            if (!$hasBefore && $hasAfter) {
+                $status = 'added';
+            } elseif ($hasBefore && !$hasAfter) {
+                $status = 'removed';
+            } elseif ($formattedBefore !== $formattedAfter) {
+                $status = 'changed';
+            } else {
+                $status = 'unchanged';
+            }
+
+            $rows[] = [
+                'field' => $fieldName,
+                'status' => $status,
+                'before' => $formattedBefore,
+                'after' => $formattedAfter,
+            ];
+        }
+
+        return [
+            'action' => $actionLabel,
+            'state_before' => $stateBefore,
+            'state_after' => $stateAfter,
+            'rows' => $rows,
+            'before_json' => $before !== null ? self::encodePrettyJson($before) : null,
+            'after_json' => $after !== null ? self::encodePrettyJson($after) : null,
+        ];
+    }
+
+    /**
+     * Formats any entity field value into a clean string for display in revision timelines and diffs.
+     */
+    public static function formatDisplayValue(mixed $value): string
+    {
+        if ($value === null) {
+            return '—';
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        if (is_string($value)) {
+            return $value;
+        }
+
+        if (is_array($value)) {
+            return self::encodePrettyJson($value);
+        }
+
+        return get_debug_type($value);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function formatMultipleValues(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        bool $isRawSubmission,
+    ): array {
+        if ($rawValue === null) {
+            return [''];
+        }
+
+        $items = is_array($rawValue) ? array_values($rawValue) : [$rawValue];
+        $formatted = [];
+
+        foreach ($items as $item) {
+            $formatted[] = $this->formatScalarInputValue($descriptor, $item, $isRawSubmission);
+        }
+
+        return $formatted === [] ? [''] : $formatted;
+    }
+
+    private function formatScalarInputValue(
+        FormFieldDescriptor $descriptor,
+        mixed $value,
+        bool $isRawSubmission,
+    ): string {
+        if ($value === null) {
+            return '';
+        }
+
+        if ($descriptor->fieldType === 'json') {
+            if (is_string($value)) {
+                return $value;
+            }
+
+            if (is_array($value)) {
+                return self::encodePrettyJson($value);
+            }
+
+            return is_scalar($value) ? (string) $value : '';
+        }
+
+        if ($descriptor->fieldType === 'datetime' && is_string($value)) {
+            if (!$isRawSubmission && preg_match(self::UTC_DATETIME_LOCAL_REGEX, $value, $matches) === 1) {
+                return $matches[1] . 'T' . $matches[2];
+            }
+
+            return $value;
+        }
+
+        if ($descriptor->fieldType === 'boolean') {
+            return self::toBool($value) ? '1' : '0';
+        }
+
+        if (is_string($value)) {
+            return $value;
+        }
+
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        if (is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+
+        if (is_array($value)) {
+            return self::encodePrettyJson($value);
+        }
+
+        return '';
+    }
+
+    private static function toBool(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 1) {
+            return true;
+        }
+
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 'on', 'yes'], true);
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array<string, true>
+     */
+    private static function indexFieldNames(array $descriptors): array
+    {
+        $indexed = [];
+        foreach ($descriptors as $descriptor) {
+            $indexed[$descriptor->name] = true;
+        }
+
+        return $indexed;
+    }
+
+    /**
+     * @param array<string, true> $knownFields
+     */
+    private static function extractFieldNameFromPointer(string $pointer, array $knownFields): ?string
+    {
+        $trimmed = ltrim($pointer, '/');
+        if ($trimmed === '') {
+            return null;
+        }
+
+        $segments = explode('/', $trimmed);
+        $first = str_replace(['~1', '~0'], ['/', '~'], $segments[0]);
+
+        if ($first === 'fields' && isset($segments[1])) {
+            $nested = str_replace(['~1', '~0'], ['/', '~'], $segments[1]);
+
+            return isset($knownFields[$nested]) ? $nested : null;
+        }
+
+        return isset($knownFields[$first]) ? $first : null;
+    }
+
+    /**
+     * @param array<array-key, mixed> $data
+     */
+    private static function encodePrettyJson(array $data): string
+    {
+        try {
+            return json_encode(
+                $data,
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
+            );
+        } catch (JsonException) {
+            return '{}';
+        }
+    }
+}

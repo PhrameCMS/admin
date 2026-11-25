@@ -1,0 +1,65 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if entity_groups is empty %}
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">Content Types &amp; Bundles</h2>
+            </div>
+            <p class="muted-text">No entity types or bundles are defined yet. Create a bundle via the Schema Builder, CLI, or MCP to manage content here.</p>
+        </section>
+    {% else %}
+        {% for group in entity_groups %}
+            <section class="card" aria-labelledby="entity-type-{{ group.entity_type }}">
+                <div class="card-header">
+                    <h2 id="entity-type-{{ group.entity_type }}" class="card-title">
+                        Entity Type: <code>{{ group.entity_type }}</code>
+                    </h2>
+                </div>
+
+                {% if group.bundles is empty %}
+                    <p class="muted-text">No bundles defined for <code>{{ group.entity_type }}</code>.</p>
+                {% else %}
+                    <div class="table-wrap">
+                        <table class="admin-table">
+                            <thead>
+                                <tr>
+                                    <th>Bundle</th>
+                                    <th>Machine Name</th>
+                                    <th>Fields</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for bundle in group.bundles %}
+                                    <tr>
+                                        <td>
+                                            <a href="/admin/content/{{ bundle.entity_type|url_encode }}/{{ bundle.bundle|url_encode }}">
+                                                <strong>{{ bundle.title }}</strong>
+                                            </a>
+                                            {% if bundle.description != '' %}
+                                                <div class="form-help">{{ bundle.description }}</div>
+                                            {% endif %}
+                                        </td>
+                                        <td><code>{{ bundle.entity_type }}.{{ bundle.bundle }}</code></td>
+                                        <td>{{ bundle.field_count }}</td>
+                                        <td>
+                                            <div class="inline-actions">
+                                                <a class="btn btn-secondary btn-sm" href="/admin/content/{{ bundle.entity_type|url_encode }}/{{ bundle.bundle|url_encode }}">
+                                                    Manage
+                                                </a>
+                                                <a class="btn btn-primary btn-sm" href="/admin/content/{{ bundle.entity_type|url_encode }}/{{ bundle.bundle|url_encode }}/create">
+                                                    Create
+                                                </a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% endif %}
+            </section>
+        {% endfor %}
+    {% endif %}
+{% endblock %}

@@ -8,11 +8,13 @@ use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
+use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
@@ -176,10 +178,25 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            FormViewBuilder::class,
+            static fn(): FormViewBuilder => new FormViewBuilder(),
+        );
+
+        $builder->singleton(
             DashboardController::class,
             static fn(ContainerInterface $container): DashboardController => new DashboardController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
+            ),
+        );
+
+        $builder->singleton(
+            ContentAdminController::class,
+            static fn(ContainerInterface $container): ContentAdminController => new ContentAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                schemaFormMapper: self::resolveTyped($container, SchemaFormMapper::class),
+                responder: self::resolveTyped($container, AdminResponder::class),
+                formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
             ),
         );
 

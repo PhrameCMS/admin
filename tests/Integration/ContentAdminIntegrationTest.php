@@ -1,0 +1,912 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Integration;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\ContentAdminController;
+use PhrameCms\Config\ConfigModule;
+use PhrameCms\Core\Kernel;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Database\DatabaseModule;
+use PhrameCms\Entity\EntityModule;
+use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\RoleRepositoryInterface;
+use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\Role;
+use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
+use PhrameCms\User\UserModule;
+use Psr\Http\Message\ResponseInterface;
+
+final class ContentAdminIntegrationTest extends TestCase
+{
+    private Kernel $kernel;
+    private HttpKernel $httpKernel;
+    private OperationBus $operationBus;
+    private Psr17Factory $psr17;
+
+    protected function setUp(): void
+    {
+        $this->psr17 = new Psr17Factory();
+        $this->kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+        ]);
+        $this->kernel->boot();
+
+        $httpKernel = $this->kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+        $this->httpKernel = $httpKernel;
+
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        $this->operationBus = $bus;
+
+        $this->seedUsersAndRoles();
+    }
+
+    public function testEndToEndArticleLifecycleValidationRevisionsWorkflowAndDelete(): void
+    {
+        $this->seedArticleBundle();
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/content lists dynamically created bundle with zero hardcoded templates
+        $indexResp = $this->get('/admin/content', $cookie);
+        self::assertSame(200, $indexResp->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $indexResp->getHeaderLine('Content-Type'));
+        self::assertSecurityHeadersPresent($indexResp);
+        $indexHtml = (string) $indexResp->getBody();
+        self::assertStringContainsString('Article', $indexHtml);
+        self::assertStringContainsString('/admin/content/content/article', $indexHtml);
+        self::assertStringContainsString('/admin/content/content/article/create', $indexHtml);
+
+        // 2. GET /admin/content/content/article/create renders dynamic form
+        $createFormResp = $this->get('/admin/content/content/article/create', $cookie);
+        self::assertSame(200, $createFormResp->getStatusCode());
+        $createFormHtml = (string) $createFormResp->getBody();
+        self::assertStringContainsString('name="fields[title]"', $createFormHtml);
+        self::assertStringContainsString('name="fields[slug]"', $createFormHtml);
+        self::assertStringContainsString('name="fields[body]"', $createFormHtml);
+        self::assertStringContainsString('name="dry_run"', $createFormHtml);
+
+        // 3. POST create with invalid slug -> 422 re-rendered with user values preserved & XSS escaped
+        $invalidSlugResp = $this->post('/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => '<script>alert("xss")</script>',
+                'slug' => 'INVALID SLUG!!',
+                'body' => 'Draft body text',
+            ],
+            'log_message' => 'Bad slug attempt',
+        ]);
+        self::assertSame(422, $invalidSlugResp->getStatusCode());
+        self::assertSecurityHeadersPresent($invalidSlugResp);
+        $invalidHtml = (string) $invalidSlugResp->getBody();
+        self::assertStringContainsString('INVALID SLUG!!', $invalidHtml);
+        self::assertStringContainsString('Draft body text', $invalidHtml);
+        self::assertStringContainsString('form-error', $invalidHtml);
+        self::assertStringContainsString('Must match pattern', $invalidHtml);
+        self::assertStringNotContainsString('<script>alert("xss")</script>', $invalidHtml);
+        self::assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $invalidHtml);
+
+        // 4. POST create with dry_run=1 -> 200 diff preview without saving
+        $dryRunCreateResp = $this->post('/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => [
+                'title' => 'Dry Run Preview Title',
+                'slug' => 'dry-run-preview',
+                'body' => 'Preview body',
+            ],
+        ]);
+        self::assertSame(200, $dryRunCreateResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunCreateResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview', $dryRunHtml);
+        self::assertStringContainsString('No changes saved', $dryRunHtml);
+        self::assertStringContainsString('Dry Run Preview Title', $dryRunHtml);
+
+        // Confirm dry-run did NOT persist anything
+        $emptyListResp = $this->get('/admin/content/content/article', $cookie);
+        self::assertSame(200, $emptyListResp->getStatusCode());
+        self::assertStringContainsString('0 items', (string) $emptyListResp->getBody());
+
+        // 5. POST valid create form -> 302 redirect & persists
+        $createResp = $this->post('/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'First Article',
+                'slug' => 'first-article',
+                'body' => 'Initial body content.',
+            ],
+            'log_message' => 'Initial human draft',
+        ]);
+        self::assertSame(302, $createResp->getStatusCode());
+        $location = $createResp->getHeaderLine('Location');
+        self::assertMatchesRegularExpression('#^/admin/content/content/article/(ent_[a-f0-9]+)/edit\?status=created$#', $location);
+        if (preg_match('#/article/(ent_[a-f0-9]+)/edit#', $location, $idMatch) !== 1) {
+            self::fail('Expected entity ID in redirect Location header.');
+        }
+        $entityId = $idMatch[1];
+
+        // 6. GET edit form -> pre-populated with current field values & status notice
+        $editGetResp = $this->get($location, $cookie);
+        self::assertSame(200, $editGetResp->getStatusCode());
+        $editHtml = (string) $editGetResp->getBody();
+        self::assertStringContainsString('Content item created successfully.', $editHtml);
+        self::assertStringContainsString('First Article', $editHtml);
+        self::assertStringContainsString('first-article', $editHtml);
+        self::assertStringContainsString('Initial body content.', $editHtml);
+
+        // 7. POST edit with dry_run=1 -> 200 diff preview without mutating
+        $editDryRunResp = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => [
+                'title' => 'Preview Updated Title',
+                'slug' => 'first-article',
+                'body' => 'Updated body preview.',
+            ],
+        ]);
+        self::assertSame(200, $editDryRunResp->getStatusCode());
+        $editDryRunHtml = (string) $editDryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview', $editDryRunHtml);
+        self::assertStringContainsString('First Article', $editDryRunHtml);
+        self::assertStringContainsString('Preview Updated Title', $editDryRunHtml);
+
+        // 7b. POST edit with invalid slug -> 422 with per-field error and preserved values
+        $editInvalidSlug = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Attempted Edit',
+                'slug' => 'BAD SLUG',
+                'body' => 'Preserved edit body',
+            ],
+        ]);
+        self::assertSame(422, $editInvalidSlug->getStatusCode());
+        $editInvalidHtml = (string) $editInvalidSlug->getBody();
+        self::assertStringContainsString('BAD SLUG', $editInvalidHtml);
+        self::assertStringContainsString('Preserved edit body', $editInvalidHtml);
+        self::assertStringContainsString('Must match pattern', $editInvalidHtml);
+
+        // 8. POST edit -> creates revision #2
+        $editPostResp = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Updated Article Title',
+                'slug' => 'first-article',
+                'body' => 'Revised body content.',
+            ],
+            'log_message' => 'Edited headline and body',
+        ]);
+        self::assertSame(302, $editPostResp->getStatusCode());
+        self::assertSame("/admin/content/content/article/{$entityId}/edit?status=updated", $editPostResp->getHeaderLine('Location'));
+
+        // 9. POST transition draft -> published
+        $transitionResp = $this->post("/admin/content/content/article/{$entityId}/transition", $cookie, [
+            '_csrf' => $csrf,
+            'state' => 'published',
+            'log_message' => 'Approved for publication',
+        ]);
+        self::assertSame(302, $transitionResp->getStatusCode());
+        self::assertSame("/admin/content/content/article/{$entityId}/edit?status=transitioned", $transitionResp->getHeaderLine('Location'));
+
+        // 10. GET revisions -> displays all 3 immutable revisions with actor attribution, logMessage, state, and field values
+        $revisionsResp = $this->get("/admin/content/content/article/{$entityId}/revisions", $cookie);
+        self::assertSame(200, $revisionsResp->getStatusCode());
+        self::assertSecurityHeadersPresent($revisionsResp);
+        $revisionsHtml = (string) $revisionsResp->getBody();
+        self::assertStringContainsString('Revision History (3)', $revisionsHtml);
+        self::assertStringContainsString('Revision #3', $revisionsHtml);
+        self::assertStringContainsString('Revision #2', $revisionsHtml);
+        self::assertStringContainsString('Revision #1', $revisionsHtml);
+        self::assertStringContainsString('badge-actor-human', $revisionsHtml);
+        self::assertStringContainsString('Human', $revisionsHtml);
+        self::assertStringContainsString('user_admin', $revisionsHtml);
+        self::assertStringContainsString('Approved for publication', $revisionsHtml);
+        self::assertStringContainsString('Edited headline and body', $revisionsHtml);
+        self::assertStringContainsString('Initial human draft', $revisionsHtml);
+        self::assertStringContainsString('Updated Article Title', $revisionsHtml);
+        self::assertStringContainsString('First Article', $revisionsHtml);
+        self::assertStringContainsString('badge-published', $revisionsHtml);
+        self::assertStringContainsString('badge-draft', $revisionsHtml);
+
+        // 11. POST delete with dry_run=1 -> 200 preview without deleting
+        $deleteDryRunResp = $this->post("/admin/content/content/article/{$entityId}/delete", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+        ]);
+        self::assertSame(200, $deleteDryRunResp->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Delete', (string) $deleteDryRunResp->getBody());
+        self::assertSame(200, $this->get("/admin/content/content/article/{$entityId}/edit", $cookie)->getStatusCode());
+
+        // 12. POST delete -> 302 redirect & entity removed
+        $deleteResp = $this->post("/admin/content/content/article/{$entityId}/delete", $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(302, $deleteResp->getStatusCode());
+        self::assertSame('/admin/content/content/article?status=deleted', $deleteResp->getHeaderLine('Location'));
+
+        $afterDeleteList = $this->get('/admin/content/content/article?status=deleted&limit=0&offset=-1&state=invalid_state', $cookie);
+        self::assertSame(200, $afterDeleteList->getStatusCode());
+        self::assertStringContainsString('Content item deleted permanently.', (string) $afterDeleteList->getBody());
+
+        $afterDeleteEdit = $this->get("/admin/content/content/article/{$entityId}/edit", $cookie);
+        self::assertSame(404, $afterDeleteEdit->getStatusCode());
+    }
+
+    public function testAllNineFieldTypesAndMultiValueCoercionRoundTripAndListFilteringPagination(): void
+    {
+        $authorId = $this->seedFullNineFieldBundleAndAuthor();
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // Create form renders all 9 field types + multi-value repeater + enum select
+        $formResp = $this->get('/admin/content/content/rich_article/create', $cookie);
+        self::assertSame(200, $formResp->getStatusCode());
+        $formHtml = (string) $formResp->getBody();
+        self::assertStringContainsString('name="fields[title]"', $formHtml);
+        self::assertStringContainsString('name="fields[body]"', $formHtml);
+        self::assertStringContainsString('name="fields[reading_minutes]"', $formHtml);
+        self::assertStringContainsString('name="fields[rating]"', $formHtml);
+        self::assertStringContainsString('name="fields[featured]"', $formHtml);
+        self::assertStringContainsString('name="fields[published_at]"', $formHtml);
+        self::assertMatchesRegularExpression('/type="datetime-local"[^>]*name="fields\[published_at\]"[^>]*step="1"/', $formHtml);
+        self::assertStringContainsString('name="fields[metadata]"', $formHtml);
+        self::assertStringContainsString('name="fields[slug]"', $formHtml);
+        self::assertStringContainsString('name="fields[author]"', $formHtml);
+        self::assertStringContainsString('name="fields[tags][]"', $formHtml);
+        self::assertStringContainsString('data-repeater', $formHtml);
+        self::assertStringContainsString('<select', $formHtml);
+
+        // Invalid integer + invalid JSON returns 422 with per-field errors and preserved input
+        $coercionErrResp = $this->post('/admin/content/content/rich_article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Coercion Test',
+                'slug' => 'coercion-test',
+                'reading_minutes' => 'not-an-int',
+                'metadata' => '{invalid-json',
+            ],
+        ]);
+        self::assertSame(422, $coercionErrResp->getStatusCode());
+        $coercionErrHtml = (string) $coercionErrResp->getBody();
+        self::assertStringContainsString('must be a valid integer', $coercionErrHtml);
+        self::assertStringContainsString('contains invalid JSON', $coercionErrHtml);
+        self::assertStringContainsString('{invalid-json', $coercionErrHtml);
+
+        // Submit valid form with all 9 field types + multi-value tags via form-urlencoded stream body
+        $urlencodedBody = http_build_query([
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Complete Nine-Field Post',
+                'slug' => 'complete-nine-field-post',
+                'category' => 'tutorial',
+                'body' => "Line 1\nLine 2",
+                'reading_minutes' => '15',
+                'rating' => '4.75',
+                'featured' => '1',
+                'published_at' => '2026-11-24T16:45',
+                'metadata' => '{"seo":{"canonical":"https://example.test/post"},"score":10}',
+                'author' => $authorId,
+                'tags' => ['php', '', 'phramecms', 'twig'],
+            ],
+        ]);
+        $submitReq = $this->psr17
+            ->createServerRequest('POST', 'http://localhost/admin/content/content/rich_article/create')
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $cookie])
+            ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withHeader('X-CSRF-Token', $csrf)
+            ->withBody($this->psr17->createStream($urlencodedBody));
+        $submitResp = $this->httpKernel->handle($submitReq);
+
+        self::assertSame(302, $submitResp->getStatusCode());
+        if (preg_match('#/rich_article/(ent_[a-f0-9]+)/edit#', $submitResp->getHeaderLine('Location'), $match) !== 1) {
+            self::fail('Expected created entity ID in redirect Location header.');
+        }
+        $createdId = $match[1];
+
+        // Verify persisted typed values via OperationBus entity.get
+        $adminCtx = $this->adminContext();
+        $stored = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $createdId], $adminCtx));
+        $storedEntity = $stored->data['entity'] ?? null;
+        self::assertIsArray($storedEntity);
+        $storedFields = $storedEntity['fields'] ?? null;
+        self::assertIsArray($storedFields);
+
+        self::assertSame('Complete Nine-Field Post', $storedFields['title']);
+        self::assertSame('complete-nine-field-post', $storedFields['slug']);
+        self::assertSame('tutorial', $storedFields['category']);
+        self::assertSame("Line 1\nLine 2", $storedFields['body']);
+        self::assertSame(15, $storedFields['reading_minutes']);
+        self::assertSame(4.75, $storedFields['rating']);
+        self::assertTrue($storedFields['featured']);
+        self::assertSame('2026-11-24T16:45:00Z', $storedFields['published_at']);
+        self::assertSame(['seo' => ['canonical' => 'https://example.test/post'], 'score' => 10], $storedFields['metadata']);
+        self::assertSame($authorId, $storedFields['author']);
+        self::assertSame(['php', 'phramecms', 'twig'], $storedFields['tags']);
+
+        // Edit form renders all persisted values including datetime-local, checked checkbox, JSON, and repeater rows
+        $editResp = $this->get("/admin/content/content/rich_article/{$createdId}/edit", $cookie);
+        self::assertSame(200, $editResp->getStatusCode());
+        $editHtml = (string) $editResp->getBody();
+        self::assertStringContainsString('2026-11-24T16:45:00', $editHtml);
+        self::assertStringContainsString('value="php"', $editHtml);
+        self::assertStringContainsString('value="phramecms"', $editHtml);
+        self::assertStringContainsString('value="twig"', $editHtml);
+        self::assertStringContainsString('checked', $editHtml);
+
+        // Edit clearing optional fields + unchecking boolean checkbox persists updates
+        $clearEditResp = $this->post("/admin/content/content/rich_article/{$createdId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Complete Nine-Field Post',
+                'slug' => 'complete-nine-field-post',
+                'featured' => '0',
+                'tags' => [''],
+            ],
+        ]);
+        self::assertSame(302, $clearEditResp->getStatusCode());
+
+        $afterClear = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $createdId], $adminCtx));
+        $afterClearEntity = $afterClear->data['entity'] ?? null;
+        self::assertIsArray($afterClearEntity);
+        $afterClearFields = $afterClearEntity['fields'] ?? null;
+        self::assertIsArray($afterClearFields);
+        self::assertFalse($afterClearFields['featured']);
+        self::assertArrayNotHasKey('tags', $afterClearFields);
+
+        // Create 2 more rich articles in different states for list filter + pagination tests
+        $this->post('/admin/content/content/rich_article/create', $cookie, [
+            '_csrf' => $csrf,
+            'state' => 'published',
+            'fields' => ['title' => 'Published Post', 'slug' => 'published-post'],
+        ]);
+        $this->post('/admin/content/content/rich_article/create', $cookie, [
+            '_csrf' => $csrf,
+            'state' => 'in_review',
+            'fields' => ['title' => 'Review Post', 'slug' => 'review-post'],
+        ]);
+
+        // Filter by state=published
+        $publishedListResp = $this->get('/admin/content/content/rich_article?state=published', $cookie);
+        self::assertSame(200, $publishedListResp->getStatusCode());
+        $publishedHtml = (string) $publishedListResp->getBody();
+        self::assertStringContainsString('Published Post', $publishedHtml);
+        self::assertStringNotContainsString('Review Post', $publishedHtml);
+        self::assertStringNotContainsString('Complete Nine-Field Post', $publishedHtml);
+
+        // Pagination limit=1&offset=0 and offset=1
+        $page1 = $this->get('/admin/content/content/rich_article?limit=1&offset=0', $cookie);
+        self::assertSame(200, $page1->getStatusCode());
+        $page1Html = (string) $page1->getBody();
+        self::assertStringContainsString('Showing 1–1 of 3', $page1Html);
+        self::assertStringContainsString('offset=1', $page1Html);
+
+        $page2 = $this->get('/admin/content/content/rich_article?limit=1&offset=1', $cookie);
+        self::assertSame(200, $page2->getStatusCode());
+        $page2Html = (string) $page2->getBody();
+        self::assertStringContainsString('Showing 2–2 of 3', $page2Html);
+        self::assertStringContainsString('offset=0', $page2Html);
+        self::assertStringContainsString('offset=2', $page2Html);
+    }
+
+    public function testAiDraftedArticleShowsAgentAttributionAndHumanCanPublishInOneClick(): void
+    {
+        $this->seedArticleBundle();
+
+        // AI Agent creates a draft article via OperationBus (e.g., via MCP)
+        $agentActor = new AuthenticatedActor(
+            id: 'agent_content_writer',
+            type: ActorType::Agent,
+            scopes: ['entity.content.article.create', 'entity.content.article.read'],
+            onBehalfOf: 'user_admin',
+        );
+        $agentResult = $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.create',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'AI Drafted Release Notes',
+                    'slug' => 'ai-drafted-release-notes',
+                    'body' => 'Generated summary of v0.1.',
+                ],
+                'log_message' => 'Drafted by AI writing agent',
+            ],
+            context: new ExecutionContext(actor: $agentActor, correlationId: 'agent-draft-1'),
+        ));
+        $agentEntity = $agentResult->data['entity'] ?? null;
+        self::assertIsArray($agentEntity);
+        $articleId = $agentEntity['id'] ?? null;
+        self::assertIsString($articleId);
+
+        // Human editor logs in and sees the draft in the draft filter list
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+        $draftListResp = $this->get('/admin/content/content/article?state=draft', $cookie);
+        self::assertSame(200, $draftListResp->getStatusCode());
+        self::assertStringContainsString('AI Drafted Release Notes', (string) $draftListResp->getBody());
+
+        // Human editor publishes in 1 click from the list view
+        $publishResp = $this->post("/admin/content/content/article/{$articleId}/transition", $cookie, [
+            '_csrf' => $csrf,
+            'state' => 'published',
+            'return_to' => 'list',
+        ]);
+        self::assertSame(302, $publishResp->getStatusCode());
+        self::assertSame('/admin/content/content/article?status=transitioned', $publishResp->getHeaderLine('Location'));
+
+        // Revisions view clearly distinguishes AI Agent (revision #1) vs Human (revision #2)
+        $revisionsResp = $this->get("/admin/content/content/article/{$articleId}/revisions", $cookie);
+        self::assertSame(200, $revisionsResp->getStatusCode());
+        $html = (string) $revisionsResp->getBody();
+
+        self::assertStringContainsString('Revision History (2)', $html);
+        self::assertStringContainsString('badge-actor-agent', $html);
+        self::assertStringContainsString('AI Agent', $html);
+        self::assertStringContainsString('agent_content_writer', $html);
+        self::assertStringContainsString('Drafted by AI writing agent', $html);
+        self::assertStringContainsString('badge-actor-human', $html);
+        self::assertStringContainsString('Human', $html);
+        self::assertStringContainsString('user_admin', $html);
+    }
+
+    public function testRbacAuthorizationCsrfAndCrossBundleGuardsAreStrictlyEnforced(): void
+    {
+        $this->seedArticleBundle();
+        $this->seedPageBundle();
+
+        // Create an article as admin first
+        $created = $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.create',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'Protected Article',
+                    'slug' => 'protected-article',
+                ],
+            ],
+            context: $this->adminContext(),
+        ));
+        $entityData = $created->data['entity'] ?? null;
+        self::assertIsArray($entityData);
+        $articleId = $entityData['id'] ?? null;
+        self::assertIsString($articleId);
+
+        // 1. Unauthenticated request redirects to /admin/login
+        $unauthResp = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/content'),
+        );
+        self::assertSame(302, $unauthResp->getStatusCode());
+        self::assertSame('/admin/login', $unauthResp->getHeaderLine('Location'));
+
+        // 2. Role with NO permissions receives 403 on /admin/content
+        [$noPermCookie] = $this->login('basic_user', 'basic-password');
+        self::assertSame(403, $this->get('/admin/content', $noPermCookie)->getStatusCode());
+
+        // 3. Role with schema.read ONLY receives 403 on list, create submit, and revisions (never bypasses RbacPolicyEnforcer)
+        [$schemaViewerCookie, $schemaViewerCsrf] = $this->login('schema_viewer', 'viewer-password');
+        self::assertSame(200, $this->get('/admin/content', $schemaViewerCookie)->getStatusCode());
+        self::assertSame(403, $this->get('/admin/content/content/article', $schemaViewerCookie)->getStatusCode());
+        self::assertSame(403, $this->get("/admin/content/content/article/{$articleId}/revisions", $schemaViewerCookie)->getStatusCode());
+
+        $forbiddenCreate = $this->post('/admin/content/content/article/create', $schemaViewerCookie, [
+            '_csrf' => $schemaViewerCsrf,
+            'fields' => ['title' => 'Forbidden', 'slug' => 'forbidden'],
+        ]);
+        self::assertSame(403, $forbiddenCreate->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $forbiddenCreate->getBody());
+
+        // 4. Draft-only author role (schema.read + read + create, NO update/publish/delete) receives 403 on edit/publish/delete
+        [$authorCookie, $authorCsrf] = $this->login('draft_author', 'author-password');
+        self::assertSame(200, $this->get('/admin/content/content/article', $authorCookie)->getStatusCode());
+        self::assertSame(200, $this->get("/admin/content/content/article/{$articleId}/revisions", $authorCookie)->getStatusCode());
+
+        $forbiddenEdit = $this->post("/admin/content/content/article/{$articleId}/edit", $authorCookie, [
+            '_csrf' => $authorCsrf,
+            'fields' => ['title' => 'Unauthorized Edit', 'slug' => 'protected-article'],
+        ]);
+        self::assertSame(403, $forbiddenEdit->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $forbiddenEdit->getBody());
+
+        $forbiddenPublish = $this->post("/admin/content/content/article/{$articleId}/transition", $authorCookie, [
+            '_csrf' => $authorCsrf,
+            'state' => 'published',
+        ]);
+        self::assertSame(403, $forbiddenPublish->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $forbiddenPublish->getBody());
+
+        $forbiddenDelete = $this->post("/admin/content/content/article/{$articleId}/delete", $authorCookie, [
+            '_csrf' => $authorCsrf,
+        ]);
+        self::assertSame(403, $forbiddenDelete->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $forbiddenDelete->getBody());
+
+        // 5. Missing CSRF token returns 403 on EVERY POST route
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+        self::assertSame(403, $this->post('/admin/content/content/article/create', $adminCookie, [
+            'fields' => ['title' => 'No CSRF', 'slug' => 'no-csrf'],
+        ])->getStatusCode());
+        self::assertSame(403, $this->post("/admin/content/content/article/{$articleId}/edit", $adminCookie, [
+            'fields' => ['title' => 'No CSRF', 'slug' => 'protected-article'],
+        ])->getStatusCode());
+        self::assertSame(403, $this->post("/admin/content/content/article/{$articleId}/transition", $adminCookie, [
+            'state' => 'published',
+        ])->getStatusCode());
+        self::assertSame(403, $this->post("/admin/content/content/article/{$articleId}/delete", $adminCookie, [])->getStatusCode());
+
+        // 6. Cross-bundle ID mismatch returns 404 (article ID requested under page bundle)
+        self::assertSame(404, $this->get("/admin/content/content/page/{$articleId}/edit", $adminCookie)->getStatusCode());
+        self::assertSame(404, $this->get("/admin/content/content/page/{$articleId}/revisions", $adminCookie)->getStatusCode());
+        self::assertSame(404, $this->post("/admin/content/content/page/{$articleId}/transition", $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'state' => 'published',
+        ])->getStatusCode());
+        self::assertSame(404, $this->post("/admin/content/content/page/{$articleId}/delete", $adminCookie, [
+            '_csrf' => $adminCsrf,
+        ])->getStatusCode());
+
+        // 7. Unknown bundle returns 404
+        self::assertSame(404, $this->get('/admin/content/content/nonexistent', $adminCookie)->getStatusCode());
+
+        // 8. Invalid workflow transition (draft -> draft) returns 422
+        $invalidTransition = $this->post("/admin/content/content/article/{$articleId}/transition", $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'state' => 'draft',
+        ]);
+        self::assertSame(422, $invalidTransition->getStatusCode());
+        self::assertStringContainsString('Validation failed', (string) $invalidTransition->getBody());
+
+        // 9. Dry-run transition returns 200 without mutating state
+        $dryTransition = $this->post("/admin/content/content/article/{$articleId}/transition", $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'state' => 'in_review',
+            'dry_run' => '1',
+        ]);
+        self::assertSame(200, $dryTransition->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Transition to in_review', (string) $dryTransition->getBody());
+    }
+
+    public function testControllerRequiresAuthenticatedActorAttribute(): void
+    {
+        $controller = $this->kernel->container()->get(ContentAdminController::class);
+        self::assertInstanceOf(ContentAdminController::class, $controller);
+
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Authenticated actor is required');
+
+        $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/content'));
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function login(string $username, string $password): array
+    {
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+        $issued = $authenticator->loginWithPassword($username, $password);
+
+        return [$issued->plaintextToken, $issued->session->csrfToken];
+    }
+
+    private function get(string $path, string $sessionToken): ResponseInterface
+    {
+        return $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost' . $path)
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function post(string $path, string $sessionToken, array $body): ResponseInterface
+    {
+        return $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost' . $path)
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken])
+                ->withParsedBody($body),
+        );
+    }
+
+    private function adminContext(): ExecutionContext
+    {
+        return new ExecutionContext(
+            actor: new AuthenticatedActor(
+                id: 'user_admin',
+                type: ActorType::Human,
+                roleIds: ['role_admin'],
+            ),
+            correlationId: 'test-seed',
+        );
+    }
+
+    private function seedUsersAndRoles(): void
+    {
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_schema_viewer', name: 'schema_viewer', label: 'Schema Viewer', permissions: ['schema.read']));
+        $roles->save(new Role(
+            id: 'role_draft_author',
+            name: 'draft_author',
+            label: 'Draft Author',
+            permissions: ['schema.read', 'entity.content.article.read', 'entity.content.article.create'],
+        ));
+        $roles->save(new Role(id: 'role_basic', name: 'basic', label: 'Basic', permissions: []));
+
+        $now = new DateTimeImmutable('2026-11-24T12:00:00Z', new DateTimeZone('UTC'));
+
+        $users->save(new User(
+            id: 'user_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            active: true,
+            roleIds: ['role_admin'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_schema_viewer',
+            username: 'schema_viewer',
+            email: 'viewer@example.test',
+            active: true,
+            roleIds: ['role_schema_viewer'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('viewer-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_draft_author',
+            username: 'draft_author',
+            email: 'author@example.test',
+            active: true,
+            roleIds: ['role_draft_author'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('author-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_basic',
+            username: 'basic_user',
+            email: 'basic@example.test',
+            active: true,
+            roleIds: ['role_basic'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('basic-password', PASSWORD_ARGON2ID),
+        ));
+    }
+
+    private function seedArticleBundle(): void
+    {
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('entity_type.create', [
+            'id' => 'content',
+            'label' => 'Content',
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+            'description' => 'Editorial articles.',
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => 1,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'required' => true,
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'slug',
+            'type' => 'slug',
+            'cardinality' => 1,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'slug',
+            'label' => 'Slug',
+            'required' => true,
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'body',
+            'type' => 'text',
+            'cardinality' => 1,
+            'settings' => ['format' => 'markdown'],
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'body',
+            'label' => 'Body',
+        ], $ctx));
+    }
+
+    private function seedPageBundle(): void
+    {
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'page',
+            'label' => 'Page',
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'page',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'required' => true,
+        ], $ctx));
+    }
+
+    private function seedFullNineFieldBundleAndAuthor(): string
+    {
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('entity_type.create', [
+            'id' => 'content',
+            'label' => 'Content',
+        ], $ctx));
+
+        // Author bundle for entity_reference target
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'author',
+            'label' => 'Author',
+        ], $ctx));
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => 1,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'author',
+            'field_name' => 'title',
+            'label' => 'Name',
+            'required' => true,
+        ], $ctx));
+
+        $authorRes = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'author',
+            'fields' => ['title' => 'Jane Doe'],
+        ], $ctx));
+        $authorData = $authorRes->data['entity'] ?? null;
+        self::assertIsArray($authorData);
+        $authorId = $authorData['id'] ?? null;
+        self::assertIsString($authorId);
+
+        // Rich article bundle with all 9 built-in field types + multi-value tags
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'rich_article',
+            'label' => 'Rich Article',
+        ], $ctx));
+
+        $storages = [
+            ['name' => 'slug', 'type' => 'slug', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'category', 'type' => 'string', 'cardinality' => 1, 'settings' => ['enum' => ['news', 'tutorial', 'release']]],
+            ['name' => 'body', 'type' => 'text', 'cardinality' => 1, 'settings' => ['format' => 'markdown']],
+            ['name' => 'reading_minutes', 'type' => 'integer', 'cardinality' => 1, 'settings' => ['minimum' => 1, 'maximum' => 120]],
+            ['name' => 'rating', 'type' => 'float', 'cardinality' => 1, 'settings' => ['minimum' => 0.5, 'maximum' => 5.0]],
+            ['name' => 'featured', 'type' => 'boolean', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'published_at', 'type' => 'datetime', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'metadata', 'type' => 'json', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'author', 'type' => 'entity_reference', 'cardinality' => 1, 'settings' => ['target_entity_type' => 'content', 'target_bundles' => ['author']]],
+            ['name' => 'tags', 'type' => 'string', 'cardinality' => FieldStorageDefinition::UNLIMITED_CARDINALITY, 'settings' => []],
+        ];
+
+        foreach ($storages as $storage) {
+            $input = [
+                'entity_type' => 'content',
+                'name' => $storage['name'],
+                'type' => $storage['type'],
+                'cardinality' => $storage['cardinality'],
+            ];
+            if ($storage['settings'] !== []) {
+                $input['settings'] = $storage['settings'];
+            }
+            $this->operationBus->execute(new OperationRequest('field_storage.create', $input, $ctx));
+        }
+
+        $instances = [
+            ['field_name' => 'title', 'label' => 'Title', 'required' => true],
+            ['field_name' => 'slug', 'label' => 'Slug', 'required' => true],
+            ['field_name' => 'category', 'label' => 'Category', 'required' => false],
+            ['field_name' => 'body', 'label' => 'Body', 'required' => false],
+            ['field_name' => 'reading_minutes', 'label' => 'Reading Minutes', 'required' => false],
+            ['field_name' => 'rating', 'label' => 'Rating', 'required' => false],
+            ['field_name' => 'featured', 'label' => 'Featured', 'required' => false],
+            ['field_name' => 'published_at', 'label' => 'Published At', 'required' => false],
+            ['field_name' => 'metadata', 'label' => 'Metadata', 'required' => false],
+            ['field_name' => 'author', 'label' => 'Author', 'required' => false],
+            ['field_name' => 'tags', 'label' => 'Tags', 'required' => false],
+        ];
+
+        foreach ($instances as $instance) {
+            $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => 'rich_article',
+                'field_name' => $instance['field_name'],
+                'label' => $instance['label'],
+                'required' => $instance['required'],
+            ], $ctx));
+        }
+
+        return $authorId;
+    }
+
+    private static function assertSecurityHeadersPresent(ResponseInterface $response): void
+    {
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+            $response->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_FRAME_OPTIONS,
+            $response->getHeaderLine('X-Frame-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::X_CONTENT_TYPE_OPTIONS,
+            $response->getHeaderLine('X-Content-Type-Options'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::REFERRER_POLICY,
+            $response->getHeaderLine('Referrer-Policy'),
+        );
+        self::assertSame(
+            AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL,
+            $response->getHeaderLine('Cache-Control'),
+        );
+    }
+}
