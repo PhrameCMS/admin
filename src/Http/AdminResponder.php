@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
+use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionAuthMiddleware;
@@ -18,20 +20,33 @@ use Psr\Http\Message\StreamFactoryInterface;
 final readonly class AdminResponder
 {
     public const string HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
+    public const string DEFAULT_BRAND_NAME = 'PhrameCMS';
+
+    private AdminThemeInterface $theme;
+    private string $brandName;
 
     public function __construct(
         private TemplateRendererInterface $renderer,
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
         private AdminMenuBuilder $menuBuilder,
-    ) {}
+        ?AdminThemeInterface $theme = null,
+        string $brandName = self::DEFAULT_BRAND_NAME,
+    ) {
+        $this->theme = $theme ?? new DefaultAdminTheme();
+        $trimmedBrand = trim($brandName);
+        $this->brandName = $trimmedBrand !== '' ? $trimmedBrand : self::DEFAULT_BRAND_NAME;
+    }
 
     /**
      * @param array<string, mixed> $context
      */
     public function html(string $template, array $context = [], int $status = 200): ResponseInterface
     {
-        $body = $this->renderer->render($template, $context);
+        $body = $this->renderer->render(
+            $template,
+            array_merge(['theme' => $this->themeContext()], $context),
+        );
 
         return $this->responseFactory
             ->createResponse($status)
@@ -41,7 +56,7 @@ final readonly class AdminResponder
 
     /**
      * Renders an authenticated admin page wrapped with shared layout context
-     * (navigation filtered by actor permissions, actor identity, and CSRF token).
+     * (navigation filtered by actor permissions, actor identity, CSRF token, and theme).
      *
      * @param array<string, mixed> $context
      */
@@ -103,5 +118,27 @@ final readonly class AdminResponder
             ->createResponse($status)
             ->withHeader('Location', $location)
             ->withHeader('Cache-Control', AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL);
+    }
+
+    /**
+     * @return array{
+     *     id: string,
+     *     label: string,
+     *     brand_name: string,
+     *     stylesheets: list<string>,
+     *     scripts: list<string>,
+     *     variables: array<string, mixed>,
+     * }
+     */
+    private function themeContext(): array
+    {
+        return [
+            'id' => $this->theme->id(),
+            'label' => $this->theme->label(),
+            'brand_name' => $this->brandName,
+            'stylesheets' => $this->theme->stylesheets(),
+            'scripts' => $this->theme->scripts(),
+            'variables' => $this->theme->variables(),
+        ];
     }
 }

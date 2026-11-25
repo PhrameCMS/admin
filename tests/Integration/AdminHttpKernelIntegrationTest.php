@@ -9,11 +9,15 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Theme\AdminThemeRegistry;
+use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
@@ -82,6 +86,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertInstanceOf(TemplateRendererInterface::class, $container->get(TemplateRendererInterface::class));
         self::assertInstanceOf(AdminSecurityHeadersMiddleware::class, $container->get(AdminSecurityHeadersMiddleware::class));
         self::assertInstanceOf(DashboardController::class, $container->get(DashboardController::class));
+        self::assertInstanceOf(AdminThemeRegistry::class, $container->get(AdminThemeRegistry::class));
+        self::assertInstanceOf(DefaultAdminTheme::class, $container->get(AdminThemeInterface::class));
     }
 
     public function testUnauthenticatedDashboardRedirectsToLoginWithSecurityHeaders(): void
@@ -539,6 +545,321 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('ok', (string) $response->getBody());
         self::assertFalse($response->hasHeader('Content-Security-Policy'));
+    }
+
+    public function testCustomAdminThemeAndProjectOverridesIntegrateWithHttpKernel(): void
+    {
+        $tempRoot = sys_get_temp_dir() . '/phrame_admin_theme_it_' . bin2hex(random_bytes(8));
+        $themeTemplatesDir = $tempRoot . '/theme-templates';
+        $themeAssetsDir = $tempRoot . '/theme-assets';
+        $projectTemplatesDir = $tempRoot . '/project-templates';
+        $projectAssetsDir = $tempRoot . '/project-assets';
+
+        mkdir($themeTemplatesDir, 0o777, true);
+        mkdir($themeAssetsDir, 0o777, true);
+        mkdir($projectTemplatesDir, 0o777, true);
+        mkdir($projectAssetsDir, 0o777, true);
+
+        try {
+            file_put_contents(
+                $themeTemplatesDir . '/layout.html.twig',
+                <<<'TWIG'
+                {% extends '@admin_base/layout.html.twig' %}
+
+                {% block brand %}
+                    <a class="admin-brand-link" href="/admin">{{ theme.brand_name }} — {{ theme.variables.tagline }}</a>
+                {% endblock %}
+                TWIG,
+            );
+            file_put_contents(
+                $projectTemplatesDir . '/error.html.twig',
+                <<<'TWIG'
+                {% extends '@admin_base/error.html.twig' %}
+
+                {% block head_extra %}
+                    <link rel="stylesheet" href="/admin/assets/custom.css">
+                {% endblock %}
+                TWIG,
+            );
+            file_put_contents($themeAssetsDir . '/acme.css', ':root { --admin-primary: #4f46e5; }');
+            file_put_contents($themeAssetsDir . '/acme.js', '/* acme theme js */');
+            file_put_contents($projectAssetsDir . '/custom.css', '/* project override custom css */');
+            file_put_contents($projectAssetsDir . '/secret.env', 'APP_ENV=testing');
+
+            $customTheme = new class ($themeTemplatesDir, $themeAssetsDir) implements AdminThemeInterface {
+                public function __construct(
+                    private readonly string $templatesDir,
+                    private readonly string $assetsDir,
+                ) {}
+
+                public function id(): string
+                {
+                    return 'acme_studio';
+                }
+
+                public function label(): string
+                {
+                    return 'Acme Studio';
+                }
+
+                public function templatePaths(): array
+                {
+                    return [$this->templatesDir];
+                }
+
+                public function assets(): array
+                {
+                    return [
+                        'acme.css' => [
+                            'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'acme.css',
+                            'contentType' => 'text/css; charset=utf-8',
+                        ],
+                        'acme.js' => [
+                            'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'acme.js',
+                            'contentType' => 'application/javascript; charset=utf-8',
+                        ],
+                    ];
+                }
+
+                public function stylesheets(): array
+                {
+                    return ['/admin/assets/admin.css', '/admin/assets/acme.css'];
+                }
+
+                public function scripts(): array
+                {
+                    return ['/admin/assets/admin.js', '/admin/assets/acme.js'];
+                }
+
+                public function variables(): array
+                {
+                    return ['tagline' => 'Editorial Studio'];
+                }
+            };
+
+            $themeModule = new class ($customTheme) implements \PhrameCms\Core\Contract\ModuleInterface {
+                public function __construct(private readonly AdminThemeInterface $theme) {}
+
+                public function name(): string
+                {
+                    return 'test.acme_theme';
+                }
+
+                public function dependencies(): array
+                {
+                    return [AdminModule::NAME];
+                }
+
+                public function register(\PhrameCms\Core\Contract\ContainerBuilderInterface $builder): void
+                {
+                    $theme = $this->theme;
+                    $builder->singleton(
+                        'test.acme_theme.theme',
+                        static fn(): AdminThemeInterface => $theme,
+                        [AdminThemeInterface::SERVICE_TAG],
+                    );
+                }
+
+                public function boot(\Psr\Container\ContainerInterface $container): void {}
+            };
+
+            $themedKernel = new Kernel([
+                new DatabaseModule('memory'),
+                new ConfigModule(),
+                new RoutingModule(),
+                new UserModule(),
+                new EntityModule(),
+                new AdminModule(
+                    templateOverridePaths: [$projectTemplatesDir],
+                    assetsOverrideDir: $projectAssetsDir,
+                    activeTheme: 'acme_studio',
+                    brandName: 'Acme Portal',
+                ),
+                $themeModule,
+            ]);
+            $themedKernel->boot();
+
+            $container = $themedKernel->container();
+            $registry = $container->get(AdminThemeRegistry::class);
+            self::assertInstanceOf(AdminThemeRegistry::class, $registry);
+            self::assertTrue($registry->has('default'));
+            self::assertTrue($registry->has('acme_studio'));
+
+            $activeTheme = $container->get(AdminThemeInterface::class);
+            self::assertSame($customTheme, $activeTheme);
+
+            $themedHttp = $container->get(HttpKernel::class);
+            self::assertInstanceOf(HttpKernel::class, $themedHttp);
+
+            // Seed an admin user for authenticated dashboard verification
+            $roles = $container->get(RoleRepositoryInterface::class);
+            $users = $container->get(UserRepositoryInterface::class);
+            $authenticator = $container->get(SessionAuthenticatorInterface::class);
+            self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+            self::assertInstanceOf(UserRepositoryInterface::class, $users);
+            self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+            $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+            $now = new DateTimeImmutable('2026-11-25T09:00:00Z', new DateTimeZone('UTC'));
+            $users->save(new User(
+                id: 'user_admin',
+                username: 'admin',
+                email: 'admin@example.test',
+                active: true,
+                roleIds: ['role_admin'],
+                createdAt: $now,
+                updatedAt: $now,
+                passwordHash: password_hash('secret', PASSWORD_ARGON2ID),
+            ));
+            $session = $authenticator->loginWithPassword('admin', 'secret');
+
+            // 1. Login page inherits active theme stylesheets, scripts, and brand name
+            $loginResp = $themedHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/login'));
+            self::assertSame(200, $loginResp->getStatusCode());
+            self::assertSecurityHeadersPresent($loginResp);
+            $loginHtml = (string) $loginResp->getBody();
+            self::assertStringContainsString('<title>Sign in — Acme Portal Admin</title>', $loginHtml);
+            self::assertStringContainsString('Acme Portal Admin', $loginHtml);
+            self::assertStringContainsString('href="/admin/assets/acme.css"', $loginHtml);
+            self::assertStringContainsString('src="/admin/assets/acme.js" defer', $loginHtml);
+
+            // 2. Authenticated dashboard renders overridden layout brand block + theme stylesheet + built-in dashboard body
+            $dashResp = $themedHttp->handle(
+                $this->psr17
+                    ->createServerRequest('GET', 'http://localhost/admin')
+                    ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+            );
+            self::assertSame(200, $dashResp->getStatusCode());
+            self::assertSecurityHeadersPresent($dashResp);
+            $dashHtml = (string) $dashResp->getBody();
+            self::assertStringContainsString('<title>Dashboard — Acme Portal Admin</title>', $dashHtml);
+            self::assertStringContainsString('Acme Portal — Editorial Studio', $dashHtml);
+            self::assertStringContainsString('href="/admin/assets/acme.css"', $dashHtml);
+            self::assertStringContainsString('src="/admin/assets/acme.js" defer', $dashHtml);
+            self::assertStringContainsString('Entity Types', $dashHtml);
+
+            // 3. Error page inherits active theme styling + project override head_extra
+            $responder = $container->get(AdminResponder::class);
+            self::assertInstanceOf(AdminResponder::class, $responder);
+            $errResp = $responder->error(
+                $this->psr17->createServerRequest('GET', 'http://localhost/admin/missing'),
+                404,
+                'Not Found',
+                'Missing resource.',
+            );
+            $errHtml = (string) $errResp->getBody();
+            self::assertStringContainsString('<title>Not Found — Acme Portal Admin</title>', $errHtml);
+            self::assertStringContainsString('href="/admin/assets/acme.css"', $errHtml);
+            self::assertStringContainsString('href="/admin/assets/custom.css"', $errHtml);
+
+            // 4. Custom theme and project override assets served cleanly; traversal & disallowed files blocked
+            $acmeCssResp = $themedHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/acme.css'));
+            self::assertSame(200, $acmeCssResp->getStatusCode());
+            self::assertSame('text/css; charset=utf-8', $acmeCssResp->getHeaderLine('Content-Type'));
+            self::assertSame(':root { --admin-primary: #4f46e5; }', (string) $acmeCssResp->getBody());
+
+            $customCssResp = $themedHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/custom.css'));
+            self::assertSame(200, $customCssResp->getStatusCode());
+            self::assertSame('text/css; charset=utf-8', $customCssResp->getHeaderLine('Content-Type'));
+            self::assertSame('/* project override custom css */', (string) $customCssResp->getBody());
+
+            $blockedEnv = $themedHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/secret.env'));
+            self::assertSame(404, $blockedEnv->getStatusCode());
+
+            $blockedTraversal = $themedHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/%2e%2e%2fcomposer.json'));
+            self::assertSame(404, $blockedTraversal->getStatusCode());
+        } finally {
+            self::removeDirectory($tempRoot);
+        }
+    }
+
+    public function testUnknownActiveThemeFallsBackToDefaultThemeAndRejectsInvalidTaggedTheme(): void
+    {
+        $fallbackKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(activeTheme: 'does_not_exist', brandName: '   '),
+        ]);
+        $fallbackKernel->boot();
+
+        $active = $fallbackKernel->container()->get(AdminThemeInterface::class);
+        self::assertInstanceOf(DefaultAdminTheme::class, $active);
+
+        $fallbackHttp = $fallbackKernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $fallbackHttp);
+        $fallbackLogin = $fallbackHttp->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/login'));
+        self::assertSame(200, $fallbackLogin->getStatusCode());
+        self::assertStringContainsString('<title>Sign in — PhrameCMS Admin</title>', (string) $fallbackLogin->getBody());
+
+        $brokenKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            new class implements \PhrameCms\Core\Contract\ModuleInterface {
+                public function name(): string
+                {
+                    return 'test.broken_theme';
+                }
+
+                public function dependencies(): array
+                {
+                    return [AdminModule::NAME];
+                }
+
+                public function register(\PhrameCms\Core\Contract\ContainerBuilderInterface $builder): void
+                {
+                    $builder->singleton(
+                        'test.broken_theme.invalid',
+                        static fn(): \stdClass => new \stdClass(),
+                        [AdminThemeInterface::SERVICE_TAG],
+                    );
+                }
+
+                public function boot(\Psr\Container\ContainerInterface $container): void {}
+            },
+        ]);
+        $brokenKernel->boot();
+
+        try {
+            $brokenKernel->container()->get(AdminThemeRegistry::class);
+            self::fail('Expected container exception wrapping AdminException for invalid tagged theme.');
+        } catch (\PhrameCms\Core\Exception\ContainerException $exception) {
+            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
+            self::assertStringContainsString('Service tagged "phrame.admin_theme" must implement', $exception->getMessage());
+        }
+    }
+
+    private static function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $entries = scandir($dir);
+        if (!is_array($entries)) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+
+            $path = $dir . '/' . $entry;
+            if (is_link($path) || !is_dir($path)) {
+                unlink($path);
+            } else {
+                self::removeDirectory($path);
+            }
+        }
+
+        rmdir($dir);
     }
 
     private function seedUsersAndRoles(): void

@@ -188,6 +188,146 @@ final class TwigTemplateRendererTest extends TestCase
         self::assertStringContainsString('&lt;b&gt;Denied&lt;/b&gt;', $errorHtml);
     }
 
+    public function testBaseNamespaceAllowsExtendingAdminBaseLayoutAndOverridingSingleBlockWithFallback(): void
+    {
+        $overrideDir = $this->createTempDir();
+        file_put_contents(
+            $overrideDir . '/layout.html.twig',
+            <<<'TWIG'
+            {% extends '@admin_base/layout.html.twig' %}
+
+            {% block head_extra %}
+                <link rel="stylesheet" href="/admin/assets/custom.css">
+            {% endblock %}
+
+            {% block brand %}
+                <a class="admin-brand-link" href="/admin">Custom Brand: {{ theme.brand_name }}</a>
+            {% endblock %}
+
+            {% block topbar_actions %}
+                <span class="custom-topbar-badge">Beta</span>
+                {{ parent() }}
+            {% endblock %}
+
+            {% block scripts_extra %}
+                <script src="/admin/assets/extra.js" defer></script>
+            {% endblock %}
+            TWIG,
+        );
+
+        $renderer = TwigTemplateRenderer::fromLayers(projectOverridePaths: [$overrideDir]);
+
+        // dashboard.html.twig is NOT in $overrideDir: falls back to built-in dashboard,
+        // which extends layout.html.twig -> resolves to $overrideDir/layout.html.twig -> extends @admin_base/layout.html.twig
+        $dashboardHtml = $renderer->render('dashboard.html.twig', [
+            'page_title' => 'Dashboard',
+            'current_path' => '/admin',
+            'csrf_token' => 'tok',
+            'actor' => ['id' => 'user_1', 'type' => 'human'],
+            'nav_groups' => [],
+            'theme' => [
+                'id' => 'custom',
+                'label' => 'Custom',
+                'brand_name' => 'Acme',
+                'stylesheets' => ['/admin/assets/admin.css', '/admin/assets/theme.css'],
+                'scripts' => ['/admin/assets/admin.js'],
+                'variables' => [],
+            ],
+            'schema' => [
+                'permitted' => true,
+                'entity_type_count' => 0,
+                'bundle_count' => 0,
+                'bundles' => [],
+            ],
+            'queue' => [
+                'permitted' => true,
+                'draft_count' => 0,
+                'in_review_count' => 0,
+                'skipped_bundles' => 0,
+                'items' => [],
+            ],
+            'audit' => [
+                'permitted' => true,
+                'agent_count' => 0,
+                'denied_count' => 0,
+                'agent_activity' => [],
+                'denied_attempts' => [],
+            ],
+        ]);
+
+        self::assertStringContainsString('<title>Dashboard — Acme Admin</title>', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/assets/theme.css"', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/assets/custom.css"', $dashboardHtml);
+        self::assertStringContainsString('Custom Brand: Acme', $dashboardHtml);
+        self::assertStringContainsString('<span class="custom-topbar-badge">Beta</span>', $dashboardHtml);
+        self::assertStringContainsString('src="/admin/assets/extra.js" defer', $dashboardHtml);
+
+        // Non-overridden login.html.twig still falls back cleanly to built-in templates/
+        $loginHtml = $renderer->render('login.html.twig', [
+            'page_title' => 'Sign in',
+            'username' => '',
+            'error' => null,
+            'csrf_token' => '',
+            'theme' => [
+                'id' => 'custom',
+                'label' => 'Custom',
+                'brand_name' => 'Acme',
+                'stylesheets' => ['/admin/assets/theme.css'],
+                'scripts' => [],
+                'variables' => [],
+            ],
+        ]);
+
+        self::assertStringContainsString('<title>Sign in — Acme Admin</title>', $loginHtml);
+        self::assertStringContainsString('Acme Admin', $loginHtml);
+        self::assertStringContainsString('href="/admin/assets/theme.css"', $loginHtml);
+        self::assertStringNotContainsString('<script', $loginHtml);
+    }
+
+    public function testLayeredTemplatePrecedenceProjectOverridesThemeOverridesBuiltIn(): void
+    {
+        $projectDir = $this->createTempDir();
+        $themeDir = $this->createTempDir();
+
+        file_put_contents($themeDir . '/dashboard.html.twig', '<div data-source="theme-dashboard">Theme</div>');
+        file_put_contents($projectDir . '/dashboard.html.twig', '<div data-source="project-dashboard">Project</div>');
+        file_put_contents($themeDir . '/error.html.twig', '<div data-source="theme-error">{{ status_code }}</div>');
+
+        $renderer = TwigTemplateRenderer::fromLayers(
+            projectOverridePaths: [$projectDir . '/'],
+            activeThemePaths: [$themeDir, $projectDir],
+        );
+
+        self::assertSame('<div data-source="project-dashboard">Project</div>', $renderer->render('dashboard.html.twig'));
+        self::assertSame('<div data-source="theme-error">404</div>', $renderer->render('error.html.twig', ['status_code' => 404]));
+
+        // Built-in login.html.twig still resolves via final fallback
+        $loginHtml = $renderer->render('login.html.twig', [
+            'page_title' => 'Sign in',
+            'username' => '',
+            'error' => null,
+            'csrf_token' => '',
+        ]);
+        self::assertStringContainsString('PhrameCMS Admin', $loginHtml);
+
+        // Empty layers cleanly use built-in templates and @admin_base
+        $defaultRenderer = TwigTemplateRenderer::fromLayers();
+        self::assertStringContainsString('PhrameCMS Admin', $defaultRenderer->render('login.html.twig', [
+            'page_title' => 'Sign in',
+            'username' => '',
+            'error' => null,
+            'csrf_token' => '',
+        ]));
+    }
+
+    public function testBlankBaseTemplatesDirThrowsAdminTemplateException(): void
+    {
+        $this->expectException(AdminTemplateException::class);
+        $this->expectExceptionMessage('Base template directory must be a non-empty string or null.');
+
+        new TwigTemplateRenderer(null, null, false, '   ');
+    }
+
     private function createTempDir(): string
     {
         $dir = sys_get_temp_dir() . '/phrame_admin_twig_' . bin2hex(random_bytes(8));

@@ -1,11 +1,19 @@
+{% set theme_brand_name = theme is defined and theme.brand_name is defined and theme.brand_name != '' ? theme.brand_name : 'PhrameCMS' %}
+{% set theme_stylesheets = theme is defined and theme.stylesheets is defined ? theme.stylesheets : ['/admin/assets/admin.css'] %}
+{% set theme_scripts = theme is defined and theme.scripts is defined ? theme.scripts : ['/admin/assets/admin.js'] %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{{ page_title }} — PhrameCMS Admin</title>
-    <link rel="stylesheet" href="/admin/assets/admin.css">
-    <script src="/admin/assets/admin.js" defer></script>
+    <title>{% block title %}{{ page_title }} — {{ theme_brand_name }} Admin{% endblock %}</title>
+    {% for stylesheet in theme_stylesheets %}
+        <link rel="stylesheet" href="{{ stylesheet }}">
+    {% endfor %}
+    {% block head_extra %}{% endblock %}
+    {% for script in theme_scripts %}
+        <script src="{{ script }}" defer></script>
+    {% endfor %}
 </head>
 <body>
     <main class="auth-page">
@@ -19,5 +27,6 @@
             </div>
         </section>
     </main>
+    {% block scripts_extra %}{% endblock %}
 </body>
 </html>

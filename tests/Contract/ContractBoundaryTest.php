@@ -6,13 +6,18 @@ namespace PhrameCms\Admin\Tests\Contract;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
+use PhrameCms\Admin\Theme\AdminThemeRegistry;
+use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Exception\CoreException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -28,7 +33,7 @@ final class ContractBoundaryTest extends TestCase
         $srcRoot = dirname(__DIR__, 2) . '/src';
         $pathsToCheck = [];
 
-        foreach (['Contract', 'Navigation', 'Form', 'Http', 'Exception'] as $subDir) {
+        foreach (['Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Exception'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             self::assertDirectoryExists($dir);
 
@@ -58,10 +63,15 @@ final class ContractBoundaryTest extends TestCase
         $classes = [
             TemplateRendererInterface::class,
             AdminMenuProviderInterface::class,
+            AdminThemeInterface::class,
+            DefaultAdminTheme::class,
+            AdminThemeRegistry::class,
             AdminMenuItem::class,
             FormFieldDescriptor::class,
             SchemaFormMapper::class,
+            AdminResponder::class,
             AdminSecurityHeadersMiddleware::class,
+            AssetController::class,
             AdminException::class,
             AdminTemplateException::class,
         ];
@@ -84,9 +94,10 @@ final class ContractBoundaryTest extends TestCase
         }
     }
 
-    public function testMenuProviderServiceTagAndExceptionHierarchy(): void
+    public function testServiceTagsAndExceptionHierarchy(): void
     {
         self::assertSame('phrame.admin_menu', AdminMenuProviderInterface::SERVICE_TAG);
+        self::assertSame('phrame.admin_theme', AdminThemeInterface::SERVICE_TAG);
 
         $templateException = new AdminTemplateException('Template not found.');
         self::assertInstanceOf(AdminException::class, $templateException);

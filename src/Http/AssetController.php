@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Routing\HttpKernel;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -12,6 +13,8 @@ use Psr\Http\Message\StreamFactoryInterface;
 
 final readonly class AssetController
 {
+    public const string ASSET_KEY_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.[a-zA-Z0-9]+$/D';
+
     /** @var array<string, array{file: string, contentType: string}> */
     public const array DEFAULT_ALLOWLIST = [
         'admin.css' => [
@@ -24,22 +27,72 @@ final readonly class AssetController
         ],
     ];
 
-    private string $assetsDirectory;
+    /** @var array<string, string> */
+    public const array ALLOWED_OVERRIDE_EXTENSIONS = [
+        'css' => 'text/css; charset=utf-8',
+        'js' => 'application/javascript; charset=utf-8',
+        'svg' => 'image/svg+xml',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        'ico' => 'image/x-icon',
+        'woff2' => 'font/woff2',
+        'woff' => 'font/woff',
+    ];
 
-    /** @var array<string, array{file: string, contentType: string}> */
-    private array $allowlist;
+    /** @var array<string, array{path: string, contentType: string, baseDir: ?string}> */
+    private array $assets;
+
+    private ?string $overrideDirectory;
 
     /**
      * @param array<string, array{file: string, contentType: string}>|null $allowlist
+     * @param list<AdminThemeInterface> $themes Ordered from lowest to highest precedence
      */
     public function __construct(
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
         ?string $assetsDirectory = null,
         ?array $allowlist = null,
+        array $themes = [],
+        ?string $overrideDirectory = null,
     ) {
-        $this->assetsDirectory = $assetsDirectory ?? dirname(__DIR__, 2) . '/assets';
-        $this->allowlist = $allowlist ?? self::DEFAULT_ALLOWLIST;
+        $resolved = [];
+        $baseAssetsDirectory = $assetsDirectory ?? dirname(__DIR__, 2) . '/assets';
+
+        if ($themes === [] || $allowlist !== null) {
+            foreach ($allowlist ?? self::DEFAULT_ALLOWLIST as $key => $entry) {
+                if (!self::isValidAssetKey($key)) {
+                    continue;
+                }
+
+                $resolved[$key] = [
+                    'path' => $entry['file'],
+                    'contentType' => $entry['contentType'],
+                    'baseDir' => $baseAssetsDirectory,
+                ];
+            }
+        }
+
+        foreach ($themes as $theme) {
+            foreach ($theme->assets() as $key => $entry) {
+                if (!self::isValidAssetKey($key)) {
+                    continue;
+                }
+
+                $resolved[$key] = [
+                    'path' => $entry['path'],
+                    'contentType' => $entry['contentType'],
+                    'baseDir' => null,
+                ];
+            }
+        }
+
+        $this->assets = $resolved;
+        $this->overrideDirectory = $overrideDirectory !== null && trim($overrideDirectory) !== ''
+            ? $overrideDirectory
+            : null;
     }
 
     public function serve(ServerRequestInterface $request): ResponseInterface
@@ -49,27 +102,102 @@ final readonly class AssetController
             ? $params['file']
             : '';
 
-        if ($requestedFile === '' || !array_key_exists($requestedFile, $this->allowlist)) {
+        if (!self::isValidAssetKey($requestedFile)) {
             return $this->notFound();
         }
 
-        $entry = $this->allowlist[$requestedFile];
-        $baseDirectory = realpath($this->assetsDirectory);
+        $overrideAsset = $this->resolveOverrideAsset($requestedFile);
+        if ($overrideAsset !== null) {
+            return $this->serveFile($overrideAsset['path'], $overrideAsset['contentType']);
+        }
 
-        if ($baseDirectory === false) {
+        if (!array_key_exists($requestedFile, $this->assets)) {
             return $this->notFound();
         }
 
-        $resolvedPath = realpath($baseDirectory . DIRECTORY_SEPARATOR . $entry['file']);
+        $entry = $this->assets[$requestedFile];
+        $resolvedPath = $this->resolveAllowlistedPath($entry['path'], $entry['baseDir']);
 
+        if ($resolvedPath === null) {
+            return $this->notFound();
+        }
+
+        return $this->serveFile($resolvedPath, $entry['contentType']);
+    }
+
+    private static function isValidAssetKey(string $key): bool
+    {
+        if ($key === '' || str_contains($key, '..')) {
+            return false;
+        }
+
+        return preg_match(self::ASSET_KEY_PATTERN, $key) === 1;
+    }
+
+    /**
+     * @return array{path: string, contentType: string}|null
+     */
+    private function resolveOverrideAsset(string $requestedFile): ?array
+    {
+        if ($this->overrideDirectory === null) {
+            return null;
+        }
+
+        $extension = strtolower(pathinfo($requestedFile, PATHINFO_EXTENSION));
+        if (!array_key_exists($extension, self::ALLOWED_OVERRIDE_EXTENSIONS)) {
+            return null;
+        }
+
+        $baseOverrideDir = realpath($this->overrideDirectory);
+        if ($baseOverrideDir === false) {
+            return null;
+        }
+
+        $candidatePath = realpath($baseOverrideDir . DIRECTORY_SEPARATOR . $requestedFile);
         if (
-            $resolvedPath === false
-            || !str_starts_with($resolvedPath, $baseDirectory . DIRECTORY_SEPARATOR)
-            || !is_file($resolvedPath)
+            $candidatePath === false
+            || !str_starts_with($candidatePath, $baseOverrideDir . DIRECTORY_SEPARATOR)
+            || !is_file($candidatePath)
         ) {
-            return $this->notFound();
+            return null;
         }
 
+        return [
+            'path' => $candidatePath,
+            'contentType' => self::ALLOWED_OVERRIDE_EXTENSIONS[$extension],
+        ];
+    }
+
+    private function resolveAllowlistedPath(string $path, ?string $baseDir): ?string
+    {
+        if ($baseDir !== null) {
+            $resolvedBaseDir = realpath($baseDir);
+            if ($resolvedBaseDir === false) {
+                return null;
+            }
+
+            $resolvedPath = realpath($resolvedBaseDir . DIRECTORY_SEPARATOR . $path);
+            if (
+                $resolvedPath === false
+                || !str_starts_with($resolvedPath, $resolvedBaseDir . DIRECTORY_SEPARATOR)
+                || !is_file($resolvedPath)
+            ) {
+                return null;
+            }
+
+            return $resolvedPath;
+        }
+
+        $resolvedPath = realpath($path);
+        if ($resolvedPath === false || !is_file($resolvedPath)) {
+            return null;
+        }
+
+        return $resolvedPath;
+    }
+
+    private function serveFile(string $resolvedPath, string $contentType): ResponseInterface
+    {
         $contents = file_get_contents($resolvedPath);
 
         if ($contents === false) {
@@ -78,7 +206,7 @@ final readonly class AssetController
 
         return $this->responseFactory
             ->createResponse(200)
-            ->withHeader('Content-Type', $entry['contentType'])
+            ->withHeader('Content-Type', $contentType)
             ->withHeader('Cache-Control', AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL)
             ->withBody($this->streamFactory->createStream($contents));
     }

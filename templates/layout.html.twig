@@ -1,17 +1,27 @@
+{% set theme_brand_name = theme is defined and theme.brand_name is defined and theme.brand_name != '' ? theme.brand_name : 'PhrameCMS' %}
+{% set theme_stylesheets = theme is defined and theme.stylesheets is defined ? theme.stylesheets : ['/admin/assets/admin.css'] %}
+{% set theme_scripts = theme is defined and theme.scripts is defined ? theme.scripts : ['/admin/assets/admin.js'] %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}{{ page_title }} — PhrameCMS Admin{% endblock %}</title>
-    <link rel="stylesheet" href="/admin/assets/admin.css">
-    <script src="/admin/assets/admin.js" defer></script>
+    <title>{% block title %}{{ page_title }} — {{ theme_brand_name }} Admin{% endblock %}</title>
+    {% for stylesheet in theme_stylesheets %}
+        <link rel="stylesheet" href="{{ stylesheet }}">
+    {% endfor %}
+    {% block head_extra %}{% endblock %}
+    {% for script in theme_scripts %}
+        <script src="{{ script }}" defer></script>
+    {% endfor %}
 </head>
 <body>
     <div class="admin-shell">
         <aside class="admin-sidebar" aria-label="Admin navigation">
             <div class="admin-brand">
-                <a class="admin-brand-link" href="/admin">PhrameCMS</a>
+                {% block brand %}
+                    <a class="admin-brand-link" href="/admin">{{ theme_brand_name }}</a>
+                {% endblock %}
             </div>
             <nav class="admin-nav">
                 {% for group in nav_groups %}
@@ -36,16 +46,18 @@
             <header class="admin-topbar">
                 <h1 class="admin-page-title">{{ page_title }}</h1>
                 <div class="admin-topbar-actions">
-                    {% if actor is not null %}
-                        <span class="admin-actor-meta">
-                            <span class="badge badge-actor-{{ actor.type }}">{{ actor.type|capitalize }}</span>
-                            <span>{{ actor.id }}</span>
-                        </span>
-                        <form method="post" action="/admin/logout">
-                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                            <button type="submit" class="btn btn-secondary btn-sm">Sign out</button>
-                        </form>
-                    {% endif %}
+                    {% block topbar_actions %}
+                        {% if actor is not null %}
+                            <span class="admin-actor-meta">
+                                <span class="badge badge-actor-{{ actor.type }}">{{ actor.type|capitalize }}</span>
+                                <span>{{ actor.id }}</span>
+                            </span>
+                            <form method="post" action="/admin/logout">
+                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                <button type="submit" class="btn btn-secondary btn-sm">Sign out</button>
+                            </form>
+                        {% endif %}
+                    {% endblock %}
                 </div>
             </header>
             <main class="admin-main">
@@ -53,5 +65,6 @@
             </main>
         </div>
     </div>
+    {% block scripts_extra %}{% endblock %}
 </body>
 </html>
