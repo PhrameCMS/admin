@@ -18,6 +18,24 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         'checkbox',
         'datetime-local',
         'json',
+        'color',
+        'date',
+        'time',
+        'email',
+        'url',
+        'tel',
+        'range',
+        'search',
+    ];
+
+    /** @var list<string> */
+    public const array SCHEMA_TYPES = [
+        'string',
+        'integer',
+        'number',
+        'boolean',
+        'object',
+        'array',
     ];
 
     /**
@@ -39,6 +57,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         public int|float|null $max = null,
         public array $enumOptions = [],
         public mixed $defaultValue = null,
+        public ?string $widgetTemplate = null,
+        public ?string $schemaType = null,
     ) {
         if (trim($name) === '') {
             throw new AdminException('Form field descriptor name must be a non-empty string.');
@@ -85,6 +105,22 @@ final readonly class FormFieldDescriptor implements JsonSerializable
                 (string) $max,
             ));
         }
+
+        if ($widgetTemplate !== null && trim($widgetTemplate) === '') {
+            throw new AdminException(sprintf(
+                'Form field "%s" widgetTemplate must be null or a non-empty template name.',
+                $name,
+            ));
+        }
+
+        if ($schemaType !== null && !in_array($schemaType, self::SCHEMA_TYPES, true)) {
+            throw new AdminException(sprintf(
+                'Invalid schemaType "%s" for form field "%s". Allowed types: %s.',
+                $schemaType,
+                $name,
+                implode(', ', self::SCHEMA_TYPES),
+            ));
+        }
     }
 
     /**
@@ -102,6 +138,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     max: int|float|null,
      *     enumOptions: list<string>,
      *     defaultValue: mixed,
+     *     widgetTemplate: ?string,
+     *     schemaType: ?string,
      * }
      */
     public function toArray(): array
@@ -120,6 +158,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
             'max' => $this->max,
             'enumOptions' => $this->enumOptions,
             'defaultValue' => $this->defaultValue,
+            'widgetTemplate' => $this->widgetTemplate,
+            'schemaType' => $this->schemaType,
         ];
     }
 
@@ -138,6 +178,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     max: int|float|null,
      *     enumOptions: list<string>,
      *     defaultValue: mixed,
+     *     widgetTemplate: ?string,
+     *     schemaType: ?string,
      * }
      */
     public function jsonSerialize(): array

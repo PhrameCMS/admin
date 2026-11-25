@@ -26,6 +26,8 @@ final class FormFieldDescriptorTest extends TestCase
             max: 5,
             enumOptions: [],
             defaultValue: 3,
+            widgetTemplate: '@my_module/widgets/rating.html.twig',
+            schemaType: 'integer',
         );
 
         $expected = [
@@ -42,10 +44,50 @@ final class FormFieldDescriptorTest extends TestCase
             'max' => 5,
             'enumOptions' => [],
             'defaultValue' => 3,
+            'widgetTemplate' => '@my_module/widgets/rating.html.twig',
+            'schemaType' => 'integer',
         ];
 
         self::assertSame($expected, $descriptor->toArray());
         self::assertSame($expected, $descriptor->jsonSerialize());
+    }
+
+    public function testAcceptsCustomHtmlInputTypesAndDefaultsOptionalWidgetMetadataToNull(): void
+    {
+        $descriptor = new FormFieldDescriptor(
+            name: 'accent',
+            label: 'Accent Color',
+            fieldType: 'color',
+            inputType: 'color',
+        );
+
+        self::assertSame('color', $descriptor->inputType);
+        self::assertNull($descriptor->widgetTemplate);
+        self::assertNull($descriptor->schemaType);
+    }
+
+    public function testRejectsBlankWidgetTemplate(): void
+    {
+        $this->expectException(AdminException::class);
+        new FormFieldDescriptor(
+            name: 'body',
+            label: 'Body',
+            fieldType: 'markdown',
+            inputType: 'textarea',
+            widgetTemplate: '   ',
+        );
+    }
+
+    public function testRejectsInvalidSchemaType(): void
+    {
+        $this->expectException(AdminException::class);
+        new FormFieldDescriptor(
+            name: 'body',
+            label: 'Body',
+            fieldType: 'custom',
+            inputType: 'text',
+            schemaType: 'null',
+        );
     }
 
     public function testEqualMinAndMaxBoundsAreAllowed(): void

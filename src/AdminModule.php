@@ -9,6 +9,7 @@ use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Form\FormViewBuilder;
@@ -43,6 +44,7 @@ use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Contract\TaggedContainerInterface;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Entity\Contract\EntitySchemaRegistryInterface;
 use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
@@ -207,7 +209,9 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             SchemaFormMapper::class,
-            static fn(): SchemaFormMapper => new SchemaFormMapper(),
+            static fn(ContainerInterface $container): SchemaFormMapper => new SchemaFormMapper(
+                widgets: self::resolveFieldWidgets($container),
+            ),
         );
 
         $builder->singleton(
@@ -318,7 +322,9 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             FormViewBuilder::class,
-            static fn(): FormViewBuilder => new FormViewBuilder(),
+            static fn(ContainerInterface $container): FormViewBuilder => new FormViewBuilder(
+                widgets: self::resolveFieldWidgets($container),
+            ),
         );
 
         $builder->singleton(
@@ -346,6 +352,9 @@ final readonly class AdminModule implements ModuleInterface
                 responder: self::resolveTyped($container, AdminResponder::class),
                 formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                schemaRegistry: $container->has(EntitySchemaRegistryInterface::class)
+                    ? self::resolveTyped($container, EntitySchemaRegistryInterface::class)
+                    : null,
             ),
         );
 
@@ -429,6 +438,31 @@ final readonly class AdminModule implements ModuleInterface
     }
 
     public function boot(ContainerInterface $container): void {}
+
+    /**
+     * @return list<FieldFormWidgetInterface>
+     */
+    private static function resolveFieldWidgets(ContainerInterface $container): array
+    {
+        $widgets = [];
+
+        if ($container instanceof TaggedContainerInterface) {
+            foreach ($container->tagged(FieldFormWidgetInterface::SERVICE_TAG) as $widget) {
+                if (!$widget instanceof FieldFormWidgetInterface) {
+                    throw new AdminException(sprintf(
+                        'Service tagged "%s" must implement %s, got %s.',
+                        FieldFormWidgetInterface::SERVICE_TAG,
+                        FieldFormWidgetInterface::class,
+                        get_debug_type($widget),
+                    ));
+                }
+
+                $widgets[] = $widget;
+            }
+        }
+
+        return $widgets;
+    }
 
     /**
      * @template T of object

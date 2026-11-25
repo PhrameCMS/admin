@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Form;
 
 use JsonException;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Entity\Exception\EntityException;
 
@@ -15,6 +16,35 @@ use PhrameCms\Entity\Exception\EntityException;
 final readonly class FormViewBuilder
 {
     private const string UTC_DATETIME_LOCAL_REGEX = '/\A(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}(?::\d{2})?)(?:\.\d{1,9})?[Zz]\z/';
+
+    /** @var list<string> */
+    private const array BUILTIN_FIELD_TYPES = [
+        'string',
+        'text',
+        'integer',
+        'float',
+        'boolean',
+        'datetime',
+        'json',
+        'slug',
+        'entity_reference',
+    ];
+
+    /** @var list<FieldFormWidgetInterface> */
+    private array $widgets;
+
+    /**
+     * @param iterable<FieldFormWidgetInterface> $widgets
+     */
+    public function __construct(iterable $widgets = [])
+    {
+        $resolved = [];
+        foreach ($widgets as $widget) {
+            $resolved[] = $widget;
+        }
+
+        $this->widgets = $resolved;
+    }
 
     /**
      * Builds Twig-ready field view arrays from SchemaFormMapper descriptors,
@@ -29,6 +59,8 @@ final readonly class FormViewBuilder
      *     label: string,
      *     field_type: string,
      *     input_type: string,
+     *     widget_template: ?string,
+     *     schema_type: ?string,
      *     required: bool,
      *     multiple: bool,
      *     cardinality: int,
@@ -57,17 +89,21 @@ final readonly class FormViewBuilder
                 ? $values[$descriptor->name]
                 : ($isRawSubmission ? null : $descriptor->defaultValue);
 
+            $widget = $this->resolveWidget($descriptor->fieldType);
             $singleValue = '';
             $checked = false;
             $multiValues = [];
 
             if ($descriptor->multiple) {
-                $multiValues = $this->formatMultipleValues($descriptor, $rawValue, $isRawSubmission);
-            } elseif ($descriptor->fieldType === 'boolean') {
+                $multiValues = $this->formatMultipleValues($descriptor, $rawValue, $isRawSubmission, $widget);
+            } elseif ($widget === null && self::isBooleanDescriptor($descriptor)) {
                 $checked = self::toBool($rawValue);
                 $singleValue = $checked ? '1' : '0';
             } else {
-                $singleValue = $this->formatScalarInputValue($descriptor, $rawValue, $isRawSubmission);
+                $singleValue = $this->formatScalarInputValue($descriptor, $rawValue, $isRawSubmission, $widget);
+                if ($descriptor->inputType === 'checkbox') {
+                    $checked = self::toBool($singleValue);
+                }
             }
 
             $views[] = [
@@ -75,6 +111,8 @@ final readonly class FormViewBuilder
                 'label' => $descriptor->label,
                 'field_type' => $descriptor->fieldType,
                 'input_type' => $descriptor->inputType,
+                'widget_template' => $descriptor->widgetTemplate,
+                'schema_type' => $descriptor->schemaType,
                 'required' => $descriptor->required,
                 'multiple' => $descriptor->multiple,
                 'cardinality' => $descriptor->cardinality,
@@ -308,6 +346,7 @@ final readonly class FormViewBuilder
         FormFieldDescriptor $descriptor,
         mixed $rawValue,
         bool $isRawSubmission,
+        ?FieldFormWidgetInterface $widget,
     ): array {
         if ($rawValue === null) {
             return [''];
@@ -317,7 +356,7 @@ final readonly class FormViewBuilder
         $formatted = [];
 
         foreach ($items as $item) {
-            $formatted[] = $this->formatScalarInputValue($descriptor, $item, $isRawSubmission);
+            $formatted[] = $this->formatScalarInputValue($descriptor, $item, $isRawSubmission, $widget);
         }
 
         return $formatted === [] ? [''] : $formatted;
@@ -327,12 +366,21 @@ final readonly class FormViewBuilder
         FormFieldDescriptor $descriptor,
         mixed $value,
         bool $isRawSubmission,
+        ?FieldFormWidgetInterface $widget,
     ): string {
         if ($value === null) {
             return '';
         }
 
-        if ($descriptor->fieldType === 'json') {
+        if ($widget !== null) {
+            if ($isRawSubmission && is_string($value)) {
+                return $value;
+            }
+
+            return $widget->formatForForm($value, $descriptor);
+        }
+
+        if ($descriptor->fieldType === 'json' || $descriptor->inputType === 'json') {
             if (is_string($value)) {
                 return $value;
             }
@@ -352,7 +400,7 @@ final readonly class FormViewBuilder
             return $value;
         }
 
-        if ($descriptor->fieldType === 'boolean') {
+        if (self::isBooleanDescriptor($descriptor)) {
             return self::toBool($value) ? '1' : '0';
         }
 
@@ -373,6 +421,31 @@ final readonly class FormViewBuilder
         }
 
         return '';
+    }
+
+    private function resolveWidget(string $fieldType): ?FieldFormWidgetInterface
+    {
+        foreach ($this->widgets as $widget) {
+            if ($widget->supports($fieldType)) {
+                return $widget;
+            }
+        }
+
+        return null;
+    }
+
+    private static function isBooleanDescriptor(FormFieldDescriptor $descriptor): bool
+    {
+        if ($descriptor->fieldType === 'boolean') {
+            return true;
+        }
+
+        if (in_array($descriptor->fieldType, self::BUILTIN_FIELD_TYPES, true)) {
+            return false;
+        }
+
+        return $descriptor->schemaType === 'boolean'
+            || ($descriptor->schemaType === null && $descriptor->inputType === 'checkbox');
     }
 
     private static function toBool(mixed $value): bool

@@ -1,6 +1,8 @@
 {% for field in fields %}
     <div class="form-field" data-field-name="{{ field.name }}" data-field-type="{{ field.field_type }}">
-        {% if field.multiple %}
+        {% if field.widget_template is not null %}
+            {% include field.widget_template with { field: field } only %}
+        {% elseif field.multiple %}
             <label class="form-label" for="field_{{ field.name }}_0">
                 {{ field.label }}
                 {% if field.required %}<span class="form-required" aria-hidden="true">*</span>{% endif %}
@@ -44,7 +46,7 @@
                                     type="{{ field.input_type }}"
                                     name="fields[{{ field.name }}][]"
                                     value="{{ item_value }}"
-                                    {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                                    {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                                     {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
@@ -82,7 +84,7 @@
                                 type="{{ field.input_type }}"
                                 name="fields[{{ field.name }}][]"
                                 value=""
-                                {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                                {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                                 {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                                 {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                                 {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
@@ -152,7 +154,7 @@
                     name="fields[{{ field.name }}]"
                     value="{{ field.value }}"
                     {% if field.required %}required{% endif %}
-                    {% if field.field_type == 'integer' or field.field_type == 'datetime' %}step="1"{% elseif field.field_type == 'float' %}step="any"{% endif %}
+                    {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                     {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
@@ -165,7 +167,7 @@
             <div class="form-help">{{ field.description }}</div>
         {% elseif field.field_type == 'slug' %}
             <div class="form-help">Lowercase letters, digits, and hyphens (e.g. <code>hello-world</code>).</div>
-        {% elseif field.field_type == 'json' %}
+        {% elseif field.widget_template is null and (field.field_type == 'json' or field.input_type == 'json') %}
             <div class="form-help">Valid JSON object or array.</div>
         {% elseif field.field_type == 'datetime' %}
             <div class="form-help">UTC date and time.</div>

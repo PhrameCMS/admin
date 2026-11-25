@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Form;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Schema\ValidationError;
 use PhrameCms\Core\Schema\ValidationResult;
 use PhrameCms\Entity\Exception\EntityException;
+use PhrameCms\Entity\Schema\FieldInstanceDefinition;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 
 final class FormViewBuilderTest extends TestCase
@@ -294,5 +297,156 @@ final class FormViewBuilderTest extends TestCase
             ['tags' => ['Multi-value field "tags" expects a list array, got string.']],
             $builder->mapEntityException($multiPrefixErr, $descriptors)['field_errors'],
         );
+    }
+
+    public function testFormatsCustomWidgetsAndUnregisteredCustomFieldFallbacks(): void
+    {
+        $highPriorityMoneyWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'money';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@billing/widgets/money.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::empty();
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                if (is_array($value)) {
+                    $amount = is_int($value['amount'] ?? null) ? $value['amount'] : 0;
+                    $currency = is_string($value['currency'] ?? null) ? $value['currency'] : 'USD';
+
+                    return sprintf('%s %.2f', $currency, $amount / 100);
+                }
+
+                return '';
+            }
+        };
+
+        $lowPriorityMoneyWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'money';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::empty();
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return 'LOW_PRIORITY';
+            }
+        };
+
+        $customToggleWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'custom_toggle';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'checkbox';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::value(true);
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return $value === 'enabled' ? '1' : '0';
+            }
+        };
+
+        $builder = new FormViewBuilder([$highPriorityMoneyWidget, $lowPriorityMoneyWidget, $customToggleWidget]);
+        $descriptors = [
+            new FormFieldDescriptor('price', 'Price', 'money', 'text', widgetTemplate: '@billing/widgets/money.html.twig', schemaType: 'object'),
+            new FormFieldDescriptor('prices', 'Prices', 'money', 'text', multiple: true, cardinality: -1, widgetTemplate: '@billing/widgets/money.html.twig', schemaType: 'object'),
+            new FormFieldDescriptor('location', 'Location', 'geopoint', 'json', schemaType: 'object'),
+            new FormFieldDescriptor('consent', 'Consent', 'consent_flag', 'checkbox', schemaType: 'boolean'),
+            new FormFieldDescriptor('consents', 'Consents', 'consent_flag', 'checkbox', multiple: true, cardinality: -1, schemaType: 'boolean'),
+            new FormFieldDescriptor('toggle', 'Toggle', 'custom_toggle', 'checkbox', schemaType: 'string'),
+        ];
+
+        $stored = $builder->buildFieldViews($descriptors, [
+            'price' => ['amount' => 1999, 'currency' => 'EUR'],
+            'prices' => [['amount' => 500, 'currency' => 'USD']],
+            'location' => ['lat' => 55.6761, 'lng' => 12.5683],
+            'consent' => true,
+            'consents' => [true, false],
+            'toggle' => 'enabled',
+        ]);
+
+        self::assertSame('@billing/widgets/money.html.twig', $stored[0]['widget_template']);
+        self::assertSame('object', $stored[0]['schema_type']);
+        self::assertSame('EUR 19.99', $stored[0]['value']);
+        self::assertSame(['USD 5.00'], $stored[1]['values']);
+
+        self::assertNull($stored[2]['widget_template']);
+        self::assertSame('object', $stored[2]['schema_type']);
+        self::assertStringContainsString('"lat": 55.6761', $stored[2]['value']);
+
+        self::assertTrue($stored[3]['checked']);
+        self::assertSame('1', $stored[3]['value']);
+        self::assertSame(['1', '0'], $stored[4]['values']);
+
+        self::assertTrue($stored[5]['checked']);
+        self::assertSame('1', $stored[5]['value']);
+
+        // Raw submission preserves invalid strings verbatim for both custom widget and unregistered JSON fallback
+        $raw = $builder->buildFieldViews(
+            descriptors: $descriptors,
+            values: [
+                'price' => 'not-valid-money',
+                'location' => '{broken json',
+                'consent' => '0',
+                'toggle' => 'disabled',
+            ],
+            isRawSubmission: true,
+        );
+
+        self::assertSame('not-valid-money', $raw[0]['value']);
+        self::assertSame('{broken json', $raw[2]['value']);
+        self::assertFalse($raw[3]['checked']);
+        self::assertFalse($raw[5]['checked']);
+
+        // Raw submission with non-string array still delegates to widget formatter
+        $rawStructured = $builder->buildFieldViews(
+            descriptors: [$descriptors[0]],
+            values: ['price' => ['amount' => 2500, 'currency' => 'DKK']],
+            isRawSubmission: true,
+        );
+        self::assertSame('DKK 25.00', $rawStructured[0]['value']);
     }
 }

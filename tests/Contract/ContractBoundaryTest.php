@@ -9,10 +9,13 @@ use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Exception\AdminTemplateException;
+use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
+use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\ActorLabelResolver;
 use PhrameCms\Admin\Http\AdminResponder;
@@ -72,13 +75,16 @@ final class ContractBoundaryTest extends TestCase
             AdminMenuProviderInterface::class,
             AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,
+            FieldFormWidgetInterface::class,
             DefaultAdminTheme::class,
             AdminThemeRegistry::class,
             AdminSettings::class,
             AdminSettingsResolver::class,
             AdminSettingsSchemaProvider::class,
             AdminMenuItem::class,
+            FieldCoercionResult::class,
             FormFieldDescriptor::class,
+            FormViewBuilder::class,
             SchemaFormMapper::class,
             ActorLabelResolver::class,
             AdminResponder::class,
@@ -113,6 +119,7 @@ final class ContractBoundaryTest extends TestCase
         self::assertSame('phrame.admin_menu', AdminMenuProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_template_namespace', AdminTemplateNamespaceProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_theme', AdminThemeInterface::SERVICE_TAG);
+        self::assertSame('phrame.admin_field_widget', FieldFormWidgetInterface::SERVICE_TAG);
 
         $templateException = new AdminTemplateException('Template not found.');
         self::assertInstanceOf(AdminException::class, $templateException);

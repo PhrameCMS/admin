@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Form;
 
 use JsonException;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Schema\ValidationError;
 use PhrameCms\Core\Schema\ValidationResult;
@@ -25,6 +26,35 @@ final readonly class SchemaFormMapper
 
     /** @var list<string> */
     private const array FALSY_STRINGS = ['0', 'false', 'off', 'no', ''];
+
+    /** @var list<string> */
+    private const array BUILTIN_FIELD_TYPES = [
+        'string',
+        'text',
+        'integer',
+        'float',
+        'boolean',
+        'datetime',
+        'json',
+        'slug',
+        'entity_reference',
+    ];
+
+    /** @var list<FieldFormWidgetInterface> */
+    private array $widgets;
+
+    /**
+     * @param iterable<FieldFormWidgetInterface> $widgets
+     */
+    public function __construct(iterable $widgets = [])
+    {
+        $resolved = [];
+        foreach ($widgets as $widget) {
+            $resolved[] = $widget;
+        }
+
+        $this->widgets = $resolved;
+    }
 
     /**
      * Map a compiled bundle JSON Schema and optional FieldInstanceDefinition / FieldStorageDefinition
@@ -122,9 +152,10 @@ final readonly class SchemaFormMapper
             $name = $descriptor->name;
             $hasInput = array_key_exists($name, $submitted);
             $rawValue = $hasInput ? $submitted[$name] : null;
+            $widget = $this->resolveWidget($descriptor->fieldType);
 
             if ($descriptor->multiple) {
-                $coercedList = $this->coerceMultiple($descriptor, $hasInput, $rawValue, $errors);
+                $coercedList = $this->coerceMultiple($descriptor, $hasInput, $rawValue, $widget, $errors);
 
                 if ($coercedList === null) {
                     if (!$descriptor->required && $includeNullForEmptyOptional) {
@@ -138,7 +169,30 @@ final readonly class SchemaFormMapper
                 continue;
             }
 
-            if ($descriptor->fieldType === 'boolean') {
+            if ($widget !== null) {
+                $result = $widget->coerce($rawValue, $descriptor, '/' . $name);
+
+                if (!$result->isValid()) {
+                    foreach ($result->errors as $error) {
+                        $errors[] = $error;
+                    }
+
+                    continue;
+                }
+
+                if ($result->isEmpty()) {
+                    if (!$descriptor->required && $includeNullForEmptyOptional) {
+                        $payload[$name] = null;
+                    }
+
+                    continue;
+                }
+
+                $payload[$name] = $result->value;
+                continue;
+            }
+
+            if (self::isBooleanField($descriptor)) {
                 if (!$hasInput || $rawValue === null) {
                     $payload[$name] = false;
                     continue;
@@ -189,7 +243,12 @@ final readonly class SchemaFormMapper
             ? $storage->type
             : $this->inferFieldType($itemSchema);
 
-        $inputType = $this->mapInputType($fieldType);
+        $schemaType = $this->resolveFallbackSchemaType($itemSchema);
+        $widget = $this->resolveWidget($fieldType);
+
+        $inputType = ($widget !== null && $storage !== null && $instance !== null)
+            ? $widget->inputType($storage, $instance)
+            : $this->mapInputType($fieldType, $schemaType);
 
         $label = $this->resolveLabel($fieldName, $propertySchema, $instance);
         $description = $this->resolveDescription($propertySchema, $instance);
@@ -216,6 +275,8 @@ final readonly class SchemaFormMapper
             max: $max,
             enumOptions: $enumOptions,
             defaultValue: $defaultValue,
+            widgetTemplate: $widget?->template(),
+            schemaType: $schemaType,
         );
     }
 
@@ -277,7 +338,7 @@ final readonly class SchemaFormMapper
             return 'boolean';
         }
 
-        if ($schemaType === 'object' || is_array($schemaType)) {
+        if ($schemaType === 'object' || $schemaType === 'array' || is_array($schemaType)) {
             return 'json';
         }
 
@@ -316,16 +377,107 @@ final readonly class SchemaFormMapper
         return 'string';
     }
 
-    private function mapInputType(string $fieldType): string
+    private function mapInputType(string $fieldType, ?string $schemaType = null): string
     {
         return match ($fieldType) {
+            'string', 'slug', 'entity_reference' => 'text',
             'text' => 'textarea',
             'integer', 'float' => 'number',
             'boolean' => 'checkbox',
             'datetime' => 'datetime-local',
             'json' => 'json',
-            default => 'text',
+            default => match ($schemaType) {
+                'object', 'array' => 'json',
+                'integer', 'number' => 'number',
+                'boolean' => 'checkbox',
+                default => 'text',
+            },
         };
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolveFallbackSchemaType(array $itemSchema): ?string
+    {
+        $rawType = $itemSchema['type'] ?? null;
+
+        if (is_string($rawType)) {
+            return in_array($rawType, FormFieldDescriptor::SCHEMA_TYPES, true) ? $rawType : null;
+        }
+
+        if (!is_array($rawType)) {
+            return null;
+        }
+
+        $types = [];
+        foreach ($rawType as $candidate) {
+            if (is_string($candidate) && in_array($candidate, FormFieldDescriptor::SCHEMA_TYPES, true)) {
+                $types[] = $candidate;
+            }
+        }
+
+        if (in_array('object', $types, true)) {
+            return 'object';
+        }
+
+        if (in_array('array', $types, true)) {
+            return 'array';
+        }
+
+        if (in_array('number', $types, true)) {
+            return 'number';
+        }
+
+        if (in_array('integer', $types, true)) {
+            return 'integer';
+        }
+
+        if (in_array('boolean', $types, true)) {
+            return 'boolean';
+        }
+
+        if (in_array('string', $types, true)) {
+            return 'string';
+        }
+
+        return null;
+    }
+
+    private function resolveWidget(string $fieldType): ?FieldFormWidgetInterface
+    {
+        foreach ($this->widgets as $widget) {
+            if ($widget->supports($fieldType)) {
+                return $widget;
+            }
+        }
+
+        return null;
+    }
+
+    private static function isBooleanField(FormFieldDescriptor $descriptor): bool
+    {
+        if ($descriptor->fieldType === 'boolean') {
+            return true;
+        }
+
+        if (in_array($descriptor->fieldType, self::BUILTIN_FIELD_TYPES, true)) {
+            return false;
+        }
+
+        return $descriptor->schemaType === 'boolean'
+            || ($descriptor->schemaType === null && $descriptor->inputType === 'checkbox');
+    }
+
+    private static function isJsonLikeField(FormFieldDescriptor $descriptor): bool
+    {
+        if ($descriptor->fieldType === 'json') {
+            return true;
+        }
+
+        return $descriptor->inputType === 'json'
+            || $descriptor->schemaType === 'object'
+            || $descriptor->schemaType === 'array';
     }
 
     /**
@@ -435,6 +587,7 @@ final readonly class SchemaFormMapper
         FormFieldDescriptor $descriptor,
         bool $hasInput,
         mixed $rawValue,
+        ?FieldFormWidgetInterface $widget,
         array &$errors,
     ): ?array {
         if (!$hasInput || $rawValue === null) {
@@ -448,7 +601,7 @@ final readonly class SchemaFormMapper
                 return null;
             }
 
-            if ($descriptor->fieldType === 'json') {
+            if (self::isJsonLikeField($descriptor)) {
                 $rawItems = [$rawValue];
             } else {
                 $parts = preg_split('/\r\n|\r|\n/', $rawValue);
@@ -460,11 +613,30 @@ final readonly class SchemaFormMapper
 
         $coercedItems = [];
         foreach ($rawItems as $index => $rawItem) {
+            $itemPath = sprintf('/%s/%d', $descriptor->name, $index);
+
+            if ($widget !== null) {
+                $result = $widget->coerce($rawItem, $descriptor, $itemPath);
+                if (!$result->isValid()) {
+                    foreach ($result->errors as $error) {
+                        $errors[] = $error;
+                    }
+
+                    continue;
+                }
+
+                if ($result->isEmpty()) {
+                    continue;
+                }
+
+                $coercedItems[] = $result->value;
+                continue;
+            }
+
             if ($rawItem === null || (is_string($rawItem) && trim($rawItem) === '')) {
                 continue;
             }
 
-            $itemPath = sprintf('/%s/%d', $descriptor->name, $index);
             $coercedItem = $this->coerceSingleValue($descriptor, $rawItem, $itemPath, $errors);
             if ($coercedItem !== null) {
                 $coercedItems[] = $coercedItem;
@@ -507,8 +679,46 @@ final readonly class SchemaFormMapper
             'datetime' => $this->coerceDateTime($descriptor, $rawValue, $path, $errors),
             'json' => $this->coerceJson($descriptor, $rawValue, $path, $errors),
             'slug', 'entity_reference' => $this->coerceTrimmedString($descriptor, $rawValue, $path, $errors),
-            default => $this->coerceString($descriptor, $rawValue, $path, $errors),
+            'string', 'text' => $this->coerceString($descriptor, $rawValue, $path, $errors),
+            default => $this->coerceFallbackValue($descriptor, $rawValue, $path, $errors),
         };
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceFallbackValue(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): mixed {
+        if ($descriptor->schemaType === 'object' || $descriptor->schemaType === 'array') {
+            return $this->coerceJson($descriptor, $rawValue, $path, $errors);
+        }
+
+        if ($descriptor->schemaType === 'integer') {
+            return $this->coerceInteger($descriptor, $rawValue, $path, $errors);
+        }
+
+        if ($descriptor->schemaType === 'number') {
+            return $this->coerceFloat($descriptor, $rawValue, $path, $errors);
+        }
+
+        if ($descriptor->schemaType === 'boolean') {
+            return $this->coerceBoolean($descriptor, $rawValue, $path, $errors);
+        }
+
+        if ($descriptor->schemaType === null) {
+            return match ($descriptor->inputType) {
+                'json' => $this->coerceJson($descriptor, $rawValue, $path, $errors),
+                'number' => $this->coerceFloat($descriptor, $rawValue, $path, $errors),
+                'checkbox' => $this->coerceBoolean($descriptor, $rawValue, $path, $errors),
+                default => $this->coerceString($descriptor, $rawValue, $path, $errors),
+            };
+        }
+
+        return $this->coerceString($descriptor, $rawValue, $path, $errors);
     }
 
     /**

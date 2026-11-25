@@ -15,6 +15,7 @@ use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Entity\Contract\EntitySchemaRegistryInterface;
 use PhrameCms\Entity\Exception\EntityException;
 use PhrameCms\Entity\Exception\EntityNotFoundException;
 use PhrameCms\Entity\Exception\InvalidWorkflowTransitionException;
@@ -43,6 +44,7 @@ final readonly class ContentAdminController
         private AdminResponder $responder,
         private FormViewBuilder $formViewBuilder = new FormViewBuilder(),
         private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?EntitySchemaRegistryInterface $schemaRegistry = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -221,7 +223,7 @@ final readonly class ContentAdminController
             return $bundleSchema;
         }
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         return $this->renderContentForm(
@@ -248,7 +250,7 @@ final readonly class ContentAdminController
             return $bundleSchema;
         }
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $form = self::extractFormData($request);
@@ -417,7 +419,7 @@ final readonly class ContentAdminController
             return $entity;
         }
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         return $this->renderContentForm(
@@ -451,7 +453,7 @@ final readonly class ContentAdminController
             return $entity;
         }
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $form = self::extractFormData($request);
@@ -607,7 +609,7 @@ final readonly class ContentAdminController
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
         $returnTo = is_string($form['return_to'] ?? null) ? trim($form['return_to']) : 'edit';
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $opInput = [
@@ -715,7 +717,7 @@ final readonly class ContentAdminController
         $form = self::extractFormData($request);
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
 
-        $descriptors = $this->schemaFormMapper->mapFields($bundleSchema);
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $executionContext = new ExecutionContext(
@@ -946,6 +948,24 @@ final readonly class ContentAdminController
                 'status_notice' => $statusNotice,
             ],
             status: $status,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $bundleSchema
+     *
+     * @return list<FormFieldDescriptor>
+     */
+    private function mapBundleFields(array $bundleSchema, string $entityType, string $bundle): array
+    {
+        if ($this->schemaRegistry === null) {
+            return $this->schemaFormMapper->mapFields($bundleSchema);
+        }
+
+        return $this->schemaFormMapper->mapFields(
+            bundleSchema: $bundleSchema,
+            instances: $this->schemaRegistry->listFieldInstances($entityType, $bundle),
+            storages: $this->schemaRegistry->listFieldStorages($entityType),
         );
     }
 

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Form;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Schema\JsonSchemaValidator;
+use PhrameCms\Core\Schema\ValidationError;
 use PhrameCms\Entity\Field\FieldTypeRegistry;
 use PhrameCms\Entity\Field\Type\BooleanFieldType;
 use PhrameCms\Entity\Field\Type\DateTimeFieldType;
@@ -414,6 +417,357 @@ final class SchemaFormMapperTest extends TestCase
             self::assertArrayHasKey('/ratio', $errorsByPath);
             self::assertArrayHasKey('/meta', $errorsByPath);
         }
+    }
+
+    public function testCustomWidgetPriorityMappingCoercionEmptyAndErrors(): void
+    {
+        $highPriorityColorWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'color';
+            }
+
+            public function template(): string
+            {
+                return '@brand/widgets/color.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                    return FieldCoercionResult::empty();
+                }
+
+                if (!is_string($rawValue) || preg_match('/\A#[0-9a-fA-F]{6}\z/', trim($rawValue)) !== 1) {
+                    return FieldCoercionResult::errors([
+                        new ValidationError($path, 'Must be a 6-digit hex color.', 'pattern'),
+                    ]);
+                }
+
+                return FieldCoercionResult::value(strtolower(trim($rawValue)));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? strtolower($value) : '';
+            }
+        };
+
+        $lowPriorityColorWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::value('LOW_PRIORITY_SHOULD_NOT_WIN');
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return 'LOW';
+            }
+        };
+
+        $mapper = new SchemaFormMapper([$highPriorityColorWidget, $lowPriorityColorWidget]);
+
+        $storages = [
+            new FieldStorageDefinition('content', 'accent', 'color', 1),
+            new FieldStorageDefinition('content', 'required_color', 'color', 1),
+            new FieldStorageDefinition('content', 'palette', 'color', FieldStorageDefinition::UNLIMITED_CARDINALITY),
+        ];
+        $instances = [
+            new FieldInstanceDefinition('content', 'card', 'accent', 'Accent', required: false),
+            new FieldInstanceDefinition('content', 'card', 'required_color', 'Required Color', required: true),
+            new FieldInstanceDefinition('content', 'card', 'palette', 'Palette', required: false),
+        ];
+        $schema = [
+            'type' => 'object',
+            'required' => ['required_color'],
+            'properties' => [
+                'accent' => ['type' => 'string'],
+                'required_color' => ['type' => 'string'],
+                'palette' => ['type' => 'array', 'items' => ['type' => 'string']],
+            ],
+        ];
+
+        $descriptors = $mapper->mapFields($schema, $instances, $storages);
+
+        self::assertCount(3, $descriptors);
+        self::assertSame('color', $descriptors[0]->inputType);
+        self::assertSame('@brand/widgets/color.html.twig', $descriptors[0]->widgetTemplate);
+        self::assertSame('string', $descriptors[0]->schemaType);
+
+        // Schema-only mapping (no storage/instance) keeps template and falls back cleanly for inputType
+        $schemaOnlyMapper = new SchemaFormMapper([
+            new class implements FieldFormWidgetInterface {
+                public function supports(string $fieldType): bool
+                {
+                    return $fieldType === 'text';
+                }
+
+                public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                {
+                    return 'text';
+                }
+
+                public function template(): string
+                {
+                    return '@editor/widgets/markdown.html.twig';
+                }
+
+                public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                {
+                    return is_string($rawValue) && $rawValue !== ''
+                        ? FieldCoercionResult::value($rawValue)
+                        : FieldCoercionResult::empty();
+                }
+
+                public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                {
+                    return is_string($value) ? $value : '';
+                }
+            },
+        ]);
+        $schemaOnlyDescriptors = $schemaOnlyMapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'body' => ['type' => 'string'],
+            ],
+        ]);
+        self::assertSame('textarea', $schemaOnlyDescriptors[0]->inputType);
+        self::assertSame('@editor/widgets/markdown.html.twig', $schemaOnlyDescriptors[0]->widgetTemplate);
+
+        // Coercion: valid values + empty optional handling (create vs edit) + multi-value
+        $created = $mapper->coerceSubmission($descriptors, [
+            'accent' => '',
+            'required_color' => ' #AABBCC ',
+            'palette' => ['#112233', '', '#FF00AA'],
+        ]);
+        self::assertSame([
+            'required_color' => '#aabbcc',
+            'palette' => ['#112233', '#ff00aa'],
+        ], $created);
+
+        $clearedOnEdit = $mapper->coerceSubmission($descriptors, [
+            'accent' => '   ',
+            'required_color' => '',
+            'palette' => ['', '  '],
+        ], includeNullForEmptyOptional: true);
+        self::assertSame([
+            'accent' => null,
+            'palette' => null,
+        ], $clearedOnEdit);
+
+        // Coercion errors on both single-value and multi-value custom widgets
+        try {
+            $mapper->coerceSubmission($descriptors, [
+                'accent' => 'not-hex',
+                'required_color' => '#123456',
+                'palette' => ['#112233', 'bad-color'],
+            ]);
+            self::fail('Expected ValidationException for custom widget coercion errors.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertSame(['Must be a 6-digit hex color.'], $errorsByPath['/accent']);
+            self::assertSame(['Must be a 6-digit hex color.'], $errorsByPath['/palette/1']);
+            self::assertCount(2, $exception->errors());
+        }
+    }
+
+    public function testSmarterFallbackMapsAndCoercesUnregisteredCustomFieldTypes(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        $storages = [
+            new FieldStorageDefinition('content', 'location', 'geopoint', 1),
+            new FieldStorageDefinition('content', 'waypoints', 'geopoint', FieldStorageDefinition::UNLIMITED_CARDINALITY),
+            new FieldStorageDefinition('content', 'matrix', 'matrix', 1),
+            new FieldStorageDefinition('content', 'nullable_obj', 'nullable_obj', 1),
+            new FieldStorageDefinition('content', 'cents', 'cents', 1),
+            new FieldStorageDefinition('content', 'nullable_int', 'nullable_int', 1),
+            new FieldStorageDefinition('content', 'weight', 'weight', 1),
+            new FieldStorageDefinition('content', 'union_num', 'union_num', 1),
+            new FieldStorageDefinition('content', 'consent', 'consent_flag', 1),
+            new FieldStorageDefinition('content', 'nullable_bool', 'nullable_bool', 1),
+            new FieldStorageDefinition('content', 'nullable_str', 'nullable_str', 1),
+            new FieldStorageDefinition('content', 'badge', 'badge_code', 1),
+            new FieldStorageDefinition('content', 'untyped', 'untyped_custom', 1),
+            new FieldStorageDefinition('content', 'null_only', 'null_custom', 1),
+        ];
+        $instances = array_map(
+            static fn(FieldStorageDefinition $s): FieldInstanceDefinition => new FieldInstanceDefinition('content', 'place', $s->name, ucfirst($s->name)),
+            $storages,
+        );
+
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'location' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'lat' => ['type' => 'number'],
+                        'lng' => ['type' => 'number'],
+                    ],
+                    'required' => ['lat', 'lng'],
+                ],
+                'waypoints' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => ['lat' => ['type' => 'number'], 'lng' => ['type' => 'number']],
+                    ],
+                ],
+                'matrix' => ['type' => 'array', 'items' => ['type' => 'number']],
+                'nullable_obj' => ['type' => ['object', 'null']],
+                'cents' => ['type' => 'integer'],
+                'nullable_int' => ['type' => ['integer', 'null']],
+                'weight' => ['type' => 'number'],
+                'union_num' => ['type' => ['integer', 'number']],
+                'consent' => ['type' => 'boolean'],
+                'nullable_bool' => ['type' => ['boolean', 'null']],
+                'nullable_str' => ['type' => ['string', 'null']],
+                'badge' => ['type' => 'string'],
+                'untyped' => [],
+                'null_only' => ['type' => ['null']],
+            ],
+        ];
+
+        $descriptors = $mapper->mapFields($schema, $instances, $storages);
+        $byName = [];
+        foreach ($descriptors as $descriptor) {
+            $byName[$descriptor->name] = $descriptor;
+        }
+
+        self::assertSame('json', $byName['location']->inputType);
+        self::assertSame('object', $byName['location']->schemaType);
+        self::assertNull($byName['location']->widgetTemplate);
+
+        self::assertSame('json', $byName['waypoints']->inputType);
+        self::assertSame('object', $byName['waypoints']->schemaType);
+        self::assertTrue($byName['waypoints']->multiple);
+
+        self::assertSame('json', $byName['matrix']->inputType);
+        self::assertSame('array', $byName['matrix']->schemaType);
+
+        self::assertSame('json', $byName['nullable_obj']->inputType);
+        self::assertSame('object', $byName['nullable_obj']->schemaType);
+
+        self::assertSame('number', $byName['cents']->inputType);
+        self::assertSame('integer', $byName['cents']->schemaType);
+
+        self::assertSame('number', $byName['nullable_int']->inputType);
+        self::assertSame('integer', $byName['nullable_int']->schemaType);
+
+        self::assertSame('number', $byName['weight']->inputType);
+        self::assertSame('number', $byName['weight']->schemaType);
+
+        self::assertSame('number', $byName['union_num']->inputType);
+        self::assertSame('number', $byName['union_num']->schemaType);
+
+        self::assertSame('checkbox', $byName['consent']->inputType);
+        self::assertSame('boolean', $byName['consent']->schemaType);
+
+        self::assertSame('checkbox', $byName['nullable_bool']->inputType);
+        self::assertSame('boolean', $byName['nullable_bool']->schemaType);
+
+        self::assertSame('text', $byName['nullable_str']->inputType);
+        self::assertSame('string', $byName['nullable_str']->schemaType);
+
+        self::assertSame('text', $byName['badge']->inputType);
+        self::assertSame('string', $byName['badge']->schemaType);
+
+        self::assertSame('text', $byName['untyped']->inputType);
+        self::assertNull($byName['untyped']->schemaType);
+
+        self::assertSame('text', $byName['null_only']->inputType);
+        self::assertNull($byName['null_only']->schemaType);
+
+        // Schema-only inference also treats bare array without items as json
+        $bareArray = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'raw_array' => ['type' => 'array'],
+            ],
+        ]);
+        self::assertSame('json', $bareArray[0]->fieldType);
+        self::assertSame('json', $bareArray[0]->inputType);
+
+        // Coerce all unregistered custom field types cleanly
+        $payload = $mapper->coerceSubmission($descriptors, [
+            'location' => '{"lat":55.6761,"lng":12.5683}',
+            'waypoints' => "{\n\"lat\": 1,\n\"lng\": 2\n}",
+            'matrix' => '[1, 2, 3]',
+            'cents' => '1999',
+            'weight' => '12.75',
+            'consent' => '1',
+            'badge' => 'GOLD',
+        ]);
+
+        self::assertSame(['lat' => 55.6761, 'lng' => 12.5683], $payload['location']);
+        self::assertSame([['lat' => 1, 'lng' => 2]], $payload['waypoints']);
+        self::assertSame([1, 2, 3], $payload['matrix']);
+        self::assertSame(1999, $payload['cents']);
+        self::assertSame(12.75, $payload['weight']);
+        self::assertTrue($payload['consent']);
+        self::assertFalse($payload['nullable_bool']); // omitted unchecked custom boolean -> false
+        self::assertSame('GOLD', $payload['badge']);
+
+        // Validate against compiled JSON Schema
+        $validation = (new JsonSchemaValidator())->validate($payload, $schema);
+        self::assertTrue($validation->isValid(), json_encode($validation->toArray(), JSON_THROW_ON_ERROR));
+
+        // Coercion errors for invalid unregistered custom field types
+        try {
+            $mapper->coerceSubmission($descriptors, [
+                'location' => '{broken',
+                'cents' => '19.99',
+                'weight' => 'abc',
+                'consent' => 'maybe',
+            ]);
+            self::fail('Expected ValidationException for invalid unregistered custom types.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertArrayHasKey('/location', $errorsByPath);
+            self::assertArrayHasKey('/cents', $errorsByPath);
+            self::assertArrayHasKey('/weight', $errorsByPath);
+            self::assertArrayHasKey('/consent', $errorsByPath);
+        }
+
+        // Manual FormFieldDescriptors without schemaType fall back based on inputType
+        $manualDescriptors = [
+            new FormFieldDescriptor('custom_json', 'Custom JSON', 'custom_obj', 'json'),
+            new FormFieldDescriptor('custom_num', 'Custom Num', 'custom_num', 'number'),
+            new FormFieldDescriptor('custom_bool', 'Custom Bool', 'custom_bool', 'checkbox'),
+            new FormFieldDescriptor('custom_str', 'Custom Str', 'custom_str', 'text'),
+        ];
+        $manualPayload = $mapper->coerceSubmission($manualDescriptors, [
+            'custom_json' => '{"ok":true}',
+            'custom_num' => '3.5',
+            'custom_str' => 'hello',
+        ]);
+        self::assertSame([
+            'custom_json' => ['ok' => true],
+            'custom_num' => 3.5,
+            'custom_bool' => false,
+            'custom_str' => 'hello',
+        ], $manualPayload);
     }
 
     /**
