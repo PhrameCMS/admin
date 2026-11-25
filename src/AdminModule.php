@@ -7,6 +7,7 @@ namespace PhrameCms\Admin;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
@@ -169,13 +170,38 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             TwigTemplateRenderer::class,
-            static fn(ContainerInterface $container): TwigTemplateRenderer => TwigTemplateRenderer::fromSettingsResolver(
-                settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
-                projectOverridePaths: $templateOverridePaths,
-                builtInTemplatesDir: $templatesDir,
-                cacheDir: $cacheDir,
-                debug: $debug,
-            ),
+            static function (ContainerInterface $container) use (
+                $templateOverridePaths,
+                $templatesDir,
+                $cacheDir,
+                $debug,
+            ): TwigTemplateRenderer {
+                $namespaceProviders = [];
+
+                if ($container instanceof TaggedContainerInterface) {
+                    foreach ($container->tagged(AdminTemplateNamespaceProviderInterface::SERVICE_TAG) as $provider) {
+                        if (!$provider instanceof AdminTemplateNamespaceProviderInterface) {
+                            throw new AdminException(sprintf(
+                                'Service tagged "%s" must implement %s, got %s.',
+                                AdminTemplateNamespaceProviderInterface::SERVICE_TAG,
+                                AdminTemplateNamespaceProviderInterface::class,
+                                get_debug_type($provider),
+                            ));
+                        }
+
+                        $namespaceProviders[] = $provider;
+                    }
+                }
+
+                return TwigTemplateRenderer::fromSettingsResolver(
+                    settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+                    projectOverridePaths: $templateOverridePaths,
+                    builtInTemplatesDir: $templatesDir,
+                    cacheDir: $cacheDir,
+                    debug: $debug,
+                    namespaceProviders: $namespaceProviders,
+                );
+            },
         );
         $builder->alias(TemplateRendererInterface::class, TwigTemplateRenderer::class);
 

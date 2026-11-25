@@ -6,11 +6,18 @@ namespace PhrameCms\Admin\Tests\Bridge;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
+use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
+use PhrameCms\Admin\Theme\AdminThemeRegistry;
+use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Config\Storage\InMemoryConfigStorage;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionUnionType;
 
 final class TwigTemplateRendererTest extends TestCase
 {
@@ -42,6 +49,12 @@ final class TwigTemplateRendererTest extends TestCase
                 $paramType = $parameter->getType();
                 if ($paramType instanceof ReflectionNamedType) {
                     self::assertStringNotContainsString('Twig\\', $paramType->getName());
+                } elseif ($paramType instanceof ReflectionUnionType) {
+                    foreach ($paramType->getTypes() as $innerType) {
+                        if ($innerType instanceof ReflectionNamedType) {
+                            self::assertStringNotContainsString('Twig\\', $innerType->getName());
+                        }
+                    }
                 }
             }
         }
@@ -326,6 +339,321 @@ final class TwigTemplateRendererTest extends TestCase
         $this->expectExceptionMessage('Base template directory must be a non-empty string or null.');
 
         new TwigTemplateRenderer(null, null, false, '   ');
+    }
+
+    public function testCustomModuleNamespacesExtendLayoutAndAdminBaseWithEscapingAndStrictVariables(): void
+    {
+        $moduleDir = $this->createTempDir();
+        $themeDir = $this->createTempDir();
+
+        file_put_contents(
+            $themeDir . '/layout.html.twig',
+            <<<'TWIG'
+            {% extends '@admin_base/layout.html.twig' %}
+
+            {% block brand %}
+                <a class="admin-brand-link" href="/admin">Theme Brand</a>
+            {% endblock %}
+            TWIG,
+        );
+
+        file_put_contents(
+            $moduleDir . '/dashboard.html.twig',
+            <<<'TWIG'
+            {% extends 'layout.html.twig' %}
+
+            {% block content %}
+                <section class="mod-panel">{{ message }}</section>
+            {% endblock %}
+            TWIG,
+        );
+
+        file_put_contents(
+            $moduleDir . '/base_only.html.twig',
+            <<<'TWIG'
+            {% extends '@admin_base/layout.html.twig' %}
+
+            {% block content %}
+                <section class="base-panel">{{ message }}</section>
+            {% endblock %}
+            TWIG,
+        );
+
+        file_put_contents($moduleDir . '/strict.html.twig', '<p>{{ undefined_module_var }}</p>');
+
+        $provider = self::createNamespaceProvider([
+            'a' => $moduleDir,
+            'my_module_01' => $moduleDir,
+        ]);
+
+        $renderer = TwigTemplateRenderer::fromLayers(
+            activeThemePaths: [$themeDir],
+            namespaceProviders: [$provider],
+        );
+
+        $context = [
+            'page_title' => 'Module Page',
+            'current_path' => '/admin/my-module',
+            'csrf_token' => 'tok',
+            'actor' => ['id' => 'user_1', 'type' => 'human', 'display_name' => 'admin'],
+            'nav_groups' => [],
+            'message' => '<script>alert("xss")</script>',
+        ];
+
+        // Extending layout.html.twig inherits active theme layout override and preserves HTML auto-escaping
+        $html = $renderer->render('@my_module_01/dashboard.html.twig', $context);
+        self::assertStringContainsString('Theme Brand', $html);
+        self::assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $html);
+        self::assertStringNotContainsString('<script>alert("xss")</script>', $html);
+
+        // Extending @admin_base/layout.html.twig resolves directly to built-in layout; single-letter namespace works
+        $baseHtml = $renderer->render('@a/base_only.html.twig', $context);
+        self::assertStringContainsString('PhrameCMS', $baseHtml);
+        self::assertStringNotContainsString('Theme Brand', $baseHtml);
+        self::assertStringContainsString('<section class="base-panel">', $baseHtml);
+
+        // strict_variables: true remains enforced in module namespace templates
+        $this->expectException(AdminTemplateException::class);
+        $this->expectExceptionMessage('Failed to render template "@my_module_01/strict.html.twig"');
+        $renderer->render('@my_module_01/strict.html.twig');
+    }
+
+    public function testProjectOverridePrecedenceForModuleNamespacesWithCleanFallback(): void
+    {
+        $moduleDir = $this->createTempDir();
+        $primaryOverride = $this->createTempDir();
+        $secondaryOverride = $this->createTempDir();
+        $themeDir = $this->createTempDir();
+
+        mkdir($primaryOverride . '/modules/my_module', 0o777, true);
+        mkdir($secondaryOverride . '/modules/my_module', 0o777, true);
+        mkdir($themeDir . '/modules/my_module', 0o777, true);
+
+        // Non-directory file under modules/other_module must be ignored without error
+        file_put_contents($primaryOverride . '/modules/other_module', 'not-a-directory');
+        $otherModuleDir = $this->createTempDir();
+        file_put_contents($otherModuleDir . '/info.html.twig', '<span>Other Module</span>');
+
+        file_put_contents($moduleDir . '/page.html.twig', '<div data-src="module">Module Page</div>');
+        file_put_contents($moduleDir . '/partial.html.twig', '<div data-src="module">Module Partial</div>');
+        file_put_contents($moduleDir . '/fallback.html.twig', '<div data-src="module">Module Fallback</div>');
+
+        file_put_contents($secondaryOverride . '/modules/my_module/page.html.twig', '<div data-src="secondary">Secondary Page</div>');
+        file_put_contents($secondaryOverride . '/modules/my_module/partial.html.twig', '<div data-src="secondary">Secondary Partial</div>');
+
+        file_put_contents($primaryOverride . '/modules/my_module/page.html.twig', '<div data-src="primary">Primary Page</div>');
+
+        // Theme directory's modules/my_module MUST NOT override module namespace (only projectOverridePaths do)
+        file_put_contents($themeDir . '/modules/my_module/fallback.html.twig', '<div data-src="theme">Theme Should Not Win</div>');
+
+        $renderer = TwigTemplateRenderer::fromLayers(
+            projectOverridePaths: [$primaryOverride . '/', $secondaryOverride],
+            activeThemePaths: [$themeDir],
+            namespaces: [
+                'my_module' => $moduleDir,
+                'other_module' => $otherModuleDir,
+            ],
+        );
+
+        self::assertSame('<div data-src="primary">Primary Page</div>', $renderer->render('@my_module/page.html.twig'));
+        self::assertSame('<div data-src="secondary">Secondary Partial</div>', $renderer->render('@my_module/partial.html.twig'));
+        self::assertSame('<div data-src="module">Module Fallback</div>', $renderer->render('@my_module/fallback.html.twig'));
+        self::assertSame('<span>Other Module</span>', $renderer->render('@other_module/info.html.twig'));
+    }
+
+    public function testDynamicSettingsResolverPreservesModuleNamespacesAndOverridesAcrossThemeSwitches(): void
+    {
+        $defaultTemplates = $this->createTempDir();
+        $darkTemplates = $this->createTempDir();
+        $projectOverride = $this->createTempDir();
+        $moduleDir = $this->createTempDir();
+
+        file_put_contents($defaultTemplates . '/layout.html.twig', '[DEFAULT]{% block body %}{% endblock %}');
+        file_put_contents($darkTemplates . '/layout.html.twig', '[DARK]{% block body %}{% endblock %}');
+
+        file_put_contents($moduleDir . '/view.html.twig', '{% extends "layout.html.twig" %}{% block body %}MODULE_VIEW{% endblock %}');
+        file_put_contents($moduleDir . '/unoverridden.html.twig', '{% extends "layout.html.twig" %}{% block body %}MODULE_FALLBACK{% endblock %}');
+
+        mkdir($projectOverride . '/modules/acme_mod', 0o777, true);
+        file_put_contents($projectOverride . '/modules/acme_mod/view.html.twig', '{% extends "layout.html.twig" %}{% block body %}OVERRIDE_VIEW{% endblock %}');
+
+        $defaultTheme = new DefaultAdminTheme(templatesDir: $defaultTemplates);
+        $darkTheme = new class ($darkTemplates) implements AdminThemeInterface {
+            public function __construct(private readonly string $templatesDir) {}
+
+            public function id(): string
+            {
+                return 'dark';
+            }
+
+            public function label(): string
+            {
+                return 'Dark';
+            }
+
+            public function templatePaths(): array
+            {
+                return [$this->templatesDir];
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return [];
+            }
+
+            public function scripts(): array
+            {
+                return [];
+            }
+
+            public function variables(): array
+            {
+                return [];
+            }
+        };
+
+        $storage = new InMemoryConfigStorage();
+        $resolver = new AdminSettingsResolver(new AdminThemeRegistry([$defaultTheme, $darkTheme]), $storage);
+
+        $renderer = TwigTemplateRenderer::fromSettingsResolver(
+            settingsResolver: $resolver,
+            projectOverridePaths: [$projectOverride],
+            builtInTemplatesDir: $defaultTemplates,
+            namespaceProviders: [self::createNamespaceProvider(['acme_mod' => $moduleDir])],
+        );
+
+        self::assertSame('[DEFAULT]OVERRIDE_VIEW', $renderer->render('@acme_mod/view.html.twig'));
+        self::assertSame('[DEFAULT]MODULE_FALLBACK', $renderer->render('@acme_mod/unoverridden.html.twig'));
+
+        $storage->write('admin.settings', ['theme' => 'dark', 'brand_name' => 'Dark']);
+
+        self::assertSame('[DARK]OVERRIDE_VIEW', $renderer->render('@acme_mod/view.html.twig'));
+        self::assertSame('[DARK]MODULE_FALLBACK', $renderer->render('@acme_mod/unoverridden.html.twig'));
+    }
+
+    public function testInvalidReservedDuplicateAndMissingNamespacesFailFast(): void
+    {
+        $validDir = $this->createTempDir();
+        $regularFile = $validDir . '/not_a_dir.twig';
+        file_put_contents($regularFile, 'hi');
+
+        // Reserved namespace "admin_base"
+        try {
+            new TwigTemplateRenderer(namespaces: ['admin_base' => $validDir]);
+            self::fail('Expected AdminTemplateException for reserved admin_base namespace.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Template namespace "admin_base" is reserved.', $exception->getMessage());
+        }
+
+        // Reserved namespace fails fast even with fromSettingsResolver (before render)
+        try {
+            TwigTemplateRenderer::fromSettingsResolver(
+                settingsResolver: new AdminSettingsResolver(new AdminThemeRegistry()),
+                namespaceProviders: [self::createNamespaceProvider(['admin_base' => $validDir])],
+            );
+            self::fail('Expected fast failure for reserved namespace in fromSettingsResolver.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Template namespace "admin_base" is reserved.', $exception->getMessage());
+        }
+
+        // Malformed namespaces (including leading digit, trailing newline, uppercase, hyphen, @ prefix, traversal, blank)
+        $invalidNames = [
+            '',
+            '   ',
+            '@my_module',
+            'MyModule',
+            'my-module',
+            '1module',
+            'my_module!',
+            "my_module\n",
+            '../evil',
+            'foo/bar',
+        ];
+        foreach ($invalidNames as $invalidName) {
+            try {
+                new TwigTemplateRenderer(namespaces: [$invalidName => $validDir]);
+                self::fail(sprintf('Expected AdminTemplateException for invalid namespace "%s".', $invalidName));
+            } catch (AdminTemplateException $exception) {
+                self::assertStringContainsString('Invalid template namespace', $exception->getMessage());
+            }
+        }
+
+        // Duplicate namespace across two providers
+        try {
+            TwigTemplateRenderer::fromLayers(namespaceProviders: [
+                self::createNamespaceProvider(['dup_mod' => $validDir]),
+                self::createNamespaceProvider(['dup_mod' => $validDir]),
+            ]);
+            self::fail('Expected AdminTemplateException for duplicate namespace across providers.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Duplicate template namespace "dup_mod".', $exception->getMessage());
+        }
+
+        // Duplicate namespace colliding between explicit namespaces and provider
+        try {
+            TwigTemplateRenderer::fromLayers(
+                namespaces: ['dup_mod' => $validDir],
+                namespaceProviders: [self::createNamespaceProvider(['dup_mod' => $validDir])],
+            );
+            self::fail('Expected AdminTemplateException for duplicate namespace between map and provider.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Duplicate template namespace "dup_mod".', $exception->getMessage());
+        }
+
+        // Blank / whitespace directory path
+        foreach (['', '   '] as $blankPath) {
+            try {
+                new TwigTemplateRenderer(namespaces: ['my_module' => $blankPath]);
+                self::fail('Expected AdminTemplateException for blank namespace directory.');
+            } catch (AdminTemplateException $exception) {
+                self::assertSame(
+                    'Template namespace "my_module" directory must be a non-empty string.',
+                    $exception->getMessage(),
+                );
+            }
+        }
+
+        // Non-existent directory path
+        try {
+            new TwigTemplateRenderer(namespaces: ['my_module' => '/nonexistent/phrame/module/templates']);
+            self::fail('Expected AdminTemplateException for missing namespace directory.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame(
+                'Template namespace "my_module" directory "/nonexistent/phrame/module/templates" must be an existing directory.',
+                $exception->getMessage(),
+            );
+        }
+
+        // Regular file path instead of directory
+        try {
+            new TwigTemplateRenderer(namespaces: ['my_module' => $regularFile]);
+            self::fail('Expected AdminTemplateException when namespace path is a regular file.');
+        } catch (AdminTemplateException $exception) {
+            self::assertStringContainsString('must be an existing directory.', $exception->getMessage());
+        }
+    }
+
+    /**
+     * @param array<string, string> $namespaces
+     */
+    private static function createNamespaceProvider(array $namespaces): AdminTemplateNamespaceProviderInterface
+    {
+        return new class ($namespaces) implements AdminTemplateNamespaceProviderInterface {
+            /**
+             * @param array<string, string> $namespaces
+             */
+            public function __construct(private readonly array $namespaces) {}
+
+            public function namespaces(): array
+            {
+                return $this->namespaces;
+            }
+        };
     }
 
     private function createTempDir(): string

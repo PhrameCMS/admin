@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Bridge;
 
+use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
@@ -20,11 +21,15 @@ use Twig\Loader\FilesystemLoader;
 final class TwigTemplateRenderer implements TemplateRendererInterface
 {
     public const string BASE_NAMESPACE = 'admin_base';
+    public const string NAMESPACE_PATTERN = '/\A[a-z][a-z0-9_]*\z/';
 
     private readonly string $builtInTemplatesDir;
 
     /** @var list<string> */
     private readonly array $projectOverridePaths;
+
+    /** @var array<string, string> */
+    private readonly array $namespaces;
 
     private readonly ?string $cacheDir;
     private readonly bool $debug;
@@ -35,6 +40,9 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
 
     /**
      * @param string|list<string>|null $templatePaths
+     * @param array<string, string> $namespaces
+     * @param list<AdminTemplateNamespaceProviderInterface> $namespaceProviders
+     * @param list<string> $projectOverridePaths
      *
      * @throws AdminTemplateException
      */
@@ -44,6 +52,9 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         bool $debug = false,
         ?string $baseTemplatesDir = null,
         ?AdminSettingsResolver $settingsResolver = null,
+        array $namespaces = [],
+        array $namespaceProviders = [],
+        array $projectOverridePaths = [],
     ) {
         $builtInTemplatesDir = self::normalizeBaseTemplatesDir($baseTemplatesDir);
 
@@ -51,10 +62,13 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
             throw new AdminTemplateException('Template cache directory must be a non-empty path or null.');
         }
 
+        $normalizedNamespaces = self::normalizeNamespaces($namespaces, $namespaceProviders);
+
         $this->builtInTemplatesDir = $builtInTemplatesDir;
         $this->cacheDir = $cacheDir;
         $this->debug = $debug;
         $this->settingsResolver = $settingsResolver;
+        $this->namespaces = $normalizedNamespaces;
 
         if ($settingsResolver !== null) {
             $this->projectOverridePaths = self::validateOverridePaths($templatePaths);
@@ -62,9 +76,16 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
             return;
         }
 
-        $this->projectOverridePaths = [];
+        $this->projectOverridePaths = self::validateOverridePaths($projectOverridePaths);
         $paths = self::normalizeTemplatePaths($templatePaths, $builtInTemplatesDir);
-        $this->environments['static'] = self::createEnvironment($paths, $builtInTemplatesDir, $cacheDir, $debug);
+        $this->environments['static'] = self::createEnvironment(
+            $paths,
+            $builtInTemplatesDir,
+            $cacheDir,
+            $debug,
+            $this->projectOverridePaths,
+            $normalizedNamespaces,
+        );
     }
 
     /**
@@ -73,6 +94,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
      *
      * @param list<string> $projectOverridePaths
      * @param list<string> $activeThemePaths
+     * @param array<string, string> $namespaces
+     * @param list<AdminTemplateNamespaceProviderInterface> $namespaceProviders
      *
      * @throws AdminTemplateException
      */
@@ -82,6 +105,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         ?string $builtInTemplatesDir = null,
         ?string $cacheDir = null,
         bool $debug = false,
+        array $namespaces = [],
+        array $namespaceProviders = [],
     ): self {
         $layeredPaths = [...$projectOverridePaths, ...$activeThemePaths];
 
@@ -90,6 +115,9 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
             cacheDir: $cacheDir,
             debug: $debug,
             baseTemplatesDir: $builtInTemplatesDir,
+            namespaces: $namespaces,
+            namespaceProviders: $namespaceProviders,
+            projectOverridePaths: $projectOverridePaths,
         );
     }
 
@@ -98,6 +126,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
      * via {@see AdminSettingsResolver} so theme switches take effect immediately.
      *
      * @param list<string> $projectOverridePaths
+     * @param array<string, string> $namespaces
+     * @param list<AdminTemplateNamespaceProviderInterface> $namespaceProviders
      *
      * @throws AdminTemplateException
      */
@@ -107,6 +137,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         ?string $builtInTemplatesDir = null,
         ?string $cacheDir = null,
         bool $debug = false,
+        array $namespaces = [],
+        array $namespaceProviders = [],
     ): self {
         return new self(
             templatePaths: $projectOverridePaths === [] ? null : $projectOverridePaths,
@@ -114,6 +146,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
             debug: $debug,
             baseTemplatesDir: $builtInTemplatesDir,
             settingsResolver: $settingsResolver,
+            namespaces: $namespaces,
+            namespaceProviders: $namespaceProviders,
         );
     }
 
@@ -164,6 +198,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
                 $this->builtInTemplatesDir,
                 $this->cacheDir,
                 $this->debug,
+                $this->projectOverridePaths,
+                $this->namespaces,
             );
         }
 
@@ -172,6 +208,8 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
 
     /**
      * @param non-empty-list<string> $paths
+     * @param list<string> $projectOverridePaths
+     * @param array<string, string> $namespaces
      *
      * @throws AdminTemplateException
      */
@@ -180,10 +218,23 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         string $builtInTemplatesDir,
         ?string $cacheDir,
         bool $debug,
+        array $projectOverridePaths = [],
+        array $namespaces = [],
     ): Environment {
         try {
             $loader = new FilesystemLoader($paths);
             $loader->addPath($builtInTemplatesDir, self::BASE_NAMESPACE);
+
+            foreach ($namespaces as $namespace => $directory) {
+                foreach ($projectOverridePaths as $overridePath) {
+                    $moduleOverrideDir = self::canonicalPathKey($overridePath) . '/modules/' . $namespace;
+                    if (is_dir($moduleOverrideDir)) {
+                        $loader->addPath($moduleOverrideDir, $namespace);
+                    }
+                }
+
+                $loader->addPath($directory, $namespace);
+            }
         } catch (TwigError $exception) {
             throw new AdminTemplateException(
                 sprintf('Failed to initialize template loader: %s', $exception->getMessage()),
@@ -198,6 +249,81 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
             'debug' => $debug,
             'cache' => $cacheDir ?? false,
         ]);
+    }
+
+    /**
+     * @param array<string, string> $namespaces
+     * @param list<AdminTemplateNamespaceProviderInterface> $namespaceProviders
+     *
+     * @return array<string, string>
+     *
+     * @throws AdminTemplateException
+     */
+    private static function normalizeNamespaces(array $namespaces, array $namespaceProviders): array
+    {
+        $normalized = [];
+
+        foreach ($namespaces as $namespace => $directory) {
+            self::registerValidatedNamespace($normalized, $namespace, $directory);
+        }
+
+        foreach ($namespaceProviders as $provider) {
+            foreach ($provider->namespaces() as $namespace => $directory) {
+                self::registerValidatedNamespace($normalized, $namespace, $directory);
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param array<string, string> $normalized
+     *
+     * @throws AdminTemplateException
+     */
+    private static function registerValidatedNamespace(
+        array &$normalized,
+        string $namespace,
+        string $directory,
+    ): void {
+        if (preg_match(self::NAMESPACE_PATTERN, $namespace) !== 1) {
+            throw new AdminTemplateException(sprintf(
+                'Invalid template namespace "%s": must match %s.',
+                $namespace,
+                self::NAMESPACE_PATTERN,
+            ));
+        }
+
+        if ($namespace === self::BASE_NAMESPACE) {
+            throw new AdminTemplateException(sprintf(
+                'Template namespace "%s" is reserved.',
+                $namespace,
+            ));
+        }
+
+        if (array_key_exists($namespace, $normalized)) {
+            throw new AdminTemplateException(sprintf(
+                'Duplicate template namespace "%s".',
+                $namespace,
+            ));
+        }
+
+        if (trim($directory) === '') {
+            throw new AdminTemplateException(sprintf(
+                'Template namespace "%s" directory must be a non-empty string.',
+                $namespace,
+            ));
+        }
+
+        if (!is_dir($directory)) {
+            throw new AdminTemplateException(sprintf(
+                'Template namespace "%s" directory "%s" must be an existing directory.',
+                $namespace,
+                $directory,
+            ));
+        }
+
+        $normalized[$namespace] = $directory;
     }
 
     /**

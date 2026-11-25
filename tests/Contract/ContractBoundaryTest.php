@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Tests\Contract;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
@@ -69,6 +70,7 @@ final class ContractBoundaryTest extends TestCase
         $classes = [
             TemplateRendererInterface::class,
             AdminMenuProviderInterface::class,
+            AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,
             DefaultAdminTheme::class,
             AdminThemeRegistry::class,
@@ -109,6 +111,7 @@ final class ContractBoundaryTest extends TestCase
     public function testServiceTagsAndExceptionHierarchy(): void
     {
         self::assertSame('phrame.admin_menu', AdminMenuProviderInterface::SERVICE_TAG);
+        self::assertSame('phrame.admin_template_namespace', AdminTemplateNamespaceProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_theme', AdminThemeInterface::SERVICE_TAG);
 
         $templateException = new AdminTemplateException('Template not found.');
