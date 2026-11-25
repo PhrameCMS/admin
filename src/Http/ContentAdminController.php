@@ -42,6 +42,7 @@ final readonly class ContentAdminController
         private SchemaFormMapper $schemaFormMapper,
         private AdminResponder $responder,
         private FormViewBuilder $formViewBuilder = new FormViewBuilder(),
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -162,14 +163,16 @@ final readonly class ContentAdminController
             $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
             $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
             $stateValue = is_string($rawItem['state'] ?? null) ? $rawItem['state'] : WorkflowState::Draft->value;
+            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
 
             $items[] = [
                 'id' => $id,
-                'title' => self::extractDisplayTitle($fields, $id),
+                'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
                 'state' => $stateValue,
                 'revision_id' => is_string($rawItem['revisionId'] ?? null) ? $rawItem['revisionId'] : '',
                 'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
-                'updated_by' => is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '',
+                'updated_by' => $updatedBy,
+                'updated_by_label' => $this->resolveActorLabel($updatedBy),
                 'allowed_transitions' => self::allowedTransitionsFor($stateValue),
             ];
         }
@@ -822,6 +825,7 @@ final readonly class ContentAdminController
 
             $revisionId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
             $actorType = is_string($rawRevision['actorType'] ?? null) ? $rawRevision['actorType'] : ActorType::System->value;
+            $actorId = is_string($rawRevision['actorId'] ?? null) ? $rawRevision['actorId'] : '';
             $rawFields = is_array($rawRevision['fields'] ?? null) ? $rawRevision['fields'] : [];
 
             $formattedFields = [];
@@ -839,7 +843,8 @@ final readonly class ContentAdminController
                 'state' => is_string($rawRevision['state'] ?? null) ? $rawRevision['state'] : WorkflowState::Draft->value,
                 'actor_type' => $actorType,
                 'actor_badge_label' => self::actorBadgeLabel($actorType),
-                'actor_id' => is_string($rawRevision['actorId'] ?? null) ? $rawRevision['actorId'] : '',
+                'actor_id' => $actorId,
+                'actor_display_name' => $this->resolveActorLabel($actorId, $actorType),
                 'log_message' => is_string($rawRevision['logMessage'] ?? null) ? $rawRevision['logMessage'] : '',
                 'created_at' => is_string($rawRevision['createdAt'] ?? null) ? $rawRevision['createdAt'] : '',
                 'fields' => $formattedFields,
@@ -876,7 +881,9 @@ final readonly class ContentAdminController
      *     created_at: string,
      *     updated_at: string,
      *     created_by: string,
+     *     created_by_label: string,
      *     updated_by: string,
+     *     updated_by_label: string,
      *     fields: array<string, mixed>,
      *     allowed_transitions: list<string>,
      * }|null $entity
@@ -988,7 +995,9 @@ final readonly class ContentAdminController
      *     created_at: string,
      *     updated_at: string,
      *     created_by: string,
+     *     created_by_label: string,
      *     updated_by: string,
+     *     updated_by_label: string,
      *     fields: array<string, mixed>,
      *     allowed_transitions: list<string>,
      * }|ResponseInterface
@@ -1038,18 +1047,22 @@ final readonly class ContentAdminController
 
         $resolvedId = is_string($raw['id'] ?? null) ? $raw['id'] : $id;
         $stateValue = is_string($raw['state'] ?? null) ? $raw['state'] : WorkflowState::Draft->value;
+        $createdBy = is_string($raw['createdBy'] ?? null) ? $raw['createdBy'] : '';
+        $updatedBy = is_string($raw['updatedBy'] ?? null) ? $raw['updatedBy'] : '';
 
         return [
             'id' => $resolvedId,
-            'title' => self::extractDisplayTitle($fields, $resolvedId),
+            'title' => self::resolveEntityDisplayLabel($raw, $fields, $resolvedId),
             'entity_type' => $actualEntityType,
             'bundle' => $actualBundle,
             'revision_id' => is_string($raw['revisionId'] ?? null) ? $raw['revisionId'] : '',
             'state' => $stateValue,
             'created_at' => is_string($raw['createdAt'] ?? null) ? $raw['createdAt'] : '',
             'updated_at' => is_string($raw['updatedAt'] ?? null) ? $raw['updatedAt'] : '',
-            'created_by' => is_string($raw['createdBy'] ?? null) ? $raw['createdBy'] : '',
-            'updated_by' => is_string($raw['updatedBy'] ?? null) ? $raw['updatedBy'] : '',
+            'created_by' => $createdBy,
+            'created_by_label' => $this->resolveActorLabel($createdBy),
+            'updated_by' => $updatedBy,
+            'updated_by_label' => $this->resolveActorLabel($updatedBy),
             'fields' => $fields,
             'allowed_transitions' => self::allowedTransitionsFor($stateValue),
         ];
@@ -1203,6 +1216,20 @@ final readonly class ContentAdminController
     }
 
     /**
+     * @param array<array-key, mixed> $rawEntity
+     * @param array<array-key, mixed> $fields
+     */
+    private static function resolveEntityDisplayLabel(array $rawEntity, array $fields, string $fallback): string
+    {
+        $displayLabel = $rawEntity['displayLabel'] ?? null;
+        if (is_string($displayLabel) && trim($displayLabel) !== '') {
+            return $displayLabel;
+        }
+
+        return self::extractDisplayTitle($fields, $fallback);
+    }
+
+    /**
      * @param array<array-key, mixed> $fields
      */
     private static function extractDisplayTitle(array $fields, string $fallback): string
@@ -1215,6 +1242,13 @@ final readonly class ContentAdminController
         }
 
         return $fallback;
+    }
+
+    private function resolveActorLabel(string $actorId, ?string $actorType = null): string
+    {
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolve($actorId, $actorType)
+            : $actorId;
     }
 
     /**

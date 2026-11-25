@@ -146,7 +146,7 @@
                                         <tr>
                                             <td>
                                                 <span class="badge badge-actor-agent">AI Agent</span>
-                                                <code>{{ record.actor_id }}</code>
+                                                <span title="{{ record.actor_id }}">{{ record.actor_display_name|default(record.actor_id) }}</span>
                                             </td>
                                             <td><code>{{ record.operation }}</code></td>
                                             <td>{{ record.target ?? '—' }}</td>
@@ -182,7 +182,7 @@
                                         <tr>
                                             <td>
                                                 <span class="badge badge-actor-{{ record.actor_type }}">{{ record.actor_type|capitalize }}</span>
-                                                <code>{{ record.actor_id }}</code>
+                                                <span title="{{ record.actor_id }}">{{ record.actor_display_name|default(record.actor_id) }}</span>
                                             </td>
                                             <td><code>{{ record.operation }}</code></td>
                                             <td>{{ record.error ?? 'Authorization denied' }}</td>

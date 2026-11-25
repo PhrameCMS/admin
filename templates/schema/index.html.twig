@@ -84,6 +84,9 @@
                                                 {% if bundle.description != '' %}
                                                     <p class="muted-text">{{ bundle.description }}</p>
                                                 {% endif %}
+                                                {% if bundle.label_template is not null %}
+                                                    <p class="muted-text">Display Label Template: <code>{{ bundle.label_template }}</code></p>
+                                                {% endif %}
                                             </div>
                                             <div class="inline-actions">
                                                 <span class="badge badge-{{ bundle.default_state }}">Default: {{ bundle.default_state }}</span>
@@ -355,6 +358,20 @@
                             >{{ wf_state }}</option>
                         {% endfor %}
                     </select>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="bundle_label_template">Display Label Template (optional)</label>
+                    <input
+                        class="form-input"
+                        id="bundle_label_template"
+                        type="text"
+                        name="label_template"
+                        maxlength="255"
+                        value="{{ forms.bundle.label_template }}"
+                        placeholder="e.g. {title} or {first_name} {last_name}"
+                    >
+                    <span class="form-help">Optional composite template using <code>{field_name}</code> placeholders (defaults to title, name, label, or slug).</span>
                 </div>
 
                 <div class="form-actions">

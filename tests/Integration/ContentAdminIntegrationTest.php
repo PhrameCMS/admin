@@ -24,10 +24,12 @@ use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\AgentToken;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\AuthenticatedActor;
@@ -597,6 +599,159 @@ final class ContentAdminIntegrationTest extends TestCase
         $this->expectExceptionMessage('Authenticated actor is required');
 
         $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/content'));
+    }
+
+    public function testSchemaBundleLabelTemplateDrivesContentListDetailRevisionsAndDashboardDisplayLabels(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Create entity type "content" via /admin/schema/entity-types
+        $etResp = $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ]);
+        self::assertSame(302, $etResp->getStatusCode());
+
+        // 2. Dry-run bundle creation with composite label_template "{first_name} {last_name}"
+        $dryBundleResp = $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'id' => 'person',
+            'label' => 'Person',
+            'label_template' => '{first_name} {last_name}',
+        ]);
+        self::assertSame(200, $dryBundleResp->getStatusCode());
+        $dryBundleHtml = (string) $dryBundleResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Save Bundle', $dryBundleHtml);
+        self::assertStringContainsString('{first_name} {last_name}', $dryBundleHtml);
+        self::assertStringContainsString('name="label_template"', $dryBundleHtml);
+
+        // 3. Live bundle creation with label_template via /admin/schema/bundles
+        $liveBundleResp = $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'person',
+            'label' => 'Person',
+            'label_template' => '{first_name} {last_name}',
+        ]);
+        self::assertSame(302, $liveBundleResp->getStatusCode());
+
+        // 4. Attach first_name & last_name fields
+        foreach (['first_name' => 'First Name', 'last_name' => 'Last Name'] as $fieldName => $fieldLabel) {
+            self::assertSame(302, $this->post('/admin/schema/field-storages', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'name' => $fieldName,
+                'type' => 'string',
+                'cardinality' => '1',
+            ])->getStatusCode());
+
+            self::assertSame(302, $this->post('/admin/schema/field-instances', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'bundle' => 'person',
+                'field_name' => $fieldName,
+                'label' => $fieldLabel,
+                'required' => '1',
+            ])->getStatusCode());
+        }
+
+        // 5. Verify /admin/schema displays configured label_template (both with config.read and with schema.read only)
+        $schemaResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $schemaResp->getStatusCode());
+        $schemaHtml = (string) $schemaResp->getBody();
+        self::assertStringContainsString('Display Label Template: <code>{first_name} {last_name}</code>', $schemaHtml);
+        self::assertStringContainsString('x-phrame-label-template', $schemaHtml);
+
+        [$schemaViewerCookie] = $this->login('schema_viewer', 'viewer-password');
+        $viewerSchemaResp = $this->get('/admin/schema', $schemaViewerCookie);
+        self::assertSame(200, $viewerSchemaResp->getStatusCode());
+        self::assertStringContainsString('Display Label Template: <code>{first_name} {last_name}</code>', (string) $viewerSchemaResp->getBody());
+
+        // 6. Create entity via /admin/content/content/person/create
+        $createResp = $this->post('/admin/content/content/person/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'first_name' => 'Ada',
+                'last_name' => 'Lovelace',
+            ],
+            'log_message' => 'Created mathematician profile',
+        ]);
+        self::assertSame(302, $createResp->getStatusCode());
+        $location = $createResp->getHeaderLine('Location');
+        if (preg_match('#/person/(ent_[a-f0-9]+)/edit#', $location, $match) !== 1) {
+            self::fail('Expected created person entity ID in redirect Location header.');
+        }
+        $personId = $match[1];
+
+        // 7. List view renders composite displayLabel "Ada Lovelace" + resolved Updated By username
+        $listResp = $this->get('/admin/content/content/person', $cookie);
+        self::assertSame(200, $listResp->getStatusCode());
+        $listHtml = (string) $listResp->getBody();
+        self::assertStringContainsString('<strong>Ada Lovelace</strong>', $listHtml);
+        self::assertStringContainsString('<span title="user_admin">admin</span>', $listHtml);
+        self::assertStringNotContainsString('<td><code>user_admin</code></td>', $listHtml);
+
+        // 8. Detail/edit view renders composite displayLabel "Ada Lovelace" in title & breadcrumb
+        $editResp = $this->get("/admin/content/content/person/{$personId}/edit", $cookie);
+        self::assertSame(200, $editResp->getStatusCode());
+        $editHtml = (string) $editResp->getBody();
+        self::assertStringContainsString('Edit Person — Ada Lovelace', $editHtml);
+        self::assertStringContainsString(sprintf('<span title="%s">Ada Lovelace</span>', $personId), $editHtml);
+
+        // 9. Register a real agent token and perform an agent update to verify revisions resolve BOTH human and agent labels
+        $now = new DateTimeImmutable('2026-11-25T10:00:00Z', new DateTimeZone('UTC'));
+        $tokenRepo = $this->kernel->container()->get(AgentTokenRepositoryInterface::class);
+        self::assertInstanceOf(AgentTokenRepositoryInterface::class, $tokenRepo);
+        $tokenRepo->save(new AgentToken(
+            id: 'tok_bio_agent',
+            name: 'bio-enrichment-bot',
+            tokenPrefix: 'phm_agent_biob',
+            scopes: ['entity.content.person.read', 'entity.content.person.update'],
+            onBehalfOf: 'user_admin',
+            expiresAt: null,
+            revokedAt: null,
+            lastUsedAt: null,
+            createdAt: $now,
+            tokenHash: hash('sha256', 'phm_agent_bio_dummy_secret'),
+        ));
+
+        $bioAgent = new AuthenticatedActor(
+            id: 'tok_bio_agent',
+            type: ActorType::Agent,
+            scopes: ['entity.content.person.read', 'entity.content.person.update'],
+            onBehalfOf: 'user_admin',
+            displayName: 'bio-enrichment-bot',
+        );
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.update',
+            input: [
+                'id' => $personId,
+                'fields' => [
+                    'first_name' => 'Ada',
+                    'last_name' => 'Lovelace',
+                ],
+                'log_message' => 'Verified biography metadata',
+            ],
+            context: new ExecutionContext(actor: $bioAgent, correlationId: 'bio-update-1'),
+        ));
+
+        // Revisions page displays "Ada Lovelace" + resolved human username & agent token name
+        $revisionsResp = $this->get("/admin/content/content/person/{$personId}/revisions", $cookie);
+        self::assertSame(200, $revisionsResp->getStatusCode());
+        $revisionsHtml = (string) $revisionsResp->getBody();
+        self::assertStringContainsString('Revisions — Ada Lovelace', $revisionsHtml);
+        self::assertStringContainsString('<span title="user_admin">admin</span>', $revisionsHtml);
+        self::assertStringContainsString('<span title="tok_bio_agent">bio-enrichment-bot</span>', $revisionsHtml);
+        self::assertStringNotContainsString('<code>user_admin</code>', $revisionsHtml);
+        self::assertStringNotContainsString('<code>tok_bio_agent</code>', $revisionsHtml);
+
+        // 10. Dashboard editorial queue also renders composite displayLabel "Ada Lovelace"
+        $dashResp = $this->get('/admin', $cookie);
+        self::assertSame(200, $dashResp->getStatusCode());
+        self::assertStringContainsString('Ada Lovelace', (string) $dashResp->getBody());
     }
 
     /**

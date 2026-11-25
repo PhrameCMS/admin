@@ -47,7 +47,7 @@
                                 {% endif %}
                                 <span class="badge badge-{{ revision.state }}">{{ revision.state }}</span>
                                 <span class="badge badge-actor-{{ revision.actor_type }}">{{ revision.actor_badge_label }}</span>
-                                <code>{{ revision.actor_id }}</code>
+                                <span title="{{ revision.actor_id }}">{{ revision.actor_display_name|default(revision.actor_id) }}</span>
                             </div>
                             <span class="muted-text">{{ revision.created_at }}</span>
                         </div>

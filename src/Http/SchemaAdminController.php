@@ -140,6 +140,7 @@ final readonly class SchemaAdminController
         $label = self::stringParam($form, 'label');
         $description = self::stringParam($form, 'description');
         $defaultState = self::stringParam($form, 'default_state');
+        $labelTemplate = self::stringParam($form, 'label_template');
 
         $formValues = [
             'bundle' => [
@@ -148,6 +149,7 @@ final readonly class SchemaAdminController
                 'label' => $label,
                 'description' => $description,
                 'default_state' => $defaultState !== '' ? $defaultState : WorkflowState::Draft->value,
+                'label_template' => $labelTemplate,
             ],
         ];
 
@@ -162,6 +164,9 @@ final readonly class SchemaAdminController
         if ($defaultState !== '') {
             $input['default_state'] = $defaultState;
         }
+        if ($labelTemplate !== '') {
+            $input['label_template'] = $labelTemplate;
+        }
 
         $confirmFields = [
             ['name' => 'entity_type', 'value' => $entityType],
@@ -171,6 +176,9 @@ final readonly class SchemaAdminController
         ];
         if ($defaultState !== '') {
             $confirmFields[] = ['name' => 'default_state', 'value' => $defaultState];
+        }
+        if ($labelTemplate !== '') {
+            $confirmFields[] = ['name' => 'label_template', 'value' => $labelTemplate];
         }
 
         return $this->executeSchemaMutation(
@@ -488,6 +496,7 @@ final readonly class SchemaAdminController
                 'label' => '',
                 'description' => '',
                 'default_state' => WorkflowState::Draft->value,
+                'label_template' => '',
             ],
             'field_storage' => [
                 'entity_type' => '',
@@ -549,6 +558,7 @@ final readonly class SchemaAdminController
      *             label: string,
      *             description: string,
      *             default_state: string,
+     *             label_template: ?string,
      *             fields: list<array{
      *                 name: string,
      *                 label: string,
@@ -619,7 +629,7 @@ final readonly class SchemaAdminController
             ];
         }
 
-        /** @var array<string, array<string, array{id: string, label: string, description: string, default_state: string}>> $bundleMetaMap */
+        /** @var array<string, array<string, array{id: string, label: string, description: string, default_state: string, label_template: ?string}>> $bundleMetaMap */
         $bundleMetaMap = [];
         foreach ($configBundles as $data) {
             $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
@@ -628,11 +638,17 @@ final readonly class SchemaAdminController
                 continue;
             }
 
+            $rawLabelTemplate = $data['labelTemplate'] ?? null;
+            $labelTemplate = is_string($rawLabelTemplate) && trim($rawLabelTemplate) !== ''
+                ? trim($rawLabelTemplate)
+                : null;
+
             $bundleMetaMap[$entityType][$bundleId] = [
                 'id' => $bundleId,
                 'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $bundleId,
                 'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
                 'default_state' => is_string($data['defaultState'] ?? null) ? $data['defaultState'] : WorkflowState::Draft->value,
+                'label_template' => $labelTemplate,
             ];
         }
 
@@ -718,6 +734,12 @@ final readonly class SchemaAdminController
                     ? $meta['description']
                     : (is_string($compiled['description'] ?? null) ? $compiled['description'] : '');
                 $defaultState = $meta !== null ? $meta['default_state'] : WorkflowState::Draft->value;
+                $compiledLabelTemplate = $compiled['x-phrame-label-template'] ?? null;
+                $labelTemplate = $meta !== null
+                    ? $meta['label_template']
+                    : (is_string($compiledLabelTemplate) && trim($compiledLabelTemplate) !== ''
+                        ? trim($compiledLabelTemplate)
+                        : null);
 
                 $properties = is_array($compiled['properties'] ?? null) ? $compiled['properties'] : [];
                 $requiredFields = is_array($compiled['required'] ?? null) ? $compiled['required'] : [];
@@ -765,6 +787,7 @@ final readonly class SchemaAdminController
                     'label' => $bundleLabel,
                     'description' => $bundleDesc,
                     'default_state' => $defaultState,
+                    'label_template' => $labelTemplate,
                     'fields' => $fields,
                     'schema_json' => $this->diffViewBuilder->encodeCanonicalJson($compiled),
                 ];

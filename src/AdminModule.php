@@ -13,6 +13,7 @@ use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AccessAdminController;
+use PhrameCms\Admin\Http\ActorLabelResolver;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -44,7 +45,9 @@ use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Security\SessionManager;
@@ -232,6 +235,18 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            ActorLabelResolver::class,
+            static fn(ContainerInterface $container): ActorLabelResolver => new ActorLabelResolver(
+                userRepository: $container->has(UserRepositoryInterface::class)
+                    ? self::resolveTyped($container, UserRepositoryInterface::class)
+                    : null,
+                agentTokenRepository: $container->has(AgentTokenRepositoryInterface::class)
+                    ? self::resolveTyped($container, AgentTokenRepositoryInterface::class)
+                    : null,
+            ),
+        );
+
+        $builder->singleton(
             AdminResponder::class,
             static fn(ContainerInterface $container): AdminResponder => new AdminResponder(
                 renderer: self::resolveTyped($container, TemplateRendererInterface::class),
@@ -241,6 +256,7 @@ final readonly class AdminModule implements ModuleInterface
                 theme: self::resolveTyped($container, DefaultAdminTheme::class),
                 brandName: $brandName,
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 
@@ -283,6 +299,7 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): DashboardController => new DashboardController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 
@@ -293,6 +310,7 @@ final readonly class AdminModule implements ModuleInterface
                 schemaFormMapper: self::resolveTyped($container, SchemaFormMapper::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
                 formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 
@@ -312,6 +330,7 @@ final readonly class AdminModule implements ModuleInterface
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 
@@ -323,6 +342,7 @@ final readonly class AdminModule implements ModuleInterface
                 clock: $container->has(ClockInterface::class)
                     ? self::resolveTyped($container, ClockInterface::class)
                     : new SystemClock(),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 
@@ -331,6 +351,7 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): AuditAdminController => new AuditAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponder::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 

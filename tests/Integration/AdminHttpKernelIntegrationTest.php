@@ -33,10 +33,12 @@ use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\AgentToken;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\AuthenticatedActor;
@@ -225,6 +227,10 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $dashboardResponse->getHeaderLine('Cache-Control'));
 
         $dashboardHtml = (string) $dashboardResponse->getBody();
+
+        // Topbar shows human-readable username ("admin") with raw user ID in hover title (never raw ID as label)
+        self::assertStringContainsString('<span title="user_admin">admin</span>', $dashboardHtml);
+        self::assertStringNotContainsString('<span>user_admin</span>', $dashboardHtml);
 
         // Sidebar items visible to super-admin
         self::assertStringContainsString('href="/admin"', $dashboardHtml);
@@ -547,6 +553,77 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('ok', (string) $response->getBody());
         self::assertFalse($response->hasHeader('Content-Security-Policy'));
+    }
+
+    public function testTopbarAndDashboardResolveDisplayLabelsForUsersAndAgentTokens(): void
+    {
+        $now = new DateTimeImmutable('2026-11-25T10:00:00Z', new DateTimeZone('UTC'));
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        $tokens = $this->kernel->container()->get(AgentTokenRepositoryInterface::class);
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+        self::assertInstanceOf(AgentTokenRepositoryInterface::class, $tokens);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+        self::assertInstanceOf(OperationBus::class, $bus);
+
+        $users->save(new User(
+            id: 'usr_super_alice',
+            username: 'alice_admin',
+            email: 'alice@example.test',
+            active: true,
+            roleIds: ['role_admin'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('alice-secret', PASSWORD_ARGON2ID),
+        ));
+
+        $tokens->save(new AgentToken(
+            id: 'tok_editorial_bot',
+            name: 'dev-agent',
+            tokenPrefix: 'phm_agent_abcd',
+            scopes: ['schema.read'],
+            onBehalfOf: 'usr_super_alice',
+            expiresAt: null,
+            revokedAt: null,
+            lastUsedAt: null,
+            createdAt: $now,
+            tokenHash: hash('sha256', 'phm_agent_dummy_secret_for_dashboard_test'),
+        ));
+
+        $agentActor = new AuthenticatedActor(
+            id: 'tok_editorial_bot',
+            type: ActorType::Agent,
+            scopes: ['schema.read'],
+            onBehalfOf: 'usr_super_alice',
+            displayName: 'dev-agent',
+        );
+
+        // Allowed agent op + denied RBAC op recorded in audit log
+        $bus->execute(new OperationRequest('entity.schema', [], new ExecutionContext($agentActor, correlationId: 'dash-ok')));
+        try {
+            $bus->execute(new OperationRequest('config.delete', ['name' => 'site.settings'], new ExecutionContext($agentActor, correlationId: 'dash-denied')));
+        } catch (AuthorizationException) {
+            // Expected
+        }
+
+        $session = $authenticator->loginWithPassword('alice_admin', 'alice-secret');
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+
+        // Topbar renders username with raw usr_ ID in hover title
+        self::assertStringContainsString('<span title="usr_super_alice">alice_admin</span>', $html);
+        self::assertStringNotContainsString('<span>usr_super_alice</span>', $html);
+
+        // Dashboard AI Agent Activity & Denied RBAC tables render token display name with raw tok_ ID in hover title
+        self::assertStringContainsString('<span title="tok_editorial_bot">dev-agent</span>', $html);
+        self::assertStringNotContainsString('<code>tok_editorial_bot</code>', $html);
     }
 
     public function testCustomAdminThemeAndProjectOverridesIntegrateWithHttpKernel(): void

@@ -28,6 +28,7 @@ final readonly class DashboardController
     public function __construct(
         private OperationBus $operationBus,
         private AdminResponder $responder,
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -164,6 +165,7 @@ final readonly class DashboardController
      *         title: string,
      *         updated_at: string,
      *         updated_by: string,
+     *         updated_by_label: string,
      *     }>,
      * }
      */
@@ -238,6 +240,7 @@ final readonly class DashboardController
      *         title: string,
      *         updated_at: string,
      *         updated_by: string,
+     *         updated_by_label: string,
      *     }>,
      * }|null
      */
@@ -276,15 +279,17 @@ final readonly class DashboardController
 
             $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
             $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
+            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
 
             $normalized[] = [
                 'id' => $id,
                 'entity_type' => is_string($rawItem['entityType'] ?? null) ? $rawItem['entityType'] : $entityType,
                 'bundle' => is_string($rawItem['bundle'] ?? null) ? $rawItem['bundle'] : $bundle,
                 'state' => is_string($rawItem['state'] ?? null) ? $rawItem['state'] : $state->value,
-                'title' => self::extractDisplayTitle($fields, $id),
+                'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
                 'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
-                'updated_by' => is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '',
+                'updated_by' => $updatedBy,
+                'updated_by_label' => $this->resolveActorLabel($updatedBy),
             ];
         }
 
@@ -303,8 +308,10 @@ final readonly class DashboardController
      *         id: string,
      *         occurred_at: string,
      *         actor_id: string,
+     *         actor_display_name: string,
      *         actor_type: string,
      *         on_behalf_of: ?string,
+     *         on_behalf_of_label: ?string,
      *         operation: string,
      *         target: ?string,
      *         success: bool,
@@ -315,8 +322,10 @@ final readonly class DashboardController
      *         id: string,
      *         occurred_at: string,
      *         actor_id: string,
+     *         actor_display_name: string,
      *         actor_type: string,
      *         on_behalf_of: ?string,
+     *         on_behalf_of_label: ?string,
      *         operation: string,
      *         target: ?string,
      *         success: bool,
@@ -360,12 +369,22 @@ final readonly class DashboardController
             $stage = is_string($metadata['stage'] ?? null) ? $metadata['stage'] : null;
             $exception = is_string($metadata['exception'] ?? null) ? $metadata['exception'] : null;
 
+            $actorId = is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '';
+            $actorType = is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '';
+            $onBehalfOf = is_string($rawRecord['on_behalf_of'] ?? null) && $rawRecord['on_behalf_of'] !== ''
+                ? $rawRecord['on_behalf_of']
+                : null;
+
             $entry = [
                 'id' => is_string($rawRecord['id'] ?? null) ? $rawRecord['id'] : '',
                 'occurred_at' => is_string($rawRecord['occurred_at'] ?? null) ? $rawRecord['occurred_at'] : '',
-                'actor_id' => is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '',
-                'actor_type' => is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '',
-                'on_behalf_of' => is_string($rawRecord['on_behalf_of'] ?? null) ? $rawRecord['on_behalf_of'] : null,
+                'actor_id' => $actorId,
+                'actor_display_name' => $this->resolveActorLabel($actorId, $actorType),
+                'actor_type' => $actorType,
+                'on_behalf_of' => $onBehalfOf,
+                'on_behalf_of_label' => $onBehalfOf !== null
+                    ? $this->resolveActorLabel($onBehalfOf, ActorType::Human->value)
+                    : null,
                 'operation' => is_string($rawRecord['operation'] ?? null) ? $rawRecord['operation'] : '',
                 'target' => is_string($rawRecord['target'] ?? null) ? $rawRecord['target'] : null,
                 'success' => (bool) ($rawRecord['success'] ?? false),
@@ -395,6 +414,20 @@ final readonly class DashboardController
     }
 
     /**
+     * @param array<array-key, mixed> $rawItem
+     * @param array<array-key, mixed> $fields
+     */
+    private static function resolveEntityDisplayLabel(array $rawItem, array $fields, string $fallback): string
+    {
+        $displayLabel = $rawItem['displayLabel'] ?? null;
+        if (is_string($displayLabel) && trim($displayLabel) !== '') {
+            return $displayLabel;
+        }
+
+        return self::extractDisplayTitle($fields, $fallback);
+    }
+
+    /**
      * @param array<array-key, mixed> $fields
      */
     private static function extractDisplayTitle(array $fields, string $fallback): string
@@ -407,5 +440,12 @@ final readonly class DashboardController
         }
 
         return $fallback;
+    }
+
+    private function resolveActorLabel(string $actorId, ?string $actorType = null): string
+    {
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolve($actorId, $actorType)
+            : $actorId;
     }
 }

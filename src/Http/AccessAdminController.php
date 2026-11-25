@@ -16,6 +16,7 @@ use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\BearerAuthMiddleware;
@@ -96,6 +97,7 @@ final readonly class AccessAdminController
         private OperationBus $operationBus,
         private AdminResponder $responder,
         private ClockInterface $clock = new SystemClock(),
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function users(ServerRequestInterface $request): ResponseInterface
@@ -386,6 +388,7 @@ final readonly class AccessAdminController
             'token_prefix' => $normalizedToken['token_prefix'],
             'scopes' => $normalizedToken['scopes'],
             'on_behalf_of' => $normalizedToken['on_behalf_of'],
+            'on_behalf_of_label' => $normalizedToken['on_behalf_of_label'],
             'expires_at' => $normalizedToken['expires_at'],
             'plaintext_token' => $plaintextToken,
             'http_mcp_snippet' => self::buildStreamableHttpMcpSnippet($request, $plaintextToken),
@@ -573,6 +576,7 @@ final readonly class AccessAdminController
      *     token_prefix: string,
      *     scopes: list<string>,
      *     on_behalf_of: ?string,
+     *     on_behalf_of_label: ?string,
      *     expires_at: ?string,
      *     plaintext_token: string,
      *     http_mcp_snippet: string,
@@ -589,6 +593,8 @@ final readonly class AccessAdminController
         int $status = 200,
         bool $enforceReadPermission = false,
     ): ResponseInterface {
+        $users = $this->loadUserOptions($context);
+
         $tokens = [];
         try {
             $tokensResult = $this->operationBus->execute(new OperationRequest(
@@ -612,6 +618,13 @@ final readonly class AccessAdminController
             $tokens = [];
         }
 
+        if ($issuedToken !== null && $issuedToken['on_behalf_of'] !== null) {
+            $issuedToken['on_behalf_of_label'] = $this->resolveActorLabel(
+                $issuedToken['on_behalf_of'],
+                ActorType::Human->value,
+            );
+        }
+
         $activeCount = 0;
         $revokedCount = 0;
         foreach ($tokens as $token) {
@@ -622,6 +635,19 @@ final readonly class AccessAdminController
             }
         }
 
+        $selectedOnBehalfOf = $createForm['on_behalf_of'] ?? $context->actor->id();
+        $onBehalfOfInUsers = false;
+        foreach ($users as $userOption) {
+            if ($userOption['id'] === $selectedOnBehalfOf) {
+                $onBehalfOfInUsers = true;
+                break;
+            }
+        }
+
+        $selectedOnBehalfOfLabel = $selectedOnBehalfOf !== ''
+            ? ($this->resolveActorLabel($selectedOnBehalfOf, ActorType::Human->value) ?? $selectedOnBehalfOf)
+            : '';
+
         return $this->responder->renderPage(
             request: $request,
             template: 'access/agent_tokens.html.twig',
@@ -630,6 +656,9 @@ final readonly class AccessAdminController
                 'status_notice' => $statusNotice,
                 'form_errors' => $formErrors,
                 'issued_token' => $issuedToken,
+                'users' => $users,
+                'on_behalf_of_in_users' => $onBehalfOfInUsers,
+                'on_behalf_of_label' => $selectedOnBehalfOfLabel,
                 'tokens' => $tokens,
                 'token_count' => count($tokens),
                 'active_token_count' => $activeCount,
@@ -640,7 +669,7 @@ final readonly class AccessAdminController
                     'name' => $createForm['name'] ?? '',
                     'scopes' => $createForm['scopes'] ?? [],
                     'custom_scopes' => $createForm['custom_scopes'] ?? '',
-                    'on_behalf_of' => $createForm['on_behalf_of'] ?? $context->actor->id(),
+                    'on_behalf_of' => $selectedOnBehalfOf,
                     'ttl_hours' => $createForm['ttl_hours'] ?? '',
                     'expires_at' => $createForm['expires_at'] ?? '',
                 ],
@@ -702,6 +731,7 @@ final readonly class AccessAdminController
      *     token_prefix: string,
      *     scopes: list<string>,
      *     on_behalf_of: ?string,
+     *     on_behalf_of_label: ?string,
      *     expires_at: ?string,
      *     revoked_at: ?string,
      *     last_used_at: ?string,
@@ -743,12 +773,77 @@ final readonly class AccessAdminController
             'token_prefix' => is_string($rawToken['tokenPrefix'] ?? null) ? $rawToken['tokenPrefix'] : '',
             'scopes' => self::extractStringArray($rawToken['scopes'] ?? null),
             'on_behalf_of' => $onBehalfOf,
+            'on_behalf_of_label' => $this->resolveActorLabel($onBehalfOf, ActorType::Human->value),
             'expires_at' => $expiresAt,
             'revoked_at' => $revokedAt,
             'last_used_at' => $lastUsedAt,
             'created_at' => is_string($rawToken['createdAt'] ?? null) ? $rawToken['createdAt'] : '',
             'status' => $status,
         ];
+    }
+
+    /**
+     * @return list<array{
+     *     id: string,
+     *     username: string,
+     *     email: string,
+     *     label: string,
+     * }>
+     */
+    private function loadUserOptions(ExecutionContext $context): array
+    {
+        $options = [];
+        $preloadLabels = [];
+
+        try {
+            $usersResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawUsers = is_array($usersResult->data['users'] ?? null) ? $usersResult->data['users'] : [];
+            foreach ($rawUsers as $rawUser) {
+                if (!is_array($rawUser)) {
+                    continue;
+                }
+
+                $id = is_string($rawUser['id'] ?? null) ? trim($rawUser['id']) : '';
+                if ($id === '') {
+                    continue;
+                }
+
+                $username = is_string($rawUser['username'] ?? null) ? trim($rawUser['username']) : '';
+                $email = is_string($rawUser['email'] ?? null) ? trim($rawUser['email']) : '';
+                $displayName = $username !== '' ? $username : $id;
+
+                $preloadLabels[$id] = $displayName;
+                $options[] = [
+                    'id' => $id,
+                    'username' => $displayName,
+                    'email' => $email,
+                    'label' => $email !== '' ? sprintf('%s (%s)', $displayName, $email) : $displayName,
+                ];
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return [];
+        }
+
+        if ($preloadLabels !== []) {
+            $this->actorLabelResolver?->preload($preloadLabels);
+        }
+
+        return $options;
+    }
+
+    private function resolveActorLabel(?string $actorId, ?string $actorType = null): ?string
+    {
+        if ($actorId === null) {
+            return null;
+        }
+
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolveNullable($actorId, $actorType)
+            : $actorId;
     }
 
     private static function buildStreamableHttpMcpSnippet(ServerRequestInterface $request, string $plaintextToken): string

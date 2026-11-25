@@ -43,7 +43,13 @@
             <div class="entity-meta-bar">
                 <span>Token ID: <code>{{ issued_token.id }}</code></span>
                 <span>Prefix: <code>{{ issued_token.token_prefix }}</code></span>
-                <span>On behalf of: <code>{{ issued_token.on_behalf_of ?? '—' }}</code></span>
+                <span>On behalf of:
+                    {% if issued_token.on_behalf_of is not null %}
+                        <span title="{{ issued_token.on_behalf_of }}">{{ issued_token.on_behalf_of_label|default(issued_token.on_behalf_of) }}</span>
+                    {% else %}
+                        —
+                    {% endif %}
+                </span>
                 <span>Expires: {{ issued_token.expires_at ?? 'Never' }}</span>
             </div>
 
@@ -122,14 +128,28 @@
 
                 <div class="form-field">
                     <label class="form-label" for="token_on_behalf_of">On Behalf Of (Human Attribution)</label>
-                    <input
-                        class="form-input"
-                        id="token_on_behalf_of"
-                        type="text"
-                        name="on_behalf_of"
-                        value="{{ create_form.on_behalf_of }}"
-                        placeholder="Defaults to your user ID"
-                    >
+                    {% if users is not empty %}
+                        <select class="form-select" id="token_on_behalf_of" name="on_behalf_of">
+                            {% for user in users %}
+                                <option
+                                    value="{{ user.id }}"
+                                    {% if user.id == create_form.on_behalf_of %} selected{% endif %}
+                                >{{ user.label }}</option>
+                            {% endfor %}
+                            {% if create_form.on_behalf_of != '' and not on_behalf_of_in_users %}
+                                <option value="{{ create_form.on_behalf_of }}" selected>{{ on_behalf_of_label|default(create_form.on_behalf_of) }}</option>
+                            {% endif %}
+                        </select>
+                    {% else %}
+                        <input
+                            class="form-input"
+                            id="token_on_behalf_of"
+                            type="text"
+                            name="on_behalf_of"
+                            value="{{ create_form.on_behalf_of }}"
+                            placeholder="Defaults to your user ID"
+                        >
+                    {% endif %}
                     <span class="form-help">Recorded in the immutable audit log for accountability; does not grant human permissions.</span>
                 </div>
 
@@ -233,7 +253,7 @@
                                 </td>
                                 <td>
                                     {% if token.on_behalf_of is not null %}
-                                        <code>{{ token.on_behalf_of }}</code>
+                                        <span title="{{ token.on_behalf_of }}">{{ token.on_behalf_of_label|default(token.on_behalf_of) }}</span>
                                     {% else %}
                                         <span class="muted-text">—</span>
                                     {% endif %}

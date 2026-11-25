@@ -633,6 +633,219 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         }
     }
 
+    public function testAgentTokensUserDropdownAndDisplayLabels(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/agent-tokens renders <select name="on_behalf_of"> listing users with current user preselected
+        $pageResp = $this->get('/admin/agent-tokens', $cookie);
+        self::assertSame(200, $pageResp->getStatusCode());
+        $pageHtml = (string) $pageResp->getBody();
+
+        self::assertStringContainsString('<select class="form-select" id="token_on_behalf_of" name="on_behalf_of">', $pageHtml);
+        self::assertMatchesRegularExpression(
+            '/<option\s+value="usr_admin"\s+selected\s*>admin \(admin@example\.com\)<\/option>/',
+            $pageHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<option\s+value="usr_limited"\s*>limited \(limited@example\.com\)<\/option>/',
+            $pageHtml,
+        );
+
+        // 2. Submitting canonical user.id ("usr_limited") mints token with onBehalfOf = usr_limited
+        //    and renders human username "limited" (with title="usr_limited") in both callout and table.
+        $mintResp = $this->post('/admin/agent-tokens/create', $cookie, [
+            '_csrf' => $csrf,
+            'name' => 'delegated-bot',
+            'scopes' => ['schema.read'],
+            'on_behalf_of' => 'usr_limited',
+        ]);
+        self::assertSame(201, $mintResp->getStatusCode());
+        $mintHtml = (string) $mintResp->getBody();
+
+        self::assertStringContainsString('<span title="usr_limited">limited</span>', $mintHtml);
+        self::assertStringNotContainsString('<code>usr_limited</code>', $mintHtml);
+
+        $tokensResp = $this->get('/admin/agent-tokens', $cookie);
+        self::assertSame(200, $tokensResp->getStatusCode());
+        $tokensHtml = (string) $tokensResp->getBody();
+        self::assertStringContainsString('<span title="usr_limited">limited</span>', $tokensHtml);
+        self::assertStringNotContainsString('<code>usr_limited</code>', $tokensHtml);
+
+        // 3. Graceful fallback when actor has agent_token.read + agent_token.write WITHOUT user.read
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $userRepo = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+        self::assertInstanceOf(UserRepositoryInterface::class, $userRepo);
+
+        $now = new DateTimeImmutable('2026-11-25T08:00:00Z', new DateTimeZone('UTC'));
+        $roleRepo->save(new Role(
+            id: 'role_token_only',
+            name: 'token_only',
+            label: 'Token Manager Only',
+            permissions: ['agent_token.read', 'agent_token.write'],
+        ));
+        $userRepo->save(new User(
+            id: 'usr_token_only',
+            username: 'token_mgr',
+            email: 'tokenmgr@example.com',
+            active: true,
+            roleIds: ['role_token_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('tokenmgr-password', PASSWORD_ARGON2ID),
+        ));
+
+        [$tokenMgrCookie] = $this->login('token_mgr', 'tokenmgr-password');
+        $fallbackResp = $this->get('/admin/agent-tokens', $tokenMgrCookie);
+        self::assertSame(200, $fallbackResp->getStatusCode());
+        $fallbackHtml = (string) $fallbackResp->getBody();
+        // Falls back cleanly to text input without 403 and still resolves table display labels
+        self::assertStringContainsString('type="text"', $fallbackHtml);
+        self::assertStringContainsString('name="on_behalf_of"', $fallbackHtml);
+        self::assertStringContainsString('<span title="usr_limited">limited</span>', $fallbackHtml);
+    }
+
+    public function testAuditLogResolvesDisplayLabelsAndFiltersByLabelOrIdWithDatalist(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // Mint two agent tokens (including a distinct-name token and a duplicate-name pair)
+        $mintDevResp = $this->post('/admin/agent-tokens/create', $cookie, [
+            '_csrf' => $csrf,
+            'name' => 'dev-agent',
+            'scopes' => ['schema.read'],
+            'on_behalf_of' => 'usr_admin',
+        ]);
+        self::assertSame(201, $mintDevResp->getStatusCode());
+        if (preg_match('/id="minted-agent-token"[^>]*>(phm_agent_[a-f0-9]{64})</', (string) $mintDevResp->getBody(), $m1) !== 1) {
+            self::fail('Expected minted plaintext token for dev-agent.');
+        }
+        $devAgent = $this->tokenAuthenticator->authenticate($m1[1]);
+
+        $mintDup1 = $this->post('/admin/agent-tokens/create', $cookie, [
+            '_csrf' => $csrf,
+            'name' => 'shared-worker',
+            'scopes' => ['schema.read'],
+            'on_behalf_of' => 'usr_admin',
+        ]);
+        $mintDup2 = $this->post('/admin/agent-tokens/create', $cookie, [
+            '_csrf' => $csrf,
+            'name' => 'shared-worker',
+            'scopes' => ['schema.read'],
+            'on_behalf_of' => 'usr_admin',
+        ]);
+        self::assertSame(201, $mintDup1->getStatusCode());
+        self::assertSame(201, $mintDup2->getStatusCode());
+        preg_match('/id="minted-agent-token"[^>]*>(phm_agent_[a-f0-9]{64})</', (string) $mintDup1->getBody(), $mDup1);
+        preg_match('/id="minted-agent-token"[^>]*>(phm_agent_[a-f0-9]{64})</', (string) $mintDup2->getBody(), $mDup2);
+        $dupAgent1 = $this->tokenAuthenticator->authenticate($mDup1[1] ?? '');
+        $dupAgent2 = $this->tokenAuthenticator->authenticate($mDup2[1] ?? '');
+
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.schema',
+            input: [],
+            context: new ExecutionContext(actor: $devAgent, correlationId: 'corr-dev-agent-1'),
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.schema',
+            input: [],
+            context: new ExecutionContext(actor: $dupAgent1, correlationId: 'corr-dup-1'),
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.schema',
+            input: [],
+            context: new ExecutionContext(actor: $dupAgent2, correlationId: 'corr-dup-2'),
+        ));
+
+        // 1. Unfiltered audit page renders datalist options and resolved labels (with raw IDs in title tooltips)
+        $allResp = $this->get('/admin/audit', $cookie);
+        self::assertSame(200, $allResp->getStatusCode());
+        $allHtml = (string) $allResp->getBody();
+
+        self::assertStringContainsString('list="audit-actors-list"', $allHtml);
+        self::assertStringContainsString('<datalist id="audit-actors-list">', $allHtml);
+        self::assertStringContainsString('<option value="admin">admin (Human — usr_admin)</option>', $allHtml);
+        self::assertStringContainsString(sprintf('<option value="dev-agent">dev-agent (AI Agent — %s)</option>', $devAgent->id()), $allHtml);
+
+        // Resolved actor labels in table
+        self::assertStringContainsString(sprintf('<span title="%s">dev-agent</span>', $devAgent->id()), $allHtml);
+        self::assertStringContainsString('<span title="usr_admin">admin</span>', $allHtml);
+        self::assertStringNotContainsString('<code>usr_admin</code>', $allHtml);
+        self::assertStringNotContainsString(sprintf('<code>%s</code>', $devAgent->id()), $allHtml);
+
+        // 2. Filtering by agent display label ("dev-agent") matches cleanly
+        $byAgentLabel = $this->get('/admin/audit?actor_id=dev-agent', $cookie);
+        self::assertSame(200, $byAgentLabel->getStatusCode());
+        $byAgentLabelHtml = (string) $byAgentLabel->getBody();
+        self::assertStringContainsString('corr-dev-agent-1', $byAgentLabelHtml);
+        self::assertStringNotContainsString('corr-dup-1', $byAgentLabelHtml);
+        self::assertStringNotContainsString('agent_token.create', $byAgentLabelHtml);
+
+        // 3. Filtering by human username ("admin") matches cleanly
+        $byHumanLabel = $this->get('/admin/audit?actor_id=admin', $cookie);
+        self::assertSame(200, $byHumanLabel->getStatusCode());
+        $byHumanLabelHtml = (string) $byHumanLabel->getBody();
+        self::assertStringContainsString('agent_token.create', $byHumanLabelHtml);
+        self::assertStringNotContainsString('corr-dev-agent-1', $byHumanLabelHtml);
+
+        // 4. Filtering by duplicate label ("shared-worker") matches both agent tokens
+        $byDupLabel = $this->get('/admin/audit?actor_id=shared-worker', $cookie);
+        self::assertSame(200, $byDupLabel->getStatusCode());
+        $byDupHtml = (string) $byDupLabel->getBody();
+        self::assertStringContainsString('corr-dup-1', $byDupHtml);
+        self::assertStringContainsString('corr-dup-2', $byDupHtml);
+        self::assertStringNotContainsString('corr-dev-agent-1', $byDupHtml);
+
+        // 5. Audit-only user (without user.read or agent_token.read) can still view resolved labels and filter by display label
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $userRepo = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+        self::assertInstanceOf(UserRepositoryInterface::class, $userRepo);
+
+        $now = new DateTimeImmutable('2026-11-25T08:00:00Z', new DateTimeZone('UTC'));
+        $roleRepo->save(new Role(id: 'role_auditor', name: 'auditor', label: 'Auditor', permissions: ['audit.read']));
+        $userRepo->save(new User(
+            id: 'usr_auditor',
+            username: 'auditor',
+            email: 'auditor@example.com',
+            active: true,
+            roleIds: ['role_auditor'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('auditor-password', PASSWORD_ARGON2ID),
+        ));
+
+        [$auditorCookie] = $this->login('auditor', 'auditor-password');
+        $auditorFilterResp = $this->get('/admin/audit?actor_id=dev-agent', $auditorCookie);
+        self::assertSame(200, $auditorFilterResp->getStatusCode());
+        $auditorHtml = (string) $auditorFilterResp->getBody();
+        self::assertStringContainsString('corr-dev-agent-1', $auditorHtml);
+        self::assertStringContainsString(sprintf('<span title="%s">dev-agent</span>', $devAgent->id()), $auditorHtml);
+        self::assertStringNotContainsString('corr-dup-1', $auditorHtml);
+
+        // 6. Partial-directory auditor (audit.read + user.read, WITHOUT agent_token.read) can still filter by agent display label
+        $roleRepo->save(new Role(id: 'role_partial_auditor', name: 'partial_auditor', label: 'Partial Auditor', permissions: ['audit.read', 'user.read']));
+        $userRepo->save(new User(
+            id: 'usr_partial_auditor',
+            username: 'partial_auditor',
+            email: 'partial.auditor@example.com',
+            active: true,
+            roleIds: ['role_partial_auditor'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('partial-auditor-password', PASSWORD_ARGON2ID),
+        ));
+
+        [$partialAuditorCookie] = $this->login('partial_auditor', 'partial-auditor-password');
+        $partialAuditorResp = $this->get('/admin/audit?actor_id=dev-agent', $partialAuditorCookie);
+        self::assertSame(200, $partialAuditorResp->getStatusCode());
+        $partialAuditorHtml = (string) $partialAuditorResp->getBody();
+        self::assertStringContainsString('corr-dev-agent-1', $partialAuditorHtml);
+        self::assertStringContainsString(sprintf('<span title="%s">dev-agent</span>', $devAgent->id()), $partialAuditorHtml);
+        self::assertStringNotContainsString('corr-dup-1', $partialAuditorHtml);
+    }
+
     private function seedUsersAndRoles(): void
     {
         $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);

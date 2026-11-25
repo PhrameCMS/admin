@@ -68,7 +68,7 @@
                                     <span class="badge badge-{{ item.state }}">{{ item.state }}</span>
                                 </td>
                                 <td>{{ item.updated_at }}</td>
-                                <td><code>{{ item.updated_by }}</code></td>
+                                <td><span title="{{ item.updated_by }}">{{ item.updated_by_label|default(item.updated_by) }}</span></td>
                                 <td>
                                     <div class="inline-actions">
                                         <a

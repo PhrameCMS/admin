@@ -13,6 +13,7 @@ use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Admin\Http\ActorLabelResolver;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -76,6 +77,7 @@ final class ContractBoundaryTest extends TestCase
             AdminMenuItem::class,
             FormFieldDescriptor::class,
             SchemaFormMapper::class,
+            ActorLabelResolver::class,
             AdminResponder::class,
             AdminSecurityHeadersMiddleware::class,
             AppearanceAdminController::class,

@@ -50,7 +50,7 @@
                         {% if actor is not null %}
                             <span class="admin-actor-meta">
                                 <span class="badge badge-actor-{{ actor.type }}">{{ actor.type|capitalize }}</span>
-                                <span>{{ actor.id }}</span>
+                                <span title="{{ actor.id }}">{{ actor.display_name|default(actor.id) }}</span>
                             </span>
                             <form method="post" action="/admin/logout">
                                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">

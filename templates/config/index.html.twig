@@ -208,7 +208,7 @@
                             <tr>
                                 <td><code>{{ snap.id }}</code></td>
                                 <td>{{ snap.created_at }}</td>
-                                <td><code>{{ snap.actor_id }}</code></td>
+                                <td><span title="{{ snap.actor_id }}">{{ snap.actor_display_name|default(snap.actor_id) }}</span></td>
                                 <td>{{ snap.reason }}</td>
                                 <td>{{ snap.config_count }}</td>
                                 <td><code title="{{ snap.hash }}">{{ snap.short_hash }}</code></td>

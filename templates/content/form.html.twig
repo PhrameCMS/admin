@@ -6,7 +6,11 @@
         <span>/</span>
         <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}">{{ bundle_title }}</a>
         <span>/</span>
-        <span>{{ mode == 'edit' and entity is not null ? entity.id : 'Create' }}</span>
+        {% if mode == 'edit' and entity is not null %}
+            <span title="{{ entity.id }}">{{ entity.title }}</span>
+        {% else %}
+            <span>Create</span>
+        {% endif %}
     </nav>
 
     {% if status_notice is not null %}

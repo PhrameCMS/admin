@@ -35,6 +35,7 @@ final readonly class ConfigAdminController
         private OperationBus $operationBus,
         private AdminResponder $responder,
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -423,10 +424,12 @@ final readonly class ConfigAdminController
                 }
 
                 $hash = is_string($rawSnapshot['hash'] ?? null) ? $rawSnapshot['hash'] : '';
+                $actorId = is_string($rawSnapshot['actor_id'] ?? null) ? $rawSnapshot['actor_id'] : '';
                 $snapshots[] = [
                     'id' => is_string($rawSnapshot['id'] ?? null) ? $rawSnapshot['id'] : '',
                     'created_at' => is_string($rawSnapshot['created_at'] ?? null) ? $rawSnapshot['created_at'] : '',
-                    'actor_id' => is_string($rawSnapshot['actor_id'] ?? null) ? $rawSnapshot['actor_id'] : '',
+                    'actor_id' => $actorId,
+                    'actor_display_name' => $this->resolveActorLabel($actorId),
                     'reason' => is_string($rawSnapshot['reason'] ?? null) ? $rawSnapshot['reason'] : '',
                     'hash' => $hash,
                     'short_hash' => substr($hash, 0, 12),
@@ -575,5 +578,12 @@ final readonly class ConfigAdminController
         }
 
         return self::STATUS_NOTICES[$status] ?? null;
+    }
+
+    private function resolveActorLabel(string $actorId): string
+    {
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolve($actorId)
+            : $actorId;
     }
 }

@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Http;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
@@ -38,6 +39,7 @@ final readonly class AuditAdminController
     public function __construct(
         private OperationBus $operationBus,
         private AdminResponder $responder,
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -46,17 +48,42 @@ final readonly class AuditAdminController
         $query = $request->getQueryParams();
 
         $actorType = self::normalizeEnumQuery($query['actor_type'] ?? null, self::ALLOWED_ACTOR_TYPES);
-        $actorId = self::stringQuery($query, 'actor_id');
+        $actorFilter = self::stringQuery($query, 'actor_id');
         $operation = self::stringQuery($query, 'operation');
         $outcome = self::normalizeEnumQuery($query['outcome'] ?? null, self::ALLOWED_OUTCOMES);
         $limit = self::normalizeLimit($query['limit'] ?? null);
 
-        $needsClientFilter = $actorType !== '' || $outcome !== '';
+        $knownActors = $this->loadKnownActors($context);
+
+        $queryActorId = null;
+        /** @var list<string>|null $filterActorIds */
+        $filterActorIds = null;
+        $fallbackDisplayLabel = null;
+
+        if ($actorFilter !== '') {
+            if (isset($knownActors['known_ids'][$actorFilter])) {
+                $queryActorId = $actorFilter;
+            } else {
+                $matchedIds = $knownActors['label_to_ids'][strtolower($actorFilter)] ?? [];
+                if (count($matchedIds) === 1) {
+                    $queryActorId = $matchedIds[0];
+                } elseif (count($matchedIds) > 1) {
+                    $filterActorIds = $matchedIds;
+                } else {
+                    $queryActorId = $actorFilter;
+                    if (!$knownActors['has_directory'] && strlen($actorFilter) <= 191) {
+                        $fallbackDisplayLabel = strtolower($actorFilter);
+                    }
+                }
+            }
+        }
+
+        $needsClientFilter = $actorType !== '' || $outcome !== '' || $filterActorIds !== null;
         $input = [
             'limit' => $needsClientFilter ? self::MAX_LIMIT : $limit,
         ];
-        if ($actorId !== '') {
-            $input['actor_id'] = $actorId;
+        if ($queryActorId !== null) {
+            $input['actor_id'] = $queryActorId;
         }
         if ($operation !== '') {
             $input['operation'] = $operation;
@@ -74,12 +101,36 @@ final readonly class AuditAdminController
             ));
 
             $rawRecords = is_array($result->data['records'] ?? null) ? $result->data['records'] : [];
+
+            if ($rawRecords === [] && $fallbackDisplayLabel !== null) {
+                $fallbackInput = ['limit' => self::MAX_LIMIT];
+                if ($operation !== '') {
+                    $fallbackInput['operation'] = $operation;
+                }
+                $fallbackResult = $this->operationBus->execute(new OperationRequest(
+                    operation: 'audit.list',
+                    input: $fallbackInput,
+                    context: $context,
+                ));
+                $rawRecords = is_array($fallbackResult->data['records'] ?? null) ? $fallbackResult->data['records'] : [];
+            } else {
+                $fallbackDisplayLabel = null;
+            }
+
             foreach ($rawRecords as $rawRecord) {
                 if (!is_array($rawRecord)) {
                     continue;
                 }
 
-                $entry = self::normalizeAuditRecord($rawRecord);
+                $entry = $this->normalizeAuditRecord($rawRecord);
+
+                if ($filterActorIds !== null && !in_array($entry['actor_id'], $filterActorIds, true)) {
+                    continue;
+                }
+
+                if ($fallbackDisplayLabel !== null && strtolower($entry['actor_display_name']) !== $fallbackDisplayLabel) {
+                    continue;
+                }
 
                 if ($actorType !== '' && $entry['actor_type'] !== $actorType) {
                     continue;
@@ -127,7 +178,7 @@ final readonly class AuditAdminController
             }
         }
 
-        $hasActiveFilters = $actorType !== '' || $actorId !== '' || $operation !== '' || $outcome !== '' || $limit !== self::DEFAULT_LIMIT;
+        $hasActiveFilters = $actorType !== '' || $actorFilter !== '' || $operation !== '' || $outcome !== '' || $limit !== self::DEFAULT_LIMIT;
 
         return $this->responder->renderPage(
             request: $request,
@@ -137,11 +188,12 @@ final readonly class AuditAdminController
                 'form_errors' => $formErrors,
                 'filters' => [
                     'actor_type' => $actorType,
-                    'actor_id' => $actorId,
+                    'actor_id' => $actorFilter,
                     'operation' => $operation,
                     'outcome' => $outcome,
                     'limit' => $limit,
                 ],
+                'actor_options' => $knownActors['options'],
                 'has_active_filters' => $hasActiveFilters,
                 'records' => $records,
                 'record_count' => count($records),
@@ -160,9 +212,11 @@ final readonly class AuditAdminController
      *     id: string,
      *     occurred_at: string,
      *     actor_id: string,
+     *     actor_display_name: string,
      *     actor_type: string,
      *     actor_label: string,
      *     on_behalf_of: ?string,
+     *     on_behalf_of_label: ?string,
      *     session_id: ?string,
      *     operation: string,
      *     target: ?string,
@@ -177,7 +231,7 @@ final readonly class AuditAdminController
      *     replayed: bool,
      * }
      */
-    private static function normalizeAuditRecord(array $rawRecord): array
+    private function normalizeAuditRecord(array $rawRecord): array
     {
         $metadata = is_array($rawRecord['metadata'] ?? null) ? $rawRecord['metadata'] : [];
         $stage = is_string($metadata['stage'] ?? null) && $metadata['stage'] !== '' ? $metadata['stage'] : null;
@@ -185,7 +239,11 @@ final readonly class AuditAdminController
         $error = is_string($metadata['error'] ?? null) && $metadata['error'] !== '' ? $metadata['error'] : null;
         $replayed = (bool) ($metadata['replayed'] ?? false);
 
+        $actorId = is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '';
         $actorType = is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '';
+        $onBehalfOf = is_string($rawRecord['on_behalf_of'] ?? null) && $rawRecord['on_behalf_of'] !== ''
+            ? $rawRecord['on_behalf_of']
+            : null;
         $success = (bool) ($rawRecord['success'] ?? false);
 
         $isRbacDenial = !$success && (
@@ -196,7 +254,8 @@ final readonly class AuditAdminController
         return [
             'id' => is_string($rawRecord['id'] ?? null) ? $rawRecord['id'] : '',
             'occurred_at' => is_string($rawRecord['occurred_at'] ?? null) ? $rawRecord['occurred_at'] : '',
-            'actor_id' => is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '',
+            'actor_id' => $actorId,
+            'actor_display_name' => $this->resolveActorLabel($actorId, $actorType),
             'actor_type' => $actorType,
             'actor_label' => match ($actorType) {
                 ActorType::Agent->value => 'AI Agent',
@@ -204,8 +263,9 @@ final readonly class AuditAdminController
                 ActorType::System->value => 'System',
                 default => ucfirst($actorType !== '' ? $actorType : 'Unknown'),
             },
-            'on_behalf_of' => is_string($rawRecord['on_behalf_of'] ?? null) && $rawRecord['on_behalf_of'] !== ''
-                ? $rawRecord['on_behalf_of']
+            'on_behalf_of' => $onBehalfOf,
+            'on_behalf_of_label' => $onBehalfOf !== null
+                ? $this->resolveActorLabel($onBehalfOf, ActorType::Human->value)
                 : null,
             'session_id' => is_string($rawRecord['session_id'] ?? null) && $rawRecord['session_id'] !== ''
                 ? $rawRecord['session_id']
@@ -224,6 +284,124 @@ final readonly class AuditAdminController
             'required_permissions' => $error !== null ? self::extractPermissionList($error, 'Required permissions:') : [],
             'replayed' => $replayed,
         ];
+    }
+
+    /**
+     * Loads known users and AI agent tokens via OperationBus (strictly respecting RBAC)
+     * to populate the native HTML `<datalist>` filter and warm the per-request label cache.
+     *
+     * @return array{
+     *     options: list<array{value: string, label: string}>,
+     *     known_ids: array<string, true>,
+     *     label_to_ids: array<string, list<string>>,
+     *     has_directory: bool,
+     * }
+     */
+    private function loadKnownActors(ExecutionContext $context): array
+    {
+        /** @var list<array{id: string, display: string, kind: string}> $entries */
+        $entries = [];
+        $preloadLabels = [];
+        $hasUsersDirectory = false;
+        $hasTokensDirectory = false;
+
+        try {
+            $usersResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.list',
+                input: ['limit' => self::MAX_LIMIT],
+                context: $context,
+            ));
+            $hasUsersDirectory = true;
+            $rawUsers = is_array($usersResult->data['users'] ?? null) ? $usersResult->data['users'] : [];
+            foreach ($rawUsers as $rawUser) {
+                if (!is_array($rawUser)) {
+                    continue;
+                }
+
+                $id = is_string($rawUser['id'] ?? null) ? trim($rawUser['id']) : '';
+                if ($id === '') {
+                    continue;
+                }
+
+                $username = is_string($rawUser['username'] ?? null) ? trim($rawUser['username']) : '';
+                $display = $username !== '' ? $username : $id;
+                $preloadLabels[$id] = $display;
+                $entries[] = ['id' => $id, 'display' => $display, 'kind' => 'Human'];
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            // Gracefully skip user directory if actor lacks user.read.
+        }
+
+        try {
+            $tokensResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'agent_token.list',
+                input: ['limit' => self::MAX_LIMIT],
+                context: $context,
+            ));
+            $hasTokensDirectory = true;
+            $rawTokens = is_array($tokensResult->data['tokens'] ?? null) ? $tokensResult->data['tokens'] : [];
+            foreach ($rawTokens as $rawToken) {
+                if (!is_array($rawToken)) {
+                    continue;
+                }
+
+                $id = is_string($rawToken['id'] ?? null) ? trim($rawToken['id']) : '';
+                if ($id === '') {
+                    continue;
+                }
+
+                $name = is_string($rawToken['name'] ?? null) ? trim($rawToken['name']) : '';
+                $display = $name !== '' ? $name : $id;
+                $preloadLabels[$id] = $display;
+                $entries[] = ['id' => $id, 'display' => $display, 'kind' => 'AI Agent'];
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            // Gracefully skip agent token directory if actor lacks agent_token.read.
+        }
+
+        if ($preloadLabels !== []) {
+            $this->actorLabelResolver?->preload($preloadLabels);
+        }
+
+        $knownIds = ['system' => true];
+        /** @var array<string, list<string>> $labelToIds */
+        $labelToIds = [];
+        foreach ($entries as $entry) {
+            $knownIds[$entry['id']] = true;
+            $lowerLabel = strtolower($entry['display']);
+            $labelToIds[$lowerLabel] ??= [];
+            if (!in_array($entry['id'], $labelToIds[$lowerLabel], true)) {
+                $labelToIds[$lowerLabel][] = $entry['id'];
+            }
+        }
+
+        $options = [];
+        foreach ($entries as $entry) {
+            $lowerLabel = strtolower($entry['display']);
+            $isUniqueLabel = count($labelToIds[$lowerLabel] ?? []) === 1;
+            $options[] = [
+                'value' => $isUniqueLabel ? $entry['display'] : $entry['id'],
+                'label' => sprintf('%s (%s — %s)', $entry['display'], $entry['kind'], $entry['id']),
+            ];
+        }
+        $options[] = [
+            'value' => ActorType::System->value,
+            'label' => 'system (System)',
+        ];
+
+        return [
+            'options' => $options,
+            'known_ids' => $knownIds,
+            'label_to_ids' => $labelToIds,
+            'has_directory' => $hasUsersDirectory && $hasTokensDirectory,
+        ];
+    }
+
+    private function resolveActorLabel(string $actorId, ?string $actorType = null): string
+    {
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolve($actorId, $actorType)
+            : $actorId;
     }
 
     /**

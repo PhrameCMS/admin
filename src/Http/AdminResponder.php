@@ -10,6 +10,7 @@ use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\DisplayableInterface;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Model\UserSession;
@@ -34,6 +35,7 @@ final readonly class AdminResponder
         ?AdminThemeInterface $theme = null,
         string $brandName = self::DEFAULT_BRAND_NAME,
         private ?AdminSettingsResolver $settingsResolver = null,
+        private ?ActorLabelResolver $actorLabelResolver = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);
@@ -84,6 +86,7 @@ final readonly class AdminResponder
             'actor' => $actor !== null ? [
                 'id' => $actor->id(),
                 'type' => $actor->type()->value,
+                'display_name' => $this->resolveActorDisplayName($actor),
             ] : null,
             'nav_groups' => $actor !== null ? $this->menuBuilder->buildForActor($actor, $currentPath) : [],
         ];
@@ -149,5 +152,21 @@ final readonly class AdminResponder
             'scripts' => $theme->scripts(),
             'variables' => $theme->variables(),
         ];
+    }
+
+    private function resolveActorDisplayName(ActorInterface $actor): string
+    {
+        if ($this->actorLabelResolver !== null) {
+            return $this->actorLabelResolver->resolveActor($actor);
+        }
+
+        if ($actor instanceof DisplayableInterface) {
+            $label = trim($actor->displayLabel());
+            if ($label !== '') {
+                return $label;
+            }
+        }
+
+        return $actor->id();
     }
 }

@@ -50,15 +50,21 @@
                 </div>
 
                 <div class="form-field">
-                    <label class="form-label" for="audit_actor_id">Actor ID</label>
+                    <label class="form-label" for="audit_actor_id">Actor</label>
                     <input
                         class="form-input"
                         id="audit_actor_id"
                         type="text"
                         name="actor_id"
+                        list="audit-actors-list"
                         value="{{ filters.actor_id }}"
-                        placeholder="e.g. usr_... or tok_..."
+                        placeholder="Username, agent name, or ID"
                     >
+                    <datalist id="audit-actors-list">
+                        {% for option in actor_options %}
+                            <option value="{{ option.value }}">{{ option.label }}</option>
+                        {% endfor %}
+                    </datalist>
                 </div>
 
                 <div class="form-field">
@@ -134,11 +140,11 @@
                                 <td>
                                     <div class="badge-list">
                                         <span class="badge badge-actor-{{ record.actor_type }}">{{ record.actor_label }}</span>
-                                        <code>{{ record.actor_id }}</code>
+                                        <span title="{{ record.actor_id }}">{{ record.actor_display_name|default(record.actor_id) }}</span>
                                     </div>
                                     {% if record.on_behalf_of is not null %}
                                         <div class="audit-submeta">
-                                            On behalf of: <code>{{ record.on_behalf_of }}</code>
+                                            On behalf of: <span title="{{ record.on_behalf_of }}">{{ record.on_behalf_of_label|default(record.on_behalf_of) }}</span>
                                         </div>
                                     {% endif %}
                                 </td>

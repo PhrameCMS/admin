@@ -29,10 +29,12 @@ use PhrameCms\Entity\Schema\FieldInstanceDefinition;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\AgentToken;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\AuthenticatedActor;
@@ -684,6 +686,61 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         } catch (AdminException $exception) {
             self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
         }
+    }
+
+    public function testConfigSnapshotsDisplayResolvedHumanAndAgentLabels(): void
+    {
+        $now = new DateTimeImmutable('2026-11-25T10:00:00Z', new DateTimeZone('UTC'));
+        $tokenRepo = $this->kernel->container()->get(AgentTokenRepositoryInterface::class);
+        self::assertInstanceOf(AgentTokenRepositoryInterface::class, $tokenRepo);
+
+        $tokenRepo->save(new AgentToken(
+            id: 'tok_config_bot',
+            name: 'config-sync-bot',
+            tokenPrefix: 'phm_agent_cfgs',
+            scopes: ['config.read', 'config.write', 'config.import'],
+            onBehalfOf: 'user_admin',
+            expiresAt: null,
+            revokedAt: null,
+            lastUsedAt: null,
+            createdAt: $now,
+            tokenHash: hash('sha256', 'phm_agent_config_bot_dummy_secret'),
+        ));
+
+        // Mutation 1 by human admin -> creates snapshot attributed to user_admin
+        $this->setConfig('site.settings', ['name' => 'Initial Site'], 'Initial setup');
+        $this->setConfig('site.settings', ['name' => 'Human Updated Site'], 'Human snapshot');
+
+        // Mutation 2 by AI agent token -> creates snapshot attributed to tok_config_bot
+        $agentCtx = new ExecutionContext(
+            actor: new AuthenticatedActor(
+                id: 'tok_config_bot',
+                type: ActorType::Agent,
+                scopes: ['config.write'],
+                onBehalfOf: 'user_admin',
+                displayName: 'config-sync-bot',
+            ),
+            correlationId: 'agent-config-1',
+        );
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'config.set',
+            input: [
+                'name' => 'site.settings',
+                'data' => ['name' => 'Agent Updated Site'],
+                'reason' => 'Agent snapshot',
+            ],
+            context: $agentCtx,
+        ));
+
+        [$cookie] = $this->login('admin', 'admin-password');
+        $resp = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $resp->getStatusCode());
+        $html = (string) $resp->getBody();
+
+        self::assertStringContainsString('<span title="user_admin">admin</span>', $html);
+        self::assertStringContainsString('<span title="tok_config_bot">config-sync-bot</span>', $html);
+        self::assertStringNotContainsString('<td><code>user_admin</code></td>', $html);
+        self::assertStringNotContainsString('<td><code>tok_config_bot</code></td>', $html);
     }
 
     private function bootKernelWithSyncStorage(?InMemoryConfigStorage $syncStorage): void
