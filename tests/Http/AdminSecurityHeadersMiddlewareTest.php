@@ -83,6 +83,25 @@ final class AdminSecurityHeadersMiddlewareTest extends TestCase
         self::assertSame('DENY', $notFound->getHeaderLine('X-Frame-Options'));
     }
 
+    public function testPreservesStricterNoReferrerPolicyWhenSetByHandler(): void
+    {
+        $middleware = new AdminSecurityHeadersMiddleware();
+
+        $strictResponse = $middleware->process(
+            new ServerRequest('GET', '/admin/login/one-time/secret-token'),
+            $this->stubHandler(new Response(200, ['Referrer-Policy' => 'no-referrer'], '<h1>Confirm</h1>')),
+        );
+        self::assertSame('no-referrer', $strictResponse->getHeaderLine('Referrer-Policy'));
+        self::assertSame('no-store', $strictResponse->getHeaderLine('Cache-Control'));
+
+        // Weaker policies are still normalized back to same-origin.
+        $weakerResponse = $middleware->process(
+            new ServerRequest('GET', '/admin/login'),
+            $this->stubHandler(new Response(200, ['Referrer-Policy' => 'unsafe-url'], '<h1>Login</h1>')),
+        );
+        self::assertSame('same-origin', $weakerResponse->getHeaderLine('Referrer-Policy'));
+    }
+
     public function testDoesNotModifyNonAdminRoutesOrPrefixCollisions(): void
     {
         $middleware = new AdminSecurityHeadersMiddleware();

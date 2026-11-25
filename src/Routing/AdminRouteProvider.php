@@ -57,6 +57,22 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
         ));
 
         $routes->add(new Route(
+            name: 'admin.login.one_time.form',
+            methods: ['GET'],
+            path: '/admin/login/one-time/{token}',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->oneTimeLoginForm($request),
+            meta: ['public' => true],
+        ));
+
+        $routes->add(new Route(
+            name: 'admin.login.one_time.submit',
+            methods: ['POST'],
+            path: '/admin/login/one-time',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->oneTimeLoginSubmit($request),
+            meta: ['public' => true],
+        ));
+
+        $routes->add(new Route(
             name: 'admin.logout',
             methods: ['POST'],
             path: '/admin/logout',

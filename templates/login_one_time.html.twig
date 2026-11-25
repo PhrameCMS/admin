@@ -1,0 +1,53 @@
+{% set theme_brand_name = theme is defined and theme.brand_name is defined and theme.brand_name != '' ? theme.brand_name : 'PhrameCMS' %}
+{% set theme_stylesheets = theme is defined and theme.stylesheets is defined ? theme.stylesheets : ['/admin/assets/admin.css'] %}
+{% set theme_scripts = theme is defined and theme.scripts is defined ? theme.scripts : ['/admin/assets/admin.js'] %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{{ page_title }} — {{ theme_brand_name }} Admin{% endblock %}</title>
+    {% for stylesheet in theme_stylesheets %}
+        <link rel="stylesheet" href="{{ stylesheet }}">
+    {% endfor %}
+    {% block head_extra %}{% endblock %}
+    {% for script in theme_scripts %}
+        <script src="{{ script }}" defer></script>
+    {% endfor %}
+</head>
+<body>
+    <main class="auth-page">
+        <section class="card auth-card" aria-labelledby="one-time-login-heading">
+            <div class="auth-header">
+                <h1 id="one-time-login-heading" class="auth-title">{{ theme_brand_name }} Admin</h1>
+                <p class="auth-subtitle">One-time sign-in link</p>
+            </div>
+
+            {% if valid %}
+                <p>This is a single-use login link for <strong>{{ username }}</strong>.</p>
+                {% if expires_at is not null %}
+                    <p class="muted">Expires at {{ expires_at }}.</p>
+                {% endif %}
+
+                <form class="form-stack" method="post" action="{{ submit_path }}">
+                    <input type="hidden" name="token" value="{{ token }}">
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Log in as {{ username }}</button>
+                        <a class="btn btn-secondary" href="{{ login_path }}">Back to Sign In</a>
+                    </div>
+                </form>
+            {% else %}
+                {% if error is not null %}
+                    <div class="alert alert-error" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <div class="form-actions">
+                    <a class="btn btn-primary" href="{{ login_path }}">Back to Sign In</a>
+                </div>
+            {% endif %}
+        </section>
+    </main>
+    {% block scripts_extra %}{% endblock %}
+</body>
+</html>

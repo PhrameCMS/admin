@@ -53,11 +53,15 @@ final readonly class AdminSecurityHeadersMiddleware implements MiddlewareInterfa
             return $response;
         }
 
+        $referrerPolicy = strtolower(trim($response->getHeaderLine('Referrer-Policy'))) === 'no-referrer'
+            ? 'no-referrer'
+            : self::REFERRER_POLICY;
+
         $response = $response
             ->withHeader('Content-Security-Policy', self::CONTENT_SECURITY_POLICY)
             ->withHeader('X-Frame-Options', self::X_FRAME_OPTIONS)
             ->withHeader('X-Content-Type-Options', self::X_CONTENT_TYPE_OPTIONS)
-            ->withHeader('Referrer-Policy', self::REFERRER_POLICY);
+            ->withHeader('Referrer-Policy', $referrerPolicy);
 
         if ($this->isAssetPath($path) && $response->getStatusCode() >= 200 && $response->getStatusCode() < 400) {
             if (!$response->hasHeader('Cache-Control')) {

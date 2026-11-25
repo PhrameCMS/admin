@@ -51,6 +51,7 @@ use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
+use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionAuthMiddleware;
@@ -317,6 +318,10 @@ final readonly class AdminModule implements ModuleInterface
                 cookieName: SessionCookie::DEFAULT_NAME,
                 cookiePath: AuthController::DEFAULT_COOKIE_PATH,
                 secureCookie: $secureCookie,
+                oneTimeLoginManager: $container->has(OneTimeLoginManagerInterface::class)
+                    ? self::resolveTyped($container, OneTimeLoginManagerInterface::class)
+                    : null,
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
 

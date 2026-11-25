@@ -164,7 +164,7 @@ final class TwigTemplateRendererTest extends TestCase
         $templatesDir = dirname(__DIR__, 2) . '/templates';
         $files = glob($templatesDir . '/*.html.twig');
         self::assertIsArray($files);
-        self::assertCount(4, $files);
+        self::assertCount(5, $files);
 
         foreach ($files as $file) {
             $source = file_get_contents($file);
@@ -187,6 +187,19 @@ final class TwigTemplateRendererTest extends TestCase
         self::assertStringContainsString('name="_csrf"', $loginHtml);
         self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $loginHtml);
         self::assertStringNotContainsString('<script>alert(1)</script>', $loginHtml);
+
+        $oneTimeHtml = $renderer->render('login_one_time.html.twig', [
+            'page_title' => 'One-time sign in',
+            'valid' => true,
+            'error' => null,
+            'token' => 'tok123',
+            'username' => '<script>alert(1)</script>',
+            'expires_at' => '2026-11-25T12:15:00+00:00',
+            'login_path' => '/admin/login',
+            'submit_path' => '/admin/login/one-time',
+        ]);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $oneTimeHtml);
+        self::assertStringNotContainsString('<script>alert(1)</script>', $oneTimeHtml);
 
         $errorHtml = $renderer->render('error.html.twig', [
             'page_title' => 'Forbidden',
