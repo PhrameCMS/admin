@@ -770,6 +770,295 @@ final class SchemaFormMapperTest extends TestCase
         ], $manualPayload);
     }
 
+    public function testCoerceFullUpdateSubmissionRejectsClearedRequiredFieldsAndAllowsClearedOptionals(): void
+    {
+        $widget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'color';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                    return FieldCoercionResult::empty();
+                }
+
+                if (!is_string($rawValue) || preg_match('/\A#[0-9a-fA-F]{6}\z/', trim($rawValue)) !== 1) {
+                    return FieldCoercionResult::errors([
+                        new ValidationError($path, 'Must be a 6-digit hex color.', 'pattern'),
+                    ]);
+                }
+
+                return FieldCoercionResult::value(strtolower(trim($rawValue)));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? strtolower($value) : '';
+            }
+        };
+
+        $mapper = new SchemaFormMapper([$widget]);
+
+        $descriptors = [
+            new FormFieldDescriptor('req_string', 'Req String', 'string', 'text', required: true),
+            new FormFieldDescriptor('req_text', 'Req Text', 'text', 'textarea', required: true),
+            new FormFieldDescriptor('req_slug', 'Req Slug', 'slug', 'text', required: true),
+            new FormFieldDescriptor('req_ref', 'Req Ref', 'entity_reference', 'text', required: true),
+            new FormFieldDescriptor('req_int', 'Req Int', 'integer', 'number', required: true),
+            new FormFieldDescriptor('req_float', 'Req Float', 'float', 'number', required: true),
+            new FormFieldDescriptor('req_datetime', 'Req Datetime', 'datetime', 'datetime-local', required: true),
+            new FormFieldDescriptor('req_json', 'Req Json', 'json', 'json', required: true),
+            new FormFieldDescriptor('req_custom', 'Req Custom', 'badge_code', 'text', required: true, schemaType: 'string'),
+            new FormFieldDescriptor('req_widget', 'Req Widget', 'color', 'color', required: true),
+            new FormFieldDescriptor('req_tags', 'Req Tags', 'string', 'text', required: true, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('req_multi_widget', 'Req Multi Widget', 'color', 'color', required: true, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('opt_string', 'Opt String', 'string', 'text', required: false),
+            new FormFieldDescriptor('opt_widget', 'Opt Widget', 'color', 'color', required: false),
+            new FormFieldDescriptor('opt_tags', 'Opt Tags', 'string', 'text', required: false, multiple: true, cardinality: -1),
+        ];
+
+        // Blank ('') / empty / absent submission rejects all 12 required non-boolean fields
+        try {
+            $mapper->coerceFullUpdateSubmission($descriptors, [
+                'req_string' => '',
+                'req_text' => '',
+                'req_slug' => '',
+                'req_ref' => '',
+                'req_int' => '',
+                'req_float' => '',
+                'req_datetime' => '',
+                'req_json' => '',
+                'req_custom' => '',
+                'req_widget' => '',
+                // req_tags intentionally absent (e.g. all repeater rows removed)
+                'req_multi_widget' => ['', '   '],
+                'opt_string' => '',
+                'opt_widget' => '',
+                'opt_tags' => [],
+            ]);
+            self::fail('Expected ValidationException for cleared required fields.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+
+            foreach ([
+                '/req_string',
+                '/req_text',
+                '/req_slug',
+                '/req_ref',
+                '/req_int',
+                '/req_float',
+                '/req_datetime',
+                '/req_json',
+                '/req_custom',
+                '/req_widget',
+                '/req_tags',
+                '/req_multi_widget',
+            ] as $expectedPath) {
+                self::assertArrayHasKey($expectedPath, $errorsByPath);
+                self::assertSame(['Field "' . substr($expectedPath, 1) . '" is required.'], $errorsByPath[$expectedPath]);
+            }
+
+            foreach ($exception->errors() as $error) {
+                self::assertSame('required', $error->keyword);
+            }
+
+            self::assertArrayNotHasKey('/opt_string', $errorsByPath);
+            self::assertArrayNotHasKey('/opt_widget', $errorsByPath);
+            self::assertArrayNotHasKey('/opt_tags', $errorsByPath);
+            self::assertCount(12, $exception->errors());
+        }
+
+        // Whitespace-only ('   ') on non-string/non-text scalars and empty string on multi-value must also fail
+        try {
+            $mapper->coerceFullUpdateSubmission($descriptors, [
+                'req_string' => '   ',
+                'req_text' => '   ',
+                'req_slug' => '   ',
+                'req_ref' => '   ',
+                'req_int' => '   ',
+                'req_float' => '   ',
+                'req_datetime' => '   ',
+                'req_json' => '   ',
+                'req_custom' => '   ',
+                'req_widget' => '   ',
+                'req_tags' => '',
+                'req_multi_widget' => [],
+            ]);
+            self::fail('Expected ValidationException for whitespace-cleared non-string/text required fields.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertArrayNotHasKey('/req_string', $errorsByPath);
+            self::assertArrayNotHasKey('/req_text', $errorsByPath);
+
+            foreach ([
+                '/req_slug',
+                '/req_ref',
+                '/req_int',
+                '/req_float',
+                '/req_datetime',
+                '/req_json',
+                '/req_custom',
+                '/req_widget',
+                '/req_tags',
+                '/req_multi_widget',
+            ] as $expectedPath) {
+                self::assertArrayHasKey($expectedPath, $errorsByPath);
+            }
+            self::assertCount(10, $exception->errors());
+        }
+
+        // Valid required fields + cleared optional fields -> optional fields set to null cleanly
+        $validPayload = $mapper->coerceFullUpdateSubmission($descriptors, [
+            'req_string' => 'Title',
+            'req_text' => 'Body',
+            'req_slug' => 'title',
+            'req_ref' => 'ent_123',
+            'req_int' => '7',
+            'req_float' => '1.5',
+            'req_datetime' => '2026-11-26T10:00',
+            'req_json' => '{"k":"v"}',
+            'req_custom' => 'GOLD',
+            'req_widget' => '#AABBCC',
+            'req_tags' => ['cms'],
+            'req_multi_widget' => ['#112233'],
+            'opt_string' => '',
+            'opt_widget' => '   ',
+            'opt_tags' => ['', '  '],
+        ]);
+
+        self::assertSame('Title', $validPayload['req_string']);
+        self::assertSame('Body', $validPayload['req_text']);
+        self::assertSame('title', $validPayload['req_slug']);
+        self::assertSame('ent_123', $validPayload['req_ref']);
+        self::assertSame(7, $validPayload['req_int']);
+        self::assertSame(1.5, $validPayload['req_float']);
+        self::assertSame('2026-11-26T10:00:00Z', $validPayload['req_datetime']);
+        self::assertSame(['k' => 'v'], $validPayload['req_json']);
+        self::assertSame('GOLD', $validPayload['req_custom']);
+        self::assertSame('#aabbcc', $validPayload['req_widget']);
+        self::assertSame(['cms'], $validPayload['req_tags']);
+        self::assertSame(['#112233'], $validPayload['req_multi_widget']);
+        self::assertNull($validPayload['opt_string']);
+        self::assertNull($validPayload['opt_widget']);
+        self::assertNull($validPayload['opt_tags']);
+    }
+
+    public function testCoerceFullUpdateSubmissionPreservesWhitespaceStringTextRequiredBooleanAndCombinesErrors(): void
+    {
+        $widget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'color';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                    return FieldCoercionResult::empty();
+                }
+
+                if ($rawValue === '#112233') {
+                    return FieldCoercionResult::value('#112233');
+                }
+
+                return FieldCoercionResult::errors([
+                    new ValidationError($path, 'Invalid color format.', 'pattern'),
+                ]);
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? $value : '';
+            }
+        };
+
+        $mapper = new SchemaFormMapper([$widget]);
+
+        $descriptors = [
+            new FormFieldDescriptor('req_title', 'Title', 'string', 'text', required: true),
+            new FormFieldDescriptor('req_body', 'Body', 'text', 'textarea', required: true),
+            new FormFieldDescriptor('req_bool', 'Consent', 'boolean', 'checkbox', required: true),
+            new FormFieldDescriptor('req_bool_empty_str', 'Consent Empty Str', 'boolean', 'checkbox', required: true),
+            new FormFieldDescriptor('req_custom_bool', 'Custom Consent', 'consent_flag', 'checkbox', required: true, schemaType: 'boolean'),
+            new FormFieldDescriptor('req_color', 'Color', 'color', 'color', required: true),
+            new FormFieldDescriptor('req_scores', 'Scores', 'integer', 'number', required: true, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('req_tags', 'Tags', 'string', 'text', required: true, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('req_slug', 'Slug', 'slug', 'text', required: true),
+        ];
+
+        // 1. Whitespace-only string/text + '0'/''/absent required booleans succeed
+        $whitespacePayload = $mapper->coerceFullUpdateSubmission($descriptors, [
+            'req_title' => '   ',
+            'req_body' => '   ',
+            'req_bool' => '0',
+            'req_bool_empty_str' => '',
+            // req_custom_bool absent -> false
+            'req_color' => '#112233',
+            'req_scores' => ['10'],
+            'req_tags' => ['alpha'],
+            'req_slug' => 'ok-slug',
+        ]);
+
+        self::assertSame([
+            'req_title' => '   ',
+            'req_body' => '   ',
+            'req_bool' => false,
+            'req_bool_empty_str' => false,
+            'req_custom_bool' => false,
+            'req_color' => '#112233',
+            'req_scores' => [10],
+            'req_tags' => ['alpha'],
+            'req_slug' => 'ok-slug',
+        ], $whitespacePayload);
+
+        // 2. Combines coercion errors (widget + multi-value item) with cleared-required errors (even when $errorCountBefore > 0),
+        //    and does NOT emit duplicate /req_scores required error when item coercion already failed.
+        try {
+            $mapper->coerceFullUpdateSubmission($descriptors, [
+                'req_title' => 'Valid',
+                'req_body' => 'Valid',
+                'req_bool' => '1',
+                'req_bool_empty_str' => '1',
+                'req_color' => 'bad-color',
+                'req_scores' => ['bad-int', ''],
+                'req_tags' => [],
+                'req_slug' => '',
+            ]);
+            self::fail('Expected ValidationException combining coercion and required errors.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+
+            self::assertSame(['Invalid color format.'], $errorsByPath['/req_color']);
+            self::assertArrayHasKey('/req_scores/0', $errorsByPath);
+            self::assertArrayNotHasKey('/req_scores', $errorsByPath);
+            self::assertSame(['Field "req_tags" is required.'], $errorsByPath['/req_tags']);
+            self::assertSame(['Field "req_slug" is required.'], $errorsByPath['/req_slug']);
+            self::assertCount(4, $exception->errors());
+        }
+    }
+
     /**
      * @return array{0: array<string, mixed>, 1: list<FieldInstanceDefinition>, 2: list<FieldStorageDefinition>}
      */

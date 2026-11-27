@@ -145,6 +145,52 @@ final readonly class SchemaFormMapper
         array $submitted,
         bool $includeNullForEmptyOptional = false,
     ): array {
+        return $this->doCoerceSubmission(
+            descriptors: $descriptors,
+            submitted: $submitted,
+            includeNullForEmptyOptional: $includeNullForEmptyOptional,
+            rejectEmptyRequired: false,
+        );
+    }
+
+    /**
+     * Coerce a full-form HTML update submission into a typed patch payload,
+     * setting cleared optional fields to null and rejecting cleared/empty
+     * required non-boolean fields.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     * @param array<string, mixed> $submitted
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    public function coerceFullUpdateSubmission(
+        array $descriptors,
+        array $submitted,
+    ): array {
+        return $this->doCoerceSubmission(
+            descriptors: $descriptors,
+            submitted: $submitted,
+            includeNullForEmptyOptional: true,
+            rejectEmptyRequired: true,
+        );
+    }
+
+    /**
+     * @param list<FormFieldDescriptor> $descriptors
+     * @param array<string, mixed> $submitted
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    private function doCoerceSubmission(
+        array $descriptors,
+        array $submitted,
+        bool $includeNullForEmptyOptional,
+        bool $rejectEmptyRequired,
+    ): array {
         $payload = [];
         $errors = [];
 
@@ -155,12 +201,17 @@ final readonly class SchemaFormMapper
             $widget = $this->resolveWidget($descriptor->fieldType);
 
             if ($descriptor->multiple) {
+                $errorCountBefore = count($errors);
                 $coercedList = $this->coerceMultiple($descriptor, $hasInput, $rawValue, $widget, $errors);
 
                 if ($coercedList === null) {
-                    if (!$descriptor->required && $includeNullForEmptyOptional) {
-                        $payload[$name] = null;
-                    }
+                    self::handleEmptyField(
+                        descriptor: $descriptor,
+                        includeNullForEmptyOptional: $includeNullForEmptyOptional,
+                        rejectEmptyRequired: $rejectEmptyRequired && count($errors) === $errorCountBefore,
+                        payload: $payload,
+                        errors: $errors,
+                    );
 
                     continue;
                 }
@@ -181,9 +232,13 @@ final readonly class SchemaFormMapper
                 }
 
                 if ($result->isEmpty()) {
-                    if (!$descriptor->required && $includeNullForEmptyOptional) {
-                        $payload[$name] = null;
-                    }
+                    self::handleEmptyField(
+                        descriptor: $descriptor,
+                        includeNullForEmptyOptional: $includeNullForEmptyOptional,
+                        rejectEmptyRequired: $rejectEmptyRequired,
+                        payload: $payload,
+                        errors: $errors,
+                    );
 
                     continue;
                 }
@@ -207,9 +262,13 @@ final readonly class SchemaFormMapper
             }
 
             if (!$hasInput || $this->isEmptyScalarInput($descriptor->fieldType, $rawValue)) {
-                if (!$descriptor->required && $includeNullForEmptyOptional) {
-                    $payload[$name] = null;
-                }
+                self::handleEmptyField(
+                    descriptor: $descriptor,
+                    includeNullForEmptyOptional: $includeNullForEmptyOptional,
+                    rejectEmptyRequired: $rejectEmptyRequired,
+                    payload: $payload,
+                    errors: $errors,
+                );
 
                 continue;
             }
@@ -225,6 +284,34 @@ final readonly class SchemaFormMapper
         }
 
         return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @param list<ValidationError> $errors
+     */
+    private static function handleEmptyField(
+        FormFieldDescriptor $descriptor,
+        bool $includeNullForEmptyOptional,
+        bool $rejectEmptyRequired,
+        array &$payload,
+        array &$errors,
+    ): void {
+        if ($descriptor->required) {
+            if ($rejectEmptyRequired) {
+                $errors[] = new ValidationError(
+                    path: '/' . $descriptor->name,
+                    message: sprintf('Field "%s" is required.', $descriptor->name),
+                    keyword: 'required',
+                );
+            }
+
+            return;
+        }
+
+        if ($includeNullForEmptyOptional) {
+            $payload[$descriptor->name] = null;
+        }
     }
 
     /**

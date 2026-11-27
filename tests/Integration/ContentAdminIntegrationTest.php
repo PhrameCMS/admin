@@ -411,6 +411,231 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('offset=2', $page2Html);
     }
 
+    public function testEditSubmitValidatesClearedRequiredFieldsAcrossTypesDryRunAndPreservesValues(): void
+    {
+        $ctx = $this->adminContext();
+        $this->operationBus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $this->operationBus->execute(new OperationRequest('bundle.create', ['entity_type' => 'content', 'id' => 'author', 'label' => 'Author'], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_storage.create', ['entity_type' => 'content', 'name' => 'title', 'type' => 'string', 'cardinality' => 1], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'author',
+            'field_name' => 'title',
+            'label' => 'Name',
+            'required' => true,
+        ], $ctx));
+        $authorRes = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'author',
+            'fields' => ['title' => 'Author One'],
+        ], $ctx));
+        $authorData = $authorRes->data['entity'] ?? null;
+        self::assertIsArray($authorData);
+        $authorId = $authorData['id'] ?? null;
+        self::assertIsString($authorId);
+
+        $this->operationBus->execute(new OperationRequest('bundle.create', ['entity_type' => 'content', 'id' => 'strict_article', 'label' => 'Strict Article'], $ctx));
+
+        $storages = [
+            ['name' => 'body', 'type' => 'text', 'cardinality' => 1, 'settings' => ['format' => 'markdown']],
+            ['name' => 'slug', 'type' => 'slug', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'author', 'type' => 'entity_reference', 'cardinality' => 1, 'settings' => ['target_entity_type' => 'content', 'target_bundles' => ['author']]],
+            ['name' => 'reading_minutes', 'type' => 'integer', 'cardinality' => 1, 'settings' => ['minimum' => 1]],
+            ['name' => 'rating', 'type' => 'float', 'cardinality' => 1, 'settings' => ['minimum' => 0.0]],
+            ['name' => 'published_at', 'type' => 'datetime', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'metadata', 'type' => 'json', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'featured', 'type' => 'boolean', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'tags', 'type' => 'string', 'cardinality' => FieldStorageDefinition::UNLIMITED_CARDINALITY, 'settings' => []],
+            ['name' => 'opt_note', 'type' => 'string', 'cardinality' => 1, 'settings' => []],
+            ['name' => 'opt_tags', 'type' => 'string', 'cardinality' => FieldStorageDefinition::UNLIMITED_CARDINALITY, 'settings' => []],
+        ];
+        foreach ($storages as $storage) {
+            $input = [
+                'entity_type' => 'content',
+                'name' => $storage['name'],
+                'type' => $storage['type'],
+                'cardinality' => $storage['cardinality'],
+            ];
+            if ($storage['settings'] !== []) {
+                $input['settings'] = $storage['settings'];
+            }
+            $this->operationBus->execute(new OperationRequest('field_storage.create', $input, $ctx));
+        }
+
+        foreach ([
+            ['title', 'Title', true],
+            ['body', 'Body', true],
+            ['slug', 'Slug', true],
+            ['author', 'Author', true],
+            ['reading_minutes', 'Reading Minutes', true],
+            ['rating', 'Rating', true],
+            ['published_at', 'Published At', true],
+            ['metadata', 'Metadata', true],
+            ['featured', 'Featured', true],
+            ['tags', 'Tags', true],
+            ['opt_note', 'Optional Note', false],
+            ['opt_tags', 'Optional Tags', false],
+        ] as [$fieldName, $label, $required]) {
+            $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => 'strict_article',
+                'field_name' => $fieldName,
+                'label' => $label,
+                'required' => $required,
+            ], $ctx));
+        }
+
+        $created = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'strict_article',
+            'fields' => [
+                'title' => 'Initial Title',
+                'body' => 'Initial body.',
+                'slug' => 'initial-slug',
+                'author' => $authorId,
+                'reading_minutes' => 12,
+                'rating' => 4.5,
+                'published_at' => '2026-11-26T10:00:00Z',
+                'metadata' => ['k' => 'v'],
+                'featured' => true,
+                'tags' => ['alpha', 'beta'],
+                'opt_note' => 'Keep or clear me',
+                'opt_tags' => ['opt-1'],
+            ],
+        ], $ctx));
+        $createdEntity = $created->data['entity'] ?? null;
+        self::assertIsArray($createdEntity);
+        $entityId = $createdEntity['id'] ?? null;
+        self::assertIsString($entityId);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+        $editPath = "/admin/content/content/strict_article/{$entityId}/edit";
+
+        $validFields = [
+            'title' => 'Initial Title',
+            'body' => 'Initial body.',
+            'slug' => 'initial-slug',
+            'author' => $authorId,
+            'reading_minutes' => '12',
+            'rating' => '4.5',
+            'published_at' => '2026-11-26T10:00',
+            'metadata' => '{"k":"v"}',
+            'featured' => '1',
+            'tags' => ['alpha', 'beta'],
+            'opt_note' => 'Keep or clear me',
+            'opt_tags' => ['opt-1'],
+        ];
+
+        // 1. Blank ('') required string & text -> 422, per-field errors, blank preserved, entity unchanged
+        $blankStringTextResp = $this->post($editPath, $cookie, [
+            '_csrf' => $csrf,
+            'fields' => array_merge($validFields, [
+                'title' => '',
+                'body' => '',
+            ]),
+        ]);
+        self::assertSame(422, $blankStringTextResp->getStatusCode());
+        $blankHtml = (string) $blankStringTextResp->getBody();
+        self::assertStringContainsString('Field &quot;title&quot; is required.', $blankHtml);
+        self::assertStringContainsString('Field &quot;body&quot; is required.', $blankHtml);
+        self::assertStringContainsString('name="fields[title]"' . "\n" . '                    value=""', $blankHtml);
+        self::assertStringNotContainsString('value="Initial Title"', $blankHtml);
+        self::assertStringNotContainsString('Initial body.', $blankHtml);
+
+        // 2. Clearing required slug, entity_reference, integer, float, datetime, json with '' AND '   ' -> 422
+        foreach (['', '   '] as $clearedInput) {
+            $clearedTypedResp = $this->post($editPath, $cookie, [
+                '_csrf' => $csrf,
+                'fields' => array_merge($validFields, [
+                    'slug' => $clearedInput,
+                    'author' => $clearedInput,
+                    'reading_minutes' => $clearedInput,
+                    'rating' => $clearedInput,
+                    'published_at' => $clearedInput,
+                    'metadata' => $clearedInput,
+                ]),
+            ]);
+            self::assertSame(422, $clearedTypedResp->getStatusCode());
+            $clearedTypedHtml = (string) $clearedTypedResp->getBody();
+            self::assertStringContainsString('Field &quot;slug&quot; is required.', $clearedTypedHtml);
+            self::assertStringContainsString('Field &quot;author&quot; is required.', $clearedTypedHtml);
+            self::assertStringContainsString('Field &quot;reading_minutes&quot; is required.', $clearedTypedHtml);
+            self::assertStringContainsString('Field &quot;rating&quot; is required.', $clearedTypedHtml);
+            self::assertStringContainsString('Field &quot;published_at&quot; is required.', $clearedTypedHtml);
+            self::assertStringContainsString('Field &quot;metadata&quot; is required.', $clearedTypedHtml);
+            self::assertStringNotContainsString('value="initial-slug"', $clearedTypedHtml);
+            if ($clearedInput === '   ') {
+                self::assertStringContainsString('value="   "', $clearedTypedHtml);
+            }
+        }
+
+        // 3. Removing all items from required multi-value field (omitted or all-blank items) -> 422, empty repeater rendered
+        $omittedTagsFields = $validFields;
+        unset($omittedTagsFields['tags']);
+        foreach ([$omittedTagsFields, array_merge($validFields, ['tags' => ['', '  ']])] as $submittedMultiFields) {
+            $clearedMultiResp = $this->post($editPath, $cookie, [
+                '_csrf' => $csrf,
+                'fields' => $submittedMultiFields,
+            ]);
+            self::assertSame(422, $clearedMultiResp->getStatusCode());
+            $clearedMultiHtml = (string) $clearedMultiResp->getBody();
+            self::assertStringContainsString('Field &quot;tags&quot; is required.', $clearedMultiHtml);
+            self::assertStringNotContainsString('value="alpha"', $clearedMultiHtml);
+            self::assertStringNotContainsString('value="beta"', $clearedMultiHtml);
+        }
+
+        // 4. Clearing a required field with dry_run=1 -> 422, no Dry-Run Preview
+        $dryRunClearedResp = $this->post($editPath, $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => array_merge($validFields, [
+                'title' => '',
+            ]),
+        ]);
+        self::assertSame(422, $dryRunClearedResp->getStatusCode());
+        $dryRunClearedHtml = (string) $dryRunClearedResp->getBody();
+        self::assertStringContainsString('Field &quot;title&quot; is required.', $dryRunClearedHtml);
+        self::assertStringNotContainsString('Dry-Run Preview', $dryRunClearedHtml);
+
+        // Confirm stored entity remained completely untouched across all 422 failures
+        $afterErrors = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $afterErrorsEntity = $afterErrors->data['entity'] ?? null;
+        self::assertIsArray($afterErrorsEntity);
+        $afterErrorsFields = $afterErrorsEntity['fields'] ?? null;
+        self::assertIsArray($afterErrorsFields);
+        self::assertSame('Initial Title', $afterErrorsFields['title']);
+        self::assertSame('Initial body.', $afterErrorsFields['body']);
+        self::assertSame('initial-slug', $afterErrorsFields['slug']);
+        self::assertSame(['alpha', 'beta'], $afterErrorsFields['tags']);
+
+        // 5. Regression: clearing optional fields + unchecking required boolean -> 302 and clears stored optionals;
+        //    also verifies whitespace-only ('   ') on required string/text still passes through as submitted.
+        $optionalClearFields = $validFields;
+        unset($optionalClearFields['featured']); // unchecked required boolean checkbox absent from POST
+        $optionalClearFields['title'] = '   ';
+        $optionalClearFields['body'] = '   ';
+        $optionalClearFields['opt_note'] = '';
+        $optionalClearFields['opt_tags'] = [''];
+
+        $successResp = $this->post($editPath, $cookie, [
+            '_csrf' => $csrf,
+            'fields' => $optionalClearFields,
+        ]);
+        self::assertSame(302, $successResp->getStatusCode());
+        self::assertSame($editPath . '?status=updated', $successResp->getHeaderLine('Location'));
+
+        $afterSuccess = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $afterSuccessEntity = $afterSuccess->data['entity'] ?? null;
+        self::assertIsArray($afterSuccessEntity);
+        $afterSuccessFields = $afterSuccessEntity['fields'] ?? null;
+        self::assertIsArray($afterSuccessFields);
+        self::assertSame('   ', $afterSuccessFields['title']);
+        self::assertSame('   ', $afterSuccessFields['body']);
+        self::assertFalse($afterSuccessFields['featured']);
+        self::assertArrayNotHasKey('opt_note', $afterSuccessFields);
+        self::assertArrayNotHasKey('opt_tags', $afterSuccessFields);
+    }
+
     public function testAiDraftedArticleShowsAgentAttributionAndHumanCanPublishInOneClick(): void
     {
         $this->seedArticleBundle();

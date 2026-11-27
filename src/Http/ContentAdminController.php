@@ -462,10 +462,9 @@ final readonly class ContentAdminController
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
 
         try {
-            $coercedFields = $this->schemaFormMapper->coerceSubmission(
+            $coercedFields = $this->schemaFormMapper->coerceFullUpdateSubmission(
                 descriptors: $descriptors,
                 submitted: $submittedFields,
-                includeNullForEmptyOptional: true,
             );
         } catch (ValidationException $exception) {
             $mapped = $this->formViewBuilder->mapValidationException($exception, $descriptors);
