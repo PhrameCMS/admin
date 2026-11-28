@@ -12,6 +12,7 @@ use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AccessAdminController;
@@ -350,6 +351,13 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            EntityReferenceOptionResolver::class,
+            static fn(ContainerInterface $container): EntityReferenceOptionResolver => new EntityReferenceOptionResolver(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+            ),
+        );
+
+        $builder->singleton(
             ContentAdminController::class,
             static fn(ContainerInterface $container): ContentAdminController => new ContentAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
@@ -360,6 +368,7 @@ final readonly class AdminModule implements ModuleInterface
                 schemaRegistry: $container->has(EntitySchemaRegistryInterface::class)
                     ? self::resolveTyped($container, EntitySchemaRegistryInterface::class)
                     : null,
+                referenceOptionResolver: self::resolveTyped($container, EntityReferenceOptionResolver::class),
             ),
         );
 

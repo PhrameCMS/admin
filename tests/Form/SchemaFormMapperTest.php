@@ -105,6 +105,8 @@ final class SchemaFormMapperTest extends TestCase
             self::assertSame('text', $byName['authors']->inputType);
             self::assertTrue($byName['authors']->multiple);
             self::assertSame(3, $byName['authors']->cardinality);
+            self::assertSame('node', $byName['authors']->targetEntityType);
+            self::assertSame([], $byName['authors']->targetBundles);
 
             // 10. unlimited multi-value string (cardinality -1)
             self::assertSame('string', $byName['tags']->fieldType);
@@ -201,6 +203,76 @@ final class SchemaFormMapperTest extends TestCase
         self::assertSame('Schema Title', $descriptors[1]->label);
         self::assertSame(0, $descriptors[1]->min);
         self::assertSame(10, $descriptors[1]->max);
+    }
+
+    public function testMapsEntityReferenceTargetsFromSchemaConstraintsAndStorageSettings(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        $storages = [
+            new FieldStorageDefinition('content', 'schema_ref', 'entity_reference', 1),
+            new FieldStorageDefinition('content', 'instance_ref', 'entity_reference', 1, [
+                'target_entity_type' => 'content',
+                'target_bundles' => ['author'],
+            ]),
+            new FieldStorageDefinition('content', 'storage_ref', 'entity_reference', -1, [
+                'target_entity_type' => 'taxonomy',
+                'target_bundles' => [' category ', 'tag', 'category', '', 123],
+            ]),
+            new FieldStorageDefinition('content', 'unrestricted_ref', 'entity_reference', 1, [
+                'target_entity_type' => 'media',
+            ]),
+            new FieldStorageDefinition('content', 'blank_target', 'entity_reference', 1, [
+                'target_entity_type' => '   ',
+            ]),
+        ];
+
+        $instances = [
+            new FieldInstanceDefinition('content', 'article', 'schema_ref', 'Schema Ref'),
+            new FieldInstanceDefinition('content', 'article', 'instance_ref', 'Instance Ref', constraints: [
+                'target_entity_type' => 'taxonomy',
+                'target_bundles' => ['category'],
+            ]),
+            new FieldInstanceDefinition('content', 'article', 'storage_ref', 'Storage Ref'),
+            new FieldInstanceDefinition('content', 'article', 'unrestricted_ref', 'Unrestricted Ref'),
+            new FieldInstanceDefinition('content', 'article', 'blank_target', 'Blank Target'),
+        ];
+
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'schema_ref' => [
+                    'type' => 'string',
+                    'x-target-entity-type' => ' taxonomy ',
+                    'x-target-bundles' => ['category', 'tag', 'category'],
+                ],
+                'instance_ref' => ['type' => 'string'],
+                'storage_ref' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'unrestricted_ref' => ['type' => 'string'],
+                'blank_target' => ['type' => 'string'],
+            ],
+        ];
+
+        $descriptors = $mapper->mapFields($schema, $instances, $storages);
+        $byName = [];
+        foreach ($descriptors as $descriptor) {
+            $byName[$descriptor->name] = $descriptor;
+        }
+
+        self::assertSame('taxonomy', $byName['schema_ref']->targetEntityType);
+        self::assertSame(['category', 'tag'], $byName['schema_ref']->targetBundles);
+
+        self::assertSame('taxonomy', $byName['instance_ref']->targetEntityType);
+        self::assertSame(['category'], $byName['instance_ref']->targetBundles);
+
+        self::assertSame('taxonomy', $byName['storage_ref']->targetEntityType);
+        self::assertSame(['category', 'tag'], $byName['storage_ref']->targetBundles);
+
+        self::assertSame('media', $byName['unrestricted_ref']->targetEntityType);
+        self::assertSame([], $byName['unrestricted_ref']->targetBundles);
+
+        self::assertNull($byName['blank_target']->targetEntityType);
+        self::assertSame([], $byName['blank_target']->targetBundles);
     }
 
     public function testCoercesAllNineFieldTypesIntoJsonSchemaCompliantPayload(): void

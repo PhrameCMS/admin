@@ -28,6 +28,8 @@ final class FormFieldDescriptorTest extends TestCase
             defaultValue: 3,
             widgetTemplate: '@my_module/widgets/rating.html.twig',
             schemaType: 'integer',
+            targetEntityType: 'taxonomy',
+            targetBundles: ['category', 'tag'],
         );
 
         $expected = [
@@ -46,6 +48,8 @@ final class FormFieldDescriptorTest extends TestCase
             'defaultValue' => 3,
             'widgetTemplate' => '@my_module/widgets/rating.html.twig',
             'schemaType' => 'integer',
+            'targetEntityType' => 'taxonomy',
+            'targetBundles' => ['category', 'tag'],
         ];
 
         self::assertSame($expected, $descriptor->toArray());
@@ -64,6 +68,20 @@ final class FormFieldDescriptorTest extends TestCase
         self::assertSame('color', $descriptor->inputType);
         self::assertNull($descriptor->widgetTemplate);
         self::assertNull($descriptor->schemaType);
+        self::assertNull($descriptor->targetEntityType);
+        self::assertSame([], $descriptor->targetBundles);
+    }
+
+    public function testRejectsBlankTargetEntityType(): void
+    {
+        $this->expectException(AdminException::class);
+        new FormFieldDescriptor(
+            name: 'category',
+            label: 'Category',
+            fieldType: 'entity_reference',
+            inputType: 'text',
+            targetEntityType: '   ',
+        );
     }
 
     public function testRejectsBlankWidgetTemplate(): void

@@ -14,6 +14,8 @@ use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Exception\AdminTemplateException;
+use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
+use PhrameCms\Admin\Form\EntityReferenceOptions;
 use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
@@ -84,6 +86,8 @@ final class ContractBoundaryTest extends TestCase
             AdminSettingsResolver::class,
             AdminSettingsSchemaProvider::class,
             AdminMenuItem::class,
+            EntityReferenceOptions::class,
+            EntityReferenceOptionResolver::class,
             FieldCoercionResult::class,
             FormFieldDescriptor::class,
             FormViewBuilder::class,

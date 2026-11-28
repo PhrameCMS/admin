@@ -22,6 +22,17 @@
                                         <option value="{{ option }}"{% if item_value == option %} selected{% endif %}>{{ option }}</option>
                                     {% endfor %}
                                 </select>
+                            {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
+                                <select
+                                    class="form-select"
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    name="fields[{{ field.name }}][]"
+                                >
+                                    <option value="">— Select —</option>
+                                    {% for option in field.reference_options %}
+                                        <option value="{{ option.value }}"{% if item_value == option.value %} selected{% endif %}>{{ option.label }}</option>
+                                    {% endfor %}
+                                </select>
                             {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
                                 <textarea
                                     class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
@@ -51,6 +62,7 @@
                                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
                                     {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                                    {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                                 >
                             {% endif %}
                             <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
@@ -64,6 +76,13 @@
                                 <option value="">— Select —</option>
                                 {% for option in field.enum_options %}
                                     <option value="{{ option }}">{{ option }}</option>
+                                {% endfor %}
+                            </select>
+                        {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
+                            <select class="form-select" name="fields[{{ field.name }}][]">
+                                <option value="">— Select —</option>
+                                {% for option in field.reference_options %}
+                                    <option value="{{ option.value }}">{{ option.label }}</option>
                                 {% endfor %}
                             </select>
                         {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
@@ -89,6 +108,7 @@
                                 {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                                 {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
                                 {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                                {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                             >
                         {% endif %}
                         <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
@@ -96,6 +116,13 @@
                 </template>
                 <button type="button" class="btn btn-secondary btn-sm" data-repeater-add>+ Add {{ field.label }}</button>
             </div>
+            {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}
+                <datalist id="field_{{ field.name }}_options">
+                    {% for option in field.reference_options %}
+                        <option value="{{ option.value }}">{{ option.label }}</option>
+                    {% endfor %}
+                </datalist>
+            {% endif %}
         {% elseif field.input_type == 'checkbox' %}
             <input type="hidden" name="fields[{{ field.name }}]" value="0">
             <label class="form-checkbox" for="field_{{ field.name }}">
@@ -129,6 +156,20 @@
                         <option value="{{ option }}"{% if field.value == option %} selected{% endif %}>{{ option }}</option>
                     {% endfor %}
                 </select>
+            {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
+                <select
+                    class="form-select"
+                    id="field_{{ field.name }}"
+                    name="fields[{{ field.name }}]"
+                    {% if field.required %}required{% endif %}
+                >
+                    {% if not field.required or field.value|trim == '' %}
+                        <option value="">— Select —</option>
+                    {% endif %}
+                    {% for option in field.reference_options %}
+                        <option value="{{ option.value }}"{% if field.value == option.value %} selected{% endif %}>{{ option.label }}</option>
+                    {% endfor %}
+                </select>
             {% elseif field.input_type == 'textarea' %}
                 <textarea
                     class="form-textarea"
@@ -159,7 +200,15 @@
                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
                     {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                    {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                 >
+                {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}
+                    <datalist id="field_{{ field.name }}_options">
+                        {% for option in field.reference_options %}
+                            <option value="{{ option.value }}">{{ option.label }}</option>
+                        {% endfor %}
+                    </datalist>
+                {% endif %}
             {% endif %}
         {% endif %}
 
@@ -171,6 +220,10 @@
             <div class="form-help">Valid JSON object or array.</div>
         {% elseif field.field_type == 'datetime' %}
             <div class="form-help">UTC date and time.</div>
+        {% endif %}
+
+        {% if field.reference_help is not null %}
+            <div class="form-help">{{ field.reference_help }}</div>
         {% endif %}
 
         {% for error in field.errors %}

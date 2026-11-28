@@ -40,6 +40,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
 
     /**
      * @param list<string> $enumOptions
+     * @param list<string> $targetBundles
      *
      * @throws AdminException
      */
@@ -59,6 +60,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         public mixed $defaultValue = null,
         public ?string $widgetTemplate = null,
         public ?string $schemaType = null,
+        public ?string $targetEntityType = null,
+        public array $targetBundles = [],
     ) {
         if (trim($name) === '') {
             throw new AdminException('Form field descriptor name must be a non-empty string.');
@@ -121,6 +124,13 @@ final readonly class FormFieldDescriptor implements JsonSerializable
                 implode(', ', self::SCHEMA_TYPES),
             ));
         }
+
+        if ($targetEntityType !== null && trim($targetEntityType) === '') {
+            throw new AdminException(sprintf(
+                'Form field "%s" targetEntityType must be null or a non-empty string.',
+                $name,
+            ));
+        }
     }
 
     /**
@@ -140,6 +150,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     defaultValue: mixed,
      *     widgetTemplate: ?string,
      *     schemaType: ?string,
+     *     targetEntityType: ?string,
+     *     targetBundles: list<string>,
      * }
      */
     public function toArray(): array
@@ -160,6 +172,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
             'defaultValue' => $this->defaultValue,
             'widgetTemplate' => $this->widgetTemplate,
             'schemaType' => $this->schemaType,
+            'targetEntityType' => $this->targetEntityType,
+            'targetBundles' => $this->targetBundles,
         ];
     }
 
@@ -180,6 +194,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     defaultValue: mixed,
      *     widgetTemplate: ?string,
      *     schemaType: ?string,
+     *     targetEntityType: ?string,
+     *     targetBundles: list<string>,
      * }
      */
     public function jsonSerialize(): array

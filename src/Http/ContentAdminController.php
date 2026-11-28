@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
@@ -45,6 +46,7 @@ final readonly class ContentAdminController
         private FormViewBuilder $formViewBuilder = new FormViewBuilder(),
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?EntitySchemaRegistryInterface $schemaRegistry = null,
+        private ?EntityReferenceOptionResolver $referenceOptionResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -228,6 +230,7 @@ final readonly class ContentAdminController
 
         return $this->renderContentForm(
             request: $request,
+            context: $context,
             mode: 'create',
             entityType: $entityType,
             bundle: $bundle,
@@ -270,6 +273,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -313,6 +317,7 @@ final readonly class ContentAdminController
         } catch (AuthorizationException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -331,6 +336,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -352,6 +358,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -373,6 +380,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -424,6 +432,7 @@ final readonly class ContentAdminController
 
         return $this->renderContentForm(
             request: $request,
+            context: $context,
             mode: 'edit',
             entityType: $entityType,
             bundle: $bundle,
@@ -471,6 +480,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -509,6 +519,7 @@ final readonly class ContentAdminController
         } catch (AuthorizationException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -526,6 +537,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -546,6 +558,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -566,6 +579,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -634,6 +648,7 @@ final readonly class ContentAdminController
         } catch (AuthorizationException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -650,6 +665,7 @@ final readonly class ContentAdminController
         } catch (InvalidWorkflowTransitionException|ValidationException|EntityException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -668,6 +684,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -734,6 +751,7 @@ final readonly class ContentAdminController
         } catch (AuthorizationException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -750,6 +768,7 @@ final readonly class ContentAdminController
         } catch (ValidationException|EntityException $exception) {
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -768,6 +787,7 @@ final readonly class ContentAdminController
 
             return $this->renderContentForm(
                 request: $request,
+                context: $context,
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
@@ -894,6 +914,7 @@ final readonly class ContentAdminController
      */
     private function renderContentForm(
         ServerRequestInterface $request,
+        ExecutionContext $context,
         string $mode,
         string $entityType,
         string $bundle,
@@ -911,11 +932,15 @@ final readonly class ContentAdminController
         ?string $statusNotice = null,
         int $status = 200,
     ): ResponseInterface {
+        $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
+        $referenceOptions = $resolver->resolveForDescriptors($descriptors, $context);
+
         $fieldViews = $this->formViewBuilder->buildFieldViews(
             descriptors: $descriptors,
             values: $fieldValues,
             fieldErrors: $fieldErrors,
             isRawSubmission: $isRawSubmission,
+            referenceOptions: $referenceOptions,
         );
 
         $pageTitle = $mode === 'edit' && $entity !== null

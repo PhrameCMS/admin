@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Tests\Form;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Form\EntityReferenceOptions;
 use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
@@ -448,5 +449,119 @@ final class FormViewBuilderTest extends TestCase
             isRawSubmission: true,
         );
         self::assertSame('DKK 25.00', $rawStructured[0]['value']);
+    }
+
+    public function testBuildsEntityReferenceViewMetadataAndPreservesMissingCurrentValuesInSelectMode(): void
+    {
+        $builder = new FormViewBuilder();
+        $descriptors = [
+            new FormFieldDescriptor(
+                name: 'category',
+                label: 'Category',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                targetEntityType: 'taxonomy',
+                targetBundles: ['category'],
+            ),
+            new FormFieldDescriptor(
+                name: 'related_categories',
+                label: 'Related Categories',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                multiple: true,
+                cardinality: -1,
+                targetEntityType: 'taxonomy',
+                targetBundles: ['category'],
+            ),
+            new FormFieldDescriptor(
+                name: 'large_ref',
+                label: 'Large Ref',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                targetEntityType: 'content',
+                targetBundles: ['article'],
+            ),
+            new FormFieldDescriptor(
+                name: 'restricted_ref',
+                label: 'Restricted Ref',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                targetEntityType: 'taxonomy',
+                targetBundles: ['secret'],
+            ),
+        ];
+
+        $referenceOptions = [
+            'category' => EntityReferenceOptions::select([
+                ['value' => 'ent_cat_1', 'label' => 'Dog Breeds (ent_cat_1)'],
+            ]),
+            'related_categories' => EntityReferenceOptions::select([
+                ['value' => 'ent_cat_1', 'label' => 'Dog Breeds (ent_cat_1)'],
+            ]),
+            'large_ref' => EntityReferenceOptions::datalist(
+                options: [
+                    ['value' => 'ent_art_1', 'label' => 'Article 1 (ent_art_1)'],
+                ],
+                helpText: 'Showing 1 of 105 content (article) targets.',
+            ),
+            'restricted_ref' => EntityReferenceOptions::text('Read permission required.'),
+        ];
+
+        // 1. Existing values outside loaded select options are preserved without duplicates
+        $views = $builder->buildFieldViews(
+            descriptors: $descriptors,
+            values: [
+                'category' => 'ent_cat_legacy',
+                'related_categories' => ['ent_cat_1', 'ent_cat_missing', 'ent_cat_missing', '   '],
+                'large_ref' => 'ent_art_105',
+                'restricted_ref' => 'ent_secret_1',
+            ],
+            referenceOptions: $referenceOptions,
+        );
+
+        self::assertSame('taxonomy', $views[0]['target_entity_type']);
+        self::assertSame(['category'], $views[0]['target_bundles']);
+        self::assertSame(EntityReferenceOptions::MODE_SELECT, $views[0]['reference_mode']);
+        self::assertNull($views[0]['reference_help']);
+        self::assertSame([
+            ['value' => 'ent_cat_legacy', 'label' => 'ent_cat_legacy (current value)'],
+            ['value' => 'ent_cat_1', 'label' => 'Dog Breeds (ent_cat_1)'],
+        ], $views[0]['reference_options']);
+
+        self::assertSame(EntityReferenceOptions::MODE_SELECT, $views[1]['reference_mode']);
+        self::assertSame([
+            ['value' => 'ent_cat_missing', 'label' => 'ent_cat_missing (current value)'],
+            ['value' => 'ent_cat_1', 'label' => 'Dog Breeds (ent_cat_1)'],
+        ], $views[1]['reference_options']);
+
+        // Datalist mode does NOT inject "(current value)" options; input value preserves ID directly
+        self::assertSame(EntityReferenceOptions::MODE_DATALIST, $views[2]['reference_mode']);
+        self::assertSame('ent_art_105', $views[2]['value']);
+        self::assertSame('Showing 1 of 105 content (article) targets.', $views[2]['reference_help']);
+        self::assertSame([
+            ['value' => 'ent_art_1', 'label' => 'Article 1 (ent_art_1)'],
+        ], $views[2]['reference_options']);
+
+        // Text RBAC fallback mode
+        self::assertSame(EntityReferenceOptions::MODE_TEXT, $views[3]['reference_mode']);
+        self::assertSame([], $views[3]['reference_options']);
+        self::assertSame('Read permission required.', $views[3]['reference_help']);
+
+        // 2. Known/blank current values do NOT add extra options in select mode
+        $cleanViews = $builder->buildFieldViews(
+            descriptors: [$descriptors[0]],
+            values: ['category' => '   '],
+            isRawSubmission: true,
+            referenceOptions: $referenceOptions,
+        );
+        self::assertSame([
+            ['value' => 'ent_cat_1', 'label' => 'Dog Breeds (ent_cat_1)'],
+        ], $cleanViews[0]['reference_options']);
+
+        // 3. Default behavior when referenceOptions omitted falls back to text mode
+        $defaultViews = $builder->buildFieldViews([$descriptors[0]]);
+        self::assertSame(EntityReferenceOptions::MODE_TEXT, $defaultViews[0]['reference_mode']);
+        self::assertSame([], $defaultViews[0]['reference_options']);
+        self::assertNull($defaultViews[0]['reference_help']);
     }
 }

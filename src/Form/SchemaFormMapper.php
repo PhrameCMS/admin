@@ -344,6 +344,8 @@ final readonly class SchemaFormMapper
         $min = $this->resolveNumericBound('minimum', $itemSchema, $instance, $storage);
         $max = $this->resolveNumericBound('maximum', $itemSchema, $instance, $storage);
         $enumOptions = $this->resolveEnumOptions($itemSchema, $instance, $storage);
+        $targetEntityType = $this->resolveTargetEntityType($itemSchema, $instance, $storage);
+        $targetBundles = $this->resolveTargetBundles($itemSchema, $instance, $storage);
         $defaultValue = $instance !== null && $instance->defaultValue !== null
             ? $instance->defaultValue
             : ($propertySchema['default'] ?? null);
@@ -364,6 +366,8 @@ final readonly class SchemaFormMapper
             defaultValue: $defaultValue,
             widgetTemplate: $widget?->template(),
             schemaType: $schemaType,
+            targetEntityType: $targetEntityType,
+            targetBundles: $targetBundles,
         );
     }
 
@@ -663,6 +667,62 @@ final readonly class SchemaFormMapper
         }
 
         return $options;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolveTargetEntityType(
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): ?string {
+        $raw = $itemSchema['x-target-entity-type']
+            ?? $instance?->constraints['target_entity_type']
+            ?? $storage?->settings['target_entity_type']
+            ?? null;
+
+        if (!is_string($raw)) {
+            return null;
+        }
+
+        $trimmed = trim($raw);
+
+        return $trimmed !== '' ? $trimmed : null;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     *
+     * @return list<string>
+     */
+    private function resolveTargetBundles(
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): array {
+        $raw = $itemSchema['x-target-bundles']
+            ?? $instance?->constraints['target_bundles']
+            ?? $storage?->settings['target_bundles']
+            ?? null;
+
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $bundles = [];
+        foreach ($raw as $candidate) {
+            if (!is_string($candidate)) {
+                continue;
+            }
+
+            $trimmed = trim($candidate);
+            if ($trimmed !== '' && !in_array($trimmed, $bundles, true)) {
+                $bundles[] = $trimmed;
+            }
+        }
+
+        return $bundles;
     }
 
     /**

@@ -53,6 +53,7 @@ final readonly class FormViewBuilder
      * @param list<FormFieldDescriptor> $descriptors
      * @param array<string, mixed> $values
      * @param array<string, list<string>> $fieldErrors
+     * @param array<string, EntityReferenceOptions> $referenceOptions
      *
      * @return list<array{
      *     name: string,
@@ -61,6 +62,11 @@ final readonly class FormViewBuilder
      *     input_type: string,
      *     widget_template: ?string,
      *     schema_type: ?string,
+     *     target_entity_type: ?string,
+     *     target_bundles: list<string>,
+     *     reference_mode: 'select'|'datalist'|'text',
+     *     reference_options: list<array{value: string, label: string}>,
+     *     reference_help: ?string,
      *     required: bool,
      *     multiple: bool,
      *     cardinality: int,
@@ -80,6 +86,7 @@ final readonly class FormViewBuilder
         array $values = [],
         array $fieldErrors = [],
         bool $isRawSubmission = false,
+        array $referenceOptions = [],
     ): array {
         $views = [];
 
@@ -106,6 +113,22 @@ final readonly class FormViewBuilder
                 }
             }
 
+            $resolvedReference = $referenceOptions[$descriptor->name] ?? null;
+            $referenceMode = $resolvedReference !== null
+                ? $resolvedReference->mode
+                : EntityReferenceOptions::MODE_TEXT;
+            $resolvedReferenceOptions = $resolvedReference !== null
+                ? $resolvedReference->options
+                : [];
+            $referenceHelp = $resolvedReference?->helpText;
+
+            if ($referenceMode === EntityReferenceOptions::MODE_SELECT) {
+                $resolvedReferenceOptions = self::preserveCurrentReferenceOptions(
+                    options: $resolvedReferenceOptions,
+                    currentValues: $descriptor->multiple ? $multiValues : [$singleValue],
+                );
+            }
+
             $views[] = [
                 'name' => $descriptor->name,
                 'label' => $descriptor->label,
@@ -113,6 +136,11 @@ final readonly class FormViewBuilder
                 'input_type' => $descriptor->inputType,
                 'widget_template' => $descriptor->widgetTemplate,
                 'schema_type' => $descriptor->schemaType,
+                'target_entity_type' => $descriptor->targetEntityType,
+                'target_bundles' => $descriptor->targetBundles,
+                'reference_mode' => $referenceMode,
+                'reference_options' => $resolvedReferenceOptions,
+                'reference_help' => $referenceHelp,
                 'required' => $descriptor->required,
                 'multiple' => $descriptor->multiple,
                 'cardinality' => $descriptor->cardinality,
@@ -500,6 +528,39 @@ final readonly class FormViewBuilder
         }
 
         return isset($knownFields[$first]) ? $first : null;
+    }
+
+    /**
+     * Ensures any existing non-blank referenced entity ID(s) not present in the loaded
+     * dropdown option list are preserved as selectable fallback options so editing never
+     * silently drops an existing reference.
+     *
+     * @param list<array{value: string, label: string}> $options
+     * @param list<string> $currentValues
+     *
+     * @return list<array{value: string, label: string}>
+     */
+    private static function preserveCurrentReferenceOptions(array $options, array $currentValues): array
+    {
+        $known = [];
+        foreach ($options as $option) {
+            $known[$option['value']] = true;
+        }
+
+        $preserved = [];
+        foreach ($currentValues as $value) {
+            if (trim($value) === '' || isset($known[$value])) {
+                continue;
+            }
+
+            $known[$value] = true;
+            $preserved[] = [
+                'value' => $value,
+                'label' => sprintf('%s (current value)', $value),
+            ];
+        }
+
+        return $preserved === [] ? $options : [...$preserved, ...$options];
     }
 
     /**
