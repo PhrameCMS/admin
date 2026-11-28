@@ -166,7 +166,7 @@ final readonly class AdminModule implements ModuleInterface
             ),
         );
 
-        $builder->singleton(
+        $builder->factory(
             AdminThemeInterface::class,
             static fn(ContainerInterface $container): AdminThemeInterface => self::resolveTyped($container, AdminSettingsResolver::class)->activeTheme(),
         );
@@ -413,6 +413,9 @@ final readonly class AdminModule implements ModuleInterface
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 defaultTheme: $activeTheme,
                 defaultBrandName: $brandName,
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 

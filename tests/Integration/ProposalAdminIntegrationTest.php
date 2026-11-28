@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -37,13 +38,17 @@ use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\AgentToken;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
 use PhrameCms\User\UserModule;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
+use Throwable;
 
 final class ProposalAdminIntegrationTest extends TestCase
 {
@@ -510,13 +515,86 @@ final class ProposalAdminIntegrationTest extends TestCase
         $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/proposals'));
     }
 
+    public function testNonCoreRuntimeExceptionWithBeforeHashPropagatesAs500WhileCoreConflictReturns409(): void
+    {
+        $store = $this->createSeededStore();
+        /** @var ?Throwable $nextApproveException */
+        $nextApproveException = null;
+
+        [$kernel, $httpKernel] = $this->bootKernelWithProposals(
+            $store,
+            static function () use (&$nextApproveException): void {
+                if ($nextApproveException !== null) {
+                    throw $nextApproveException;
+                }
+            },
+        );
+        $this->seedUsersRolesAndTokens($kernel);
+
+        [$adminCookie, $csrf] = $this->login($kernel, 'admin', 'admin-secret');
+
+        // 1. Non-CoreException RuntimeException mentioning `before_hash` propagates as HTTP 500 (not 409)
+        $nextApproveException = new RuntimeException('SQLSTATE: column before_hash corrupt');
+        $runtimeResp = $this->post($httpKernel, '/admin/proposals/prop_cfg_1/approve', $adminCookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(500, $runtimeResp->getStatusCode());
+        self::assertSame('application/problem+json', $runtimeResp->getHeaderLine('Content-Type'));
+        $runtimeBody = (string) $runtimeResp->getBody();
+        self::assertStringContainsString('Internal Server Error', $runtimeBody);
+        self::assertStringNotContainsString('Conflict Detected (409)', $runtimeBody);
+
+        // Direct controller invocation also rethrows the non-domain RuntimeException
+        $controller = $kernel->container()->get(ProposalAdminController::class);
+        self::assertInstanceOf(ProposalAdminController::class, $controller);
+
+        try {
+            $controller->approve(
+                $this->psr17
+                    ->createServerRequest('POST', 'http://localhost/admin/proposals/prop_cfg_1/approve')
+                    ->withAttribute(
+                        BearerAuthMiddleware::ACTOR_ATTRIBUTE,
+                        new AuthenticatedActor('usr_admin', ActorType::Human, roleIds: ['role_admin']),
+                    )
+                    ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['id' => 'prop_cfg_1']),
+            );
+            self::fail('Expected RuntimeException to propagate out of ProposalAdminController::approve().');
+        } catch (RuntimeException $exception) {
+            self::assertSame('SQLSTATE: column before_hash corrupt', $exception->getMessage());
+        }
+
+        // 2. Domain conflict CoreException (message fallback) still returns HTTP 409
+        $nextApproveException = new CoreException('Proposal "prop_cfg_1" conflicts with current state (before_hash mismatch).');
+        $conflictResp = $this->post($httpKernel, '/admin/proposals/prop_cfg_1/approve', $adminCookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(409, $conflictResp->getStatusCode());
+        self::assertStringContainsString('Conflict Detected (409)', (string) $conflictResp->getBody());
+
+        // 3. Non-conflict CoreException still returns HTTP 422
+        $nextApproveException = new CoreException('Proposal "prop_cfg_1" is already decided (approved).');
+        $nonConflictResp = $this->post($httpKernel, '/admin/proposals/prop_cfg_1/approve', $adminCookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(422, $nonConflictResp->getStatusCode());
+        self::assertStringContainsString('already decided', (string) $nonConflictResp->getBody());
+    }
+
     /**
+     * @param (Closure(string, array<string, mixed>, ExecutionContext): void)|null $onApprove
+     *
      * @return array{0: Kernel, 1: HttpKernel}
      */
-    private function bootKernelWithProposals(InMemoryProposalStore $store): array
+    private function bootKernelWithProposals(InMemoryProposalStore $store, ?Closure $onApprove = null): array
     {
-        $proposalStubModule = new class ($store) implements ModuleInterface {
-            public function __construct(private readonly InMemoryProposalStore $store) {}
+        $proposalStubModule = new class ($store, $onApprove) implements ModuleInterface {
+            /**
+             * @param (Closure(string, array<string, mixed>, ExecutionContext): void)|null $onApprove
+             */
+            public function __construct(
+                private readonly InMemoryProposalStore $store,
+                private readonly ?Closure $onApprove = null,
+            ) {}
 
             public function name(): string
             {
@@ -531,6 +609,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             public function register(ContainerBuilderInterface $builder): void
             {
                 $store = $this->store;
+                $onApprove = $this->onApprove;
 
                 $builder->singleton(
                     'test.op.proposal.list',
@@ -640,10 +719,14 @@ final class ProposalAdminIntegrationTest extends TestCase
 
                 $builder->singleton(
                     'test.op.proposal.approve',
-                    static fn(ContainerInterface $container): OperationInterface => new class ($store, $container) implements OperationInterface {
+                    static fn(ContainerInterface $container): OperationInterface => new class ($store, $container, $onApprove) implements OperationInterface {
+                        /**
+                         * @param (Closure(string, array<string, mixed>, ExecutionContext): void)|null $onApprove
+                         */
                         public function __construct(
                             private readonly InMemoryProposalStore $store,
                             private readonly ContainerInterface $container,
+                            private readonly ?Closure $onApprove = null,
                         ) {}
 
                         public function metadata(): OperationMetadata
@@ -671,6 +754,10 @@ final class ProposalAdminIntegrationTest extends TestCase
                         public function execute(array $input, ExecutionContext $context): OperationResult
                         {
                             $id = is_string($input['id'] ?? null) ? $input['id'] : '';
+                            if ($this->onApprove !== null) {
+                                ($this->onApprove)($id, $input, $context);
+                            }
+
                             $force = ($input['force'] ?? false) === true;
                             $reviewNote = is_string($input['review_note'] ?? null) ? $input['review_note'] : null;
 

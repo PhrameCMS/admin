@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
@@ -47,10 +48,12 @@ final readonly class AdminResponder
      */
     public function html(string $template, array $context = [], int $status = 200): ResponseInterface
     {
-        $body = $this->renderer->render(
-            $template,
-            array_merge(['theme' => $this->themeContext()], $context),
-        );
+        [$themeContext, $activeThemePaths] = $this->resolveThemePresentation();
+        $mergedContext = array_merge(['theme' => $themeContext], $context);
+
+        $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
+            ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
+            : $this->renderer->render($template, $mergedContext);
 
         return $this->responseFactory
             ->createResponse($status)
@@ -127,30 +130,40 @@ final readonly class AdminResponder
 
     /**
      * @return array{
-     *     id: string,
-     *     label: string,
-     *     brand_name: string,
-     *     stylesheets: list<string>,
-     *     scripts: list<string>,
-     *     variables: array<string, mixed>,
+     *     0: array{
+     *         id: string,
+     *         label: string,
+     *         brand_name: string,
+     *         stylesheets: list<string>,
+     *         scripts: list<string>,
+     *         variables: array<string, mixed>,
+     *     },
+     *     1: list<string>|null,
      * }
      */
-    private function themeContext(): array
+    private function resolveThemePresentation(): array
     {
-        $theme = $this->settingsResolver !== null
-            ? $this->settingsResolver->activeTheme()
-            : $this->theme;
-        $brandName = $this->settingsResolver !== null
-            ? $this->settingsResolver->brandName()
-            : $this->brandName;
+        if ($this->settingsResolver !== null) {
+            $settings = $this->settingsResolver->settings();
+            $theme = $this->settingsResolver->resolveTheme($settings);
+            $brandName = $settings->brandName;
+            $activeThemePaths = $theme->templatePaths();
+        } else {
+            $theme = $this->theme;
+            $brandName = $this->brandName;
+            $activeThemePaths = null;
+        }
 
         return [
-            'id' => $theme->id(),
-            'label' => $theme->label(),
-            'brand_name' => $brandName,
-            'stylesheets' => $theme->stylesheets(),
-            'scripts' => $theme->scripts(),
-            'variables' => $theme->variables(),
+            [
+                'id' => $theme->id(),
+                'label' => $theme->label(),
+                'brand_name' => $brandName,
+                'stylesheets' => $theme->stylesheets(),
+                'scripts' => $theme->scripts(),
+                'variables' => $theme->variables(),
+            ],
+            $activeThemePaths,
         ];
     }
 

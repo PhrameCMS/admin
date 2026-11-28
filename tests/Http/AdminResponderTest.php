@@ -1,0 +1,370 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Tests\Http;
+
+use Nyholm\Psr7\Factory\Psr17Factory;
+use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Navigation\AdminMenuBuilder;
+use PhrameCms\Admin\Tests\Support\CountingConfigStorage;
+use PhrameCms\Admin\Theme\AdminSettingsResolver;
+use PhrameCms\Admin\Theme\AdminThemeRegistry;
+use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
+
+final class AdminResponderTest extends TestCase
+{
+    /** @var list<string> */
+    private array $tempDirs = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->tempDirs as $dir) {
+            self::removeDirectory($dir);
+        }
+
+        $this->tempDirs = [];
+    }
+
+    public function testHtmlRenderPageAndErrorReadAdminSettingsOncePerRenderAndReflectLiveChanges(): void
+    {
+        $darkTemplates = $this->createTempDir();
+        file_put_contents(
+            $darkTemplates . '/layout.html.twig',
+            <<<'TWIG'
+            {% extends '@admin_base/layout.html.twig' %}
+
+            {% block brand %}
+                <a class="admin-brand-link" href="/admin" data-theme-brand="custom_dark">{{ theme.brand_name }} (Dark)</a>
+            {% endblock %}
+            TWIG,
+        );
+
+        $defaultTheme = new DefaultAdminTheme();
+        $darkTheme = self::createTheme(
+            id: 'custom_dark',
+            label: 'Custom Dark',
+            templatePaths: [$darkTemplates],
+            stylesheets: ['/admin/assets/admin.css', '/admin/assets/custom_dark.css'],
+        );
+
+        $spyStorage = new CountingConfigStorage();
+        $resolver = new AdminSettingsResolver(
+            themeRegistry: new AdminThemeRegistry([$defaultTheme, $darkTheme]),
+            configStorage: $spyStorage,
+        );
+        $renderer = TwigTemplateRenderer::fromSettingsResolver($resolver);
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+            theme: $defaultTheme,
+            settingsResolver: $resolver,
+        );
+
+        // 1. html() reads admin.settings exactly once
+        $loginResp = $responder->html('login.html.twig', [
+            'page_title' => 'Sign in',
+            'username' => '',
+            'error' => null,
+            'csrf_token' => '',
+        ]);
+        self::assertSame(200, $loginResp->getStatusCode());
+        self::assertSame(1, $spyStorage->readCount('admin.settings'));
+        $loginHtml = (string) $loginResp->getBody();
+        self::assertStringContainsString('<title>Sign in — PhrameCMS Admin</title>', $loginHtml);
+        self::assertStringNotContainsString('custom_dark.css', $loginHtml);
+
+        // 2. renderPage() reads admin.settings exactly once
+        $dashboardResp = $responder->renderPage(
+            request: $psr17->createServerRequest('GET', 'http://localhost/admin'),
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+        );
+        self::assertSame(200, $dashboardResp->getStatusCode());
+        self::assertSame(2, $spyStorage->readCount('admin.settings'));
+        self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', (string) $dashboardResp->getBody());
+
+        // 3. error() reads admin.settings exactly once
+        $errorResp = $responder->error(
+            request: $psr17->createServerRequest('GET', 'http://localhost/admin/missing'),
+            status: 404,
+            title: 'Not Found',
+            message: 'Page missing.',
+        );
+        self::assertSame(404, $errorResp->getStatusCode());
+        self::assertSame(3, $spyStorage->readCount('admin.settings'));
+        self::assertStringContainsString('404 — Not Found', (string) $errorResp->getBody());
+
+        // 4. Update admin.settings between renders on the same instances -> reflected immediately with 1 read per render
+        $spyStorage->write('admin.settings', [
+            'theme' => 'custom_dark',
+            'brand_name' => 'Dark Editorial',
+        ]);
+
+        $darkDashboardResp = $responder->renderPage(
+            request: $psr17->createServerRequest('GET', 'http://localhost/admin'),
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+        );
+        self::assertSame(200, $darkDashboardResp->getStatusCode());
+        self::assertSame(4, $spyStorage->readCount('admin.settings'));
+
+        $darkHtml = (string) $darkDashboardResp->getBody();
+        self::assertStringContainsString('<title>Dashboard — Dark Editorial Admin</title>', $darkHtml);
+        self::assertStringContainsString('data-theme-brand="custom_dark"', $darkHtml);
+        self::assertStringContainsString('Dark Editorial (Dark)', $darkHtml);
+        self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $darkHtml);
+
+        // 5. Switch back to default -> reverts immediately with 1 read
+        $spyStorage->write('admin.settings', [
+            'theme' => 'default',
+            'brand_name' => 'Light Studio',
+        ]);
+
+        $revertedResp = $responder->html('login.html.twig', [
+            'page_title' => 'Sign in',
+            'username' => '',
+            'error' => null,
+            'csrf_token' => '',
+        ]);
+        self::assertSame(5, $spyStorage->readCount('admin.settings'));
+        $revertedHtml = (string) $revertedResp->getBody();
+        self::assertStringContainsString('<title>Sign in — Light Studio Admin</title>', $revertedHtml);
+        self::assertStringNotContainsString('data-theme-brand="custom_dark"', $revertedHtml);
+        self::assertStringNotContainsString('custom_dark.css', $revertedHtml);
+    }
+
+    public function testHtmlWithPlainTemplateRendererFallsBackToRenderAndStillReadsSettingsOnce(): void
+    {
+        $spyStorage = new CountingConfigStorage();
+        $spyStorage->write('admin.settings', [
+            'theme' => 'custom_dark',
+            'brand_name' => 'Plain Renderer Brand',
+        ]);
+
+        $darkTheme = self::createTheme(
+            id: 'custom_dark',
+            label: 'Custom Dark',
+            stylesheets: ['/admin/assets/custom_dark.css'],
+        );
+        $resolver = new AdminSettingsResolver(
+            themeRegistry: new AdminThemeRegistry([new DefaultAdminTheme(), $darkTheme]),
+            configStorage: $spyStorage,
+        );
+
+        $capturingRenderer = new class implements TemplateRendererInterface {
+            public ?string $lastTemplate = null;
+
+            /** @var array<string, mixed> */
+            public array $lastContext = [];
+
+            public function render(string $template, array $context = []): string
+            {
+                $this->lastTemplate = $template;
+                $this->lastContext = $context;
+
+                return '<rendered />';
+            }
+        };
+
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $capturingRenderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+            settingsResolver: $resolver,
+        );
+
+        $response = $responder->html('probe.html.twig', ['extra' => 'value']);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('<rendered />', (string) $response->getBody());
+        self::assertSame(1, $spyStorage->readCount('admin.settings'));
+        self::assertSame('probe.html.twig', $capturingRenderer->lastTemplate);
+        self::assertSame('value', $capturingRenderer->lastContext['extra'] ?? null);
+        self::assertIsArray($capturingRenderer->lastContext['theme'] ?? null);
+        self::assertSame('custom_dark', $capturingRenderer->lastContext['theme']['id'] ?? null);
+        self::assertSame('Plain Renderer Brand', $capturingRenderer->lastContext['theme']['brand_name'] ?? null);
+    }
+
+    public function testHtmlWithoutSettingsResolverUsesInjectedThemeAndDefaultBrandWithZeroStorageReads(): void
+    {
+        $customTemplates = $this->createTempDir();
+        file_put_contents(
+            $customTemplates . '/probe.html.twig',
+            '{{ theme.id }}|{{ theme.brand_name }}|{{ theme.stylesheets|join(",") }}',
+        );
+
+        $customTheme = self::createTheme(
+            id: 'static_custom',
+            label: 'Static Custom',
+            templatePaths: [$customTemplates],
+            stylesheets: ['/admin/assets/static.css'],
+        );
+
+        $renderer = TwigTemplateRenderer::fromLayers(
+            activeThemePaths: $customTheme->templatePaths(),
+        );
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+            theme: $customTheme,
+            brandName: '   ',
+            settingsResolver: null,
+        );
+
+        $response = $responder->html('probe.html.twig');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('static_custom|PhrameCMS|/admin/assets/static.css', (string) $response->getBody());
+    }
+
+    private function createAllowAllPolicyEnforcer(): PolicyEnforcerInterface
+    {
+        return new class implements PolicyEnforcerInterface {
+            public function assertAllowed(
+                ActorInterface $actor,
+                string $operation,
+                array $requiredPermissions,
+                array $context = [],
+            ): void {}
+        };
+    }
+
+    /**
+     * @param list<string> $templatePaths
+     * @param list<string> $stylesheets
+     */
+    private static function createTheme(
+        string $id,
+        string $label,
+        array $templatePaths = [],
+        array $stylesheets = ['/admin/assets/admin.css'],
+    ): AdminThemeInterface {
+        return new class ($id, $label, $templatePaths, $stylesheets) implements AdminThemeInterface {
+            /**
+             * @param list<string> $templatePaths
+             * @param list<string> $stylesheets
+             */
+            public function __construct(
+                private readonly string $id,
+                private readonly string $label,
+                private readonly array $templatePaths,
+                private readonly array $stylesheets,
+            ) {}
+
+            public function id(): string
+            {
+                return $this->id;
+            }
+
+            public function label(): string
+            {
+                return $this->label;
+            }
+
+            public function templatePaths(): array
+            {
+                return $this->templatePaths;
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return $this->stylesheets;
+            }
+
+            public function scripts(): array
+            {
+                return ['/admin/assets/admin.js'];
+            }
+
+            public function variables(): array
+            {
+                return [];
+            }
+        };
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function minimalDashboardContext(): array
+    {
+        return [
+            'schema' => [
+                'permitted' => true,
+                'entity_type_count' => 0,
+                'bundle_count' => 0,
+                'bundles' => [],
+            ],
+            'queue' => [
+                'permitted' => true,
+                'draft_count' => 0,
+                'in_review_count' => 0,
+                'skipped_bundles' => 0,
+                'items' => [],
+            ],
+            'audit' => [
+                'permitted' => true,
+                'agent_count' => 0,
+                'denied_count' => 0,
+                'agent_activity' => [],
+                'denied_attempts' => [],
+            ],
+        ];
+    }
+
+    private function createTempDir(): string
+    {
+        $dir = sys_get_temp_dir() . '/phrame_admin_responder_' . bin2hex(random_bytes(8));
+        mkdir($dir, 0o777, true);
+        $this->tempDirs[] = $dir;
+
+        return $dir;
+    }
+
+    private static function removeDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $entries = scandir($dir);
+        if (!is_array($entries)) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+
+            $path = $dir . '/' . $entry;
+            if (is_dir($path)) {
+                self::removeDirectory($path);
+            } else {
+                unlink($path);
+            }
+        }
+
+        rmdir($dir);
+    }
+}

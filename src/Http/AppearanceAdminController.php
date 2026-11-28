@@ -11,6 +11,7 @@ use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\Exception\ConfigException;
 use PhrameCms\Config\Exception\ConfigValidationException;
 use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -39,6 +40,7 @@ final readonly class AppearanceAdminController
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
         string $defaultTheme = DefaultAdminTheme::ID,
         string $defaultBrandName = AdminResponder::DEFAULT_BRAND_NAME,
+        private ?PolicyEnforcerInterface $policyEnforcer = null,
     ) {
         $trimmedTheme = trim($defaultTheme);
         $this->defaultTheme = $trimmedTheme !== '' ? $trimmedTheme : DefaultAdminTheme::ID;
@@ -75,6 +77,12 @@ final readonly class AppearanceAdminController
             'reason' => $reason,
         ];
 
+        try {
+            $this->assertCanWriteSettings($context->actor);
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        }
+
         if (!$this->themeRegistry->has($theme)) {
             $errorMessage = $theme === ''
                 ? 'Please select an installed admin theme.'
@@ -86,6 +94,7 @@ final readonly class AppearanceAdminController
                 formErrors: [$errorMessage],
                 submittedValues: $submittedValues,
                 status: 422,
+                enforceReadPermission: false,
             );
         }
 
@@ -270,6 +279,31 @@ final readonly class AppearanceAdminController
                 'themes' => $themes,
             ],
             status: $status,
+        );
+    }
+
+    private function assertCanWriteSettings(ActorInterface $actor): void
+    {
+        if ($this->policyEnforcer === null) {
+            return;
+        }
+
+        try {
+            $this->policyEnforcer->assertAllowed(
+                actor: $actor,
+                operation: 'config.set',
+                requiredPermissions: ['config.write'],
+            );
+
+            return;
+        } catch (AuthorizationException) {
+            // Fall through to check the config-name-scoped permission.
+        }
+
+        $this->policyEnforcer->assertAllowed(
+            actor: $actor,
+            operation: 'config.set',
+            requiredPermissions: ['config.' . AdminSettingsSchemaProvider::CONFIG_NAME . '.write'],
         );
     }
 

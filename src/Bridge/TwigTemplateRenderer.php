@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Bridge;
 
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use Twig\Environment;
@@ -18,7 +19,7 @@ use Twig\Loader\FilesystemLoader;
  * Twig types are strictly encapsulated inside this bridge and never exposed in
  * any public contract or method signature.
  */
-final class TwigTemplateRenderer implements TemplateRendererInterface
+final class TwigTemplateRenderer implements ThemeAwareTemplateRendererInterface
 {
     public const string BASE_NAMESPACE = 'admin_base';
     public const string NAMESPACE_PATTERN = '/\A[a-z][a-z0-9_]*\z/';
@@ -70,13 +71,18 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         $this->settingsResolver = $settingsResolver;
         $this->namespaces = $normalizedNamespaces;
 
+        $validatedOverridePaths = self::validateOverridePaths($projectOverridePaths);
+
         if ($settingsResolver !== null) {
-            $this->projectOverridePaths = self::validateOverridePaths($templatePaths);
+            $this->projectOverridePaths = [
+                ...$validatedOverridePaths,
+                ...self::validateOverridePaths($templatePaths),
+            ];
 
             return;
         }
 
-        $this->projectOverridePaths = self::validateOverridePaths($projectOverridePaths);
+        $this->projectOverridePaths = $validatedOverridePaths;
         $paths = self::normalizeTemplatePaths($templatePaths, $builtInTemplatesDir);
         $this->environments['static'] = self::createEnvironment(
             $paths,
@@ -141,13 +147,13 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
         array $namespaceProviders = [],
     ): self {
         return new self(
-            templatePaths: $projectOverridePaths === [] ? null : $projectOverridePaths,
             cacheDir: $cacheDir,
             debug: $debug,
             baseTemplatesDir: $builtInTemplatesDir,
             settingsResolver: $settingsResolver,
             namespaces: $namespaces,
             namespaceProviders: $namespaceProviders,
+            projectOverridePaths: $projectOverridePaths,
         );
     }
 
@@ -158,11 +164,33 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
      */
     public function render(string $template, array $context = []): string
     {
+        return $this->renderResolved($template, $context, null);
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     * @param list<string> $activeThemePaths
+     *
+     * @throws AdminTemplateException
+     */
+    public function renderWithThemePaths(string $template, array $context = [], array $activeThemePaths = []): string
+    {
+        return $this->renderResolved($template, $context, $activeThemePaths);
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     * @param list<string>|null $activeThemePaths
+     *
+     * @throws AdminTemplateException
+     */
+    private function renderResolved(string $template, array $context, ?array $activeThemePaths): string
+    {
         if (trim($template) === '') {
             throw new AdminTemplateException('Template name must be a non-empty string.');
         }
 
-        $twig = $this->resolveEnvironment();
+        $twig = $this->resolveEnvironment($activeThemePaths);
 
         try {
             return $twig->render($template, $context);
@@ -176,16 +204,18 @@ final class TwigTemplateRenderer implements TemplateRendererInterface
     }
 
     /**
+     * @param list<string>|null $activeThemePaths
+     *
      * @throws AdminTemplateException
      */
-    private function resolveEnvironment(): Environment
+    private function resolveEnvironment(?array $activeThemePaths = null): Environment
     {
         if ($this->settingsResolver === null) {
             return $this->environments['static'];
         }
 
-        $activeThemePaths = $this->settingsResolver->activeTheme()->templatePaths();
-        $layeredPaths = [...$this->projectOverridePaths, ...$activeThemePaths];
+        $resolvedThemePaths = $activeThemePaths ?? $this->settingsResolver->activeTheme()->templatePaths();
+        $layeredPaths = [...$this->projectOverridePaths, ...$resolvedThemePaths];
         $paths = self::normalizeTemplatePaths(
             $layeredPaths === [] ? null : $layeredPaths,
             $this->builtInTemplatesDir,

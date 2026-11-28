@@ -11,6 +11,7 @@ use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Form\FieldCoercionResult;
@@ -72,6 +73,7 @@ final class ContractBoundaryTest extends TestCase
     {
         $classes = [
             TemplateRendererInterface::class,
+            ThemeAwareTemplateRendererInterface::class,
             AdminMenuProviderInterface::class,
             AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,

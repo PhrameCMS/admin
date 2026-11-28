@@ -9,7 +9,9 @@ use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
+use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
+use PhrameCms\Admin\Tests\Support\CountingConfigStorage;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
@@ -549,6 +551,143 @@ final class TwigTemplateRendererTest extends TestCase
         self::assertSame('[DARK]MODULE_FALLBACK', $renderer->render('@acme_mod/unoverridden.html.twig'));
     }
 
+    public function testDirectConstructorWithSettingsResolverHonorsProjectOverridePathsAndLegacyTemplatePaths(): void
+    {
+        $defaultTemplates = $this->createTempDir();
+        $darkTemplates = $this->createTempDir();
+        $overrideDir = $this->createTempDir();
+        $legacyDir = $this->createTempDir();
+        $moduleDir = $this->createTempDir();
+
+        file_put_contents($defaultTemplates . '/layout.html.twig', '[DEFAULT]{% block body %}{% endblock %}');
+        file_put_contents($darkTemplates . '/layout.html.twig', '[DARK]{% block body %}{% endblock %}');
+        file_put_contents($defaultTemplates . '/root.html.twig', 'DEFAULT_ROOT');
+        file_put_contents($overrideDir . '/root.html.twig', 'OVERRIDE_ROOT');
+        file_put_contents($legacyDir . '/root.html.twig', 'LEGACY_ROOT');
+        file_put_contents($legacyDir . '/legacy_only.html.twig', 'LEGACY_ONLY');
+
+        file_put_contents($moduleDir . '/view.html.twig', '{% extends "layout.html.twig" %}{% block body %}MODULE_VIEW{% endblock %}');
+        file_put_contents($moduleDir . '/fallback.html.twig', '{% extends "layout.html.twig" %}{% block body %}MODULE_FALLBACK{% endblock %}');
+
+        mkdir($overrideDir . '/modules/acme_mod', 0o777, true);
+        file_put_contents($overrideDir . '/modules/acme_mod/view.html.twig', '{% extends "layout.html.twig" %}{% block body %}OVERRIDE_MOD{% endblock %}');
+
+        $defaultTheme = new DefaultAdminTheme(templatesDir: $defaultTemplates);
+        $darkTheme = self::createTheme('dark', 'Dark', [$darkTemplates]);
+
+        $storage = new InMemoryConfigStorage();
+        $resolver = new AdminSettingsResolver(new AdminThemeRegistry([$defaultTheme, $darkTheme]), $storage);
+
+        // 1. Direct constructor with settingsResolver + projectOverridePaths honors overrideDir for root & module namespaces
+        $directRenderer = new TwigTemplateRenderer(
+            baseTemplatesDir: $defaultTemplates,
+            settingsResolver: $resolver,
+            namespaces: ['acme_mod' => $moduleDir],
+            projectOverridePaths: [$overrideDir],
+        );
+
+        self::assertInstanceOf(ThemeAwareTemplateRendererInterface::class, $directRenderer);
+        self::assertSame('OVERRIDE_ROOT', $directRenderer->render('root.html.twig'));
+        self::assertSame('[DEFAULT]OVERRIDE_MOD', $directRenderer->render('@acme_mod/view.html.twig'));
+        self::assertSame('[DEFAULT]MODULE_FALLBACK', $directRenderer->render('@acme_mod/fallback.html.twig'));
+
+        $storage->write('admin.settings', ['theme' => 'dark', 'brand_name' => 'Dark']);
+        self::assertSame('[DARK]OVERRIDE_MOD', $directRenderer->render('@acme_mod/view.html.twig'));
+        self::assertSame('[DARK]MODULE_FALLBACK', $directRenderer->render('@acme_mod/fallback.html.twig'));
+
+        // 2. Legacy constructor passing templatePaths alongside settingsResolver continues working
+        $legacyRenderer = new TwigTemplateRenderer(
+            templatePaths: [$legacyDir],
+            baseTemplatesDir: $defaultTemplates,
+            settingsResolver: $resolver,
+        );
+        self::assertSame('LEGACY_ROOT', $legacyRenderer->render('root.html.twig'));
+
+        // 3. When both projectOverridePaths and templatePaths are passed, projectOverridePaths takes precedence
+        $combinedRenderer = new TwigTemplateRenderer(
+            templatePaths: [$legacyDir],
+            baseTemplatesDir: $defaultTemplates,
+            settingsResolver: $resolver,
+            projectOverridePaths: [$overrideDir],
+        );
+        self::assertSame('OVERRIDE_ROOT', $combinedRenderer->render('root.html.twig'));
+        self::assertSame('LEGACY_ONLY', $combinedRenderer->render('legacy_only.html.twig'));
+
+        // 4. Blank projectOverridePaths fails fast even when settingsResolver is non-null
+        try {
+            new TwigTemplateRenderer(
+                settingsResolver: $resolver,
+                projectOverridePaths: ['   '],
+            );
+            self::fail('Expected AdminTemplateException for blank projectOverridePaths with settingsResolver.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Template directory path must be a non-empty string.', $exception->getMessage());
+        }
+
+        // 5. Blank legacy templatePaths also fails fast when settingsResolver is non-null
+        try {
+            new TwigTemplateRenderer(
+                templatePaths: ['   '],
+                settingsResolver: $resolver,
+            );
+            self::fail('Expected AdminTemplateException for blank templatePaths with settingsResolver.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Template directory path must be a non-empty string.', $exception->getMessage());
+        }
+    }
+
+    public function testRenderWithThemePathsUsesExplicitPathsWithoutReadingSettingsStorage(): void
+    {
+        $defaultTemplates = $this->createTempDir();
+        $darkTemplates = $this->createTempDir();
+        $overrideTemplates = $this->createTempDir();
+
+        file_put_contents($defaultTemplates . '/probe.html.twig', 'DEFAULT_PROBE:{{ label }}');
+        file_put_contents($darkTemplates . '/probe.html.twig', 'DARK_PROBE:{{ label }}');
+        file_put_contents($defaultTemplates . '/base_only.html.twig', 'BASE_ONLY:{{ label }}');
+        file_put_contents($overrideTemplates . '/override_only.html.twig', 'OVERRIDE_ONLY:{{ label }}');
+        file_put_contents($darkTemplates . '/override_only.html.twig', 'DARK_SHOULD_NOT_WIN');
+
+        $defaultTheme = new DefaultAdminTheme(templatesDir: $defaultTemplates);
+        $darkTheme = self::createTheme('dark', 'Dark', [$darkTemplates]);
+        $spyStorage = new CountingConfigStorage();
+        $resolver = new AdminSettingsResolver(new AdminThemeRegistry([$defaultTheme, $darkTheme]), $spyStorage);
+
+        $renderer = TwigTemplateRenderer::fromSettingsResolver(
+            settingsResolver: $resolver,
+            projectOverridePaths: [$overrideTemplates],
+            builtInTemplatesDir: $defaultTemplates,
+        );
+
+        // renderWithThemePaths() uses the supplied theme paths without calling ConfigStorageInterface::read()
+        self::assertSame('DARK_PROBE:ok', $renderer->renderWithThemePaths('probe.html.twig', ['label' => 'ok'], [$darkTemplates]));
+        self::assertSame('DEFAULT_PROBE:ok', $renderer->renderWithThemePaths('probe.html.twig', ['label' => 'ok'], [$defaultTemplates]));
+        self::assertSame('OVERRIDE_ONLY:ok', $renderer->renderWithThemePaths('override_only.html.twig', ['label' => 'ok'], [$darkTemplates]));
+        self::assertSame('BASE_ONLY:ok', $renderer->renderWithThemePaths('base_only.html.twig', ['label' => 'ok'], []));
+        self::assertSame(0, $spyStorage->readCount('admin.settings'));
+
+        // Direct render() still resolves dynamically from settingsResolver
+        $spyStorage->write('admin.settings', ['theme' => 'dark', 'brand_name' => 'Dark']);
+        self::assertSame('DARK_PROBE:live', $renderer->render('probe.html.twig', ['label' => 'live']));
+        self::assertSame(1, $spyStorage->readCount('admin.settings'));
+
+        // Empty template name still throws AdminTemplateException
+        try {
+            $renderer->renderWithThemePaths('   ', [], [$darkTemplates]);
+            self::fail('Expected AdminTemplateException for blank template name in renderWithThemePaths.');
+        } catch (AdminTemplateException $exception) {
+            self::assertSame('Template name must be a non-empty string.', $exception->getMessage());
+        }
+
+        // Static renderer also supports renderWithThemePaths() using static layers
+        $staticRenderer = TwigTemplateRenderer::fromLayers(
+            projectOverridePaths: [$overrideTemplates],
+            activeThemePaths: [$darkTemplates],
+            builtInTemplatesDir: $defaultTemplates,
+        );
+        self::assertSame('DARK_PROBE:static', $staticRenderer->renderWithThemePaths('probe.html.twig', ['label' => 'static'], [$defaultTemplates]));
+    }
+
     public function testInvalidReservedDuplicateAndMissingNamespacesFailFast(): void
     {
         $validDir = $this->createTempDir();
@@ -649,6 +788,58 @@ final class TwigTemplateRendererTest extends TestCase
         } catch (AdminTemplateException $exception) {
             self::assertStringContainsString('must be an existing directory.', $exception->getMessage());
         }
+    }
+
+    /**
+     * @param list<string> $templatePaths
+     */
+    private static function createTheme(string $id, string $label, array $templatePaths): AdminThemeInterface
+    {
+        return new class ($id, $label, $templatePaths) implements AdminThemeInterface {
+            /**
+             * @param list<string> $templatePaths
+             */
+            public function __construct(
+                private readonly string $id,
+                private readonly string $label,
+                private readonly array $templatePaths,
+            ) {}
+
+            public function id(): string
+            {
+                return $this->id;
+            }
+
+            public function label(): string
+            {
+                return $this->label;
+            }
+
+            public function templatePaths(): array
+            {
+                return $this->templatePaths;
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return [];
+            }
+
+            public function scripts(): array
+            {
+                return [];
+            }
+
+            public function variables(): array
+            {
+                return [];
+            }
+        };
     }
 
     /**

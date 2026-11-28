@@ -58,9 +58,14 @@ final readonly class AdminSettingsResolver
         );
     }
 
+    public function resolveTheme(AdminSettings $settings): AdminThemeInterface
+    {
+        return $this->themeRegistry->resolve($settings->theme);
+    }
+
     public function activeTheme(): AdminThemeInterface
     {
-        return $this->themeRegistry->resolve($this->settings()->theme);
+        return $this->resolveTheme($this->settings());
     }
 
     public function brandName(): string

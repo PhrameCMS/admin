@@ -15,6 +15,7 @@ use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
+use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
@@ -32,6 +33,7 @@ use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
@@ -469,6 +471,129 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', (string) $dashResp->getBody());
     }
 
+    public function testInvalidThemeSubmissionEnforcesWriteRbacBeforeValidationWithoutAuditEntries(): void
+    {
+        // 1. config.write-only actor (no config.read) submitting invalid/empty theme receives 422
+        [$writerCookie, $writerCsrf] = $this->login('config_writer', 'writer-password');
+
+        $writerInvalid = $this->post('/admin/appearance', $writerCookie, [
+            '_csrf' => $writerCsrf,
+            'theme' => 'nonexistent_theme',
+            'brand_name' => 'Writer Brand',
+            'reason' => 'Testing invalid theme',
+        ]);
+        self::assertSame(422, $writerInvalid->getStatusCode());
+        self::assertSecurityHeadersPresent($writerInvalid);
+        $writerInvalidHtml = (string) $writerInvalid->getBody();
+        self::assertStringContainsString('Unknown admin theme &quot;nonexistent_theme&quot;', $writerInvalidHtml);
+        self::assertStringContainsString('value="Writer Brand"', $writerInvalidHtml);
+
+        $writerEmpty = $this->post('/admin/appearance', $writerCookie, [
+            '_csrf' => $writerCsrf,
+            'theme' => '',
+            'brand_name' => 'Writer Empty Brand',
+        ]);
+        self::assertSame(422, $writerEmpty->getStatusCode());
+        self::assertStringContainsString('Please select an installed admin theme.', (string) $writerEmpty->getBody());
+
+        // 2. Scoped config.admin.settings.write-only actor submitting invalid theme also receives 422
+        [$scopedCookie, $scopedCsrf] = $this->login('scoped_config_writer', 'scoped-writer-password');
+
+        $scopedInvalid = $this->post('/admin/appearance', $scopedCookie, [
+            '_csrf' => $scopedCsrf,
+            'theme' => 'nonexistent_theme',
+            'brand_name' => 'Scoped Brand',
+        ]);
+        self::assertSame(422, $scopedInvalid->getStatusCode());
+        self::assertStringContainsString('Unknown admin theme &quot;nonexistent_theme&quot;', (string) $scopedInvalid->getBody());
+
+        // 3. config.read-only actor submitting invalid/empty theme receives 403 (not 422)
+        [$readerCookie, $readerCsrf] = $this->login('config_reader', 'reader-password');
+
+        $readerInvalid = $this->post('/admin/appearance', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'theme' => 'nonexistent_theme',
+            'brand_name' => 'Reader Brand',
+        ]);
+        self::assertSame(403, $readerInvalid->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $readerInvalid->getBody());
+
+        $readerEmpty = $this->post('/admin/appearance', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'theme' => '',
+            'brand_name' => 'Reader Brand',
+        ]);
+        self::assertSame(403, $readerEmpty->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $readerEmpty->getBody());
+
+        // 4. Actor with neither config.read nor config.write submitting invalid/empty theme receives 403 (not 422)
+        [$noConfigCookie, $noConfigCsrf] = $this->login('no_config_user', 'noconfig-password');
+
+        $noConfigInvalid = $this->post('/admin/appearance', $noConfigCookie, [
+            '_csrf' => $noConfigCsrf,
+            'theme' => 'nonexistent_theme',
+            'brand_name' => 'No Config Brand',
+        ]);
+        self::assertSame(403, $noConfigInvalid->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $noConfigInvalid->getBody());
+
+        $noConfigEmpty = $this->post('/admin/appearance', $noConfigCookie, [
+            '_csrf' => $noConfigCsrf,
+            'theme' => '',
+            'brand_name' => 'No Config Brand',
+        ]);
+        self::assertSame(403, $noConfigEmpty->getStatusCode());
+        self::assertStringContainsString('Permission Denied', (string) $noConfigEmpty->getBody());
+
+        // 5. Verify zero config.set audit records were emitted across all invalid-theme requests
+        $adminContext = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'user_admin', type: ActorType::Human, roleIds: ['role_admin']),
+            correlationId: 'test-verify-zero-config-set-audits',
+        );
+        $auditResult = $this->operationBus->execute(new OperationRequest(
+            operation: 'audit.list',
+            input: ['operation' => 'config.set', 'limit' => 50],
+            context: $adminContext,
+        ));
+        self::assertSame([], $auditResult->data['records'] ?? null);
+
+        // 6. Scoped writer can still save a valid theme (302)
+        $scopedValid = $this->post('/admin/appearance', $scopedCookie, [
+            '_csrf' => $scopedCsrf,
+            'theme' => 'custom_dark',
+            'brand_name' => 'Scoped Brand',
+        ]);
+        self::assertSame(302, $scopedValid->getStatusCode());
+        self::assertSame('/admin/appearance?status=saved', $scopedValid->getHeaderLine('Location'));
+
+        // 7. Direct controller with policyEnforcer: null skips pre-check and returns 422 on invalid theme
+        $container = $this->kernel->container();
+        $themeRegistry = $container->get(AdminThemeRegistry::class);
+        $responder = $container->get(AdminResponder::class);
+        self::assertInstanceOf(AdminThemeRegistry::class, $themeRegistry);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+
+        $controllerWithoutEnforcer = new AppearanceAdminController(
+            operationBus: $this->operationBus,
+            themeRegistry: $themeRegistry,
+            responder: $responder,
+            policyEnforcer: null,
+        );
+        $directResp = $controllerWithoutEnforcer->update(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/appearance')
+                ->withAttribute(
+                    BearerAuthMiddleware::ACTOR_ATTRIBUTE,
+                    new AuthenticatedActor(id: 'user_no_config', type: ActorType::Human, roleIds: ['role_no_config']),
+                )
+                ->withParsedBody([
+                    'theme' => 'nonexistent_theme',
+                    'brand_name' => 'Direct Brand',
+                ]),
+        );
+        self::assertSame(422, $directResp->getStatusCode());
+    }
+
     public function testLoginDoesNotCrashWhenConfigStorageThrowsOnUninstalledDatabase(): void
     {
         $uninstalledStorage = new class implements ConfigStorageInterface {
@@ -557,6 +682,8 @@ final class AppearanceAdminIntegrationTest extends TestCase
 
         $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
         $roles->save(new Role(id: 'role_config_reader', name: 'config_reader', label: 'Config Reader', permissions: ['config.read']));
+        $roles->save(new Role(id: 'role_config_writer', name: 'config_writer', label: 'Config Writer', permissions: ['config.write']));
+        $roles->save(new Role(id: 'role_scoped_config_writer', name: 'scoped_config_writer', label: 'Scoped Config Writer', permissions: ['config.admin.settings.write']));
         $roles->save(new Role(id: 'role_no_config', name: 'no_config', label: 'Basic User', permissions: ['schema.read']));
 
         $now = new DateTimeImmutable('2026-11-25T09:00:00Z', new DateTimeZone('UTC'));
@@ -580,6 +707,26 @@ final class AppearanceAdminIntegrationTest extends TestCase
             createdAt: $now,
             updatedAt: $now,
             passwordHash: password_hash('reader-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_config_writer',
+            username: 'config_writer',
+            email: 'writer@example.test',
+            active: true,
+            roleIds: ['role_config_writer'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('writer-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_scoped_config_writer',
+            username: 'scoped_config_writer',
+            email: 'scoped-writer@example.test',
+            active: true,
+            roleIds: ['role_scoped_config_writer'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('scoped-writer-password', PASSWORD_ARGON2ID),
         ));
         $users->save(new User(
             id: 'user_no_config',

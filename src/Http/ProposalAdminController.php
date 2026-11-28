@@ -804,6 +804,10 @@ final readonly class ProposalAdminController
 
     private static function isConflictException(Throwable $exception): bool
     {
+        if (!$exception instanceof CoreException) {
+            return false;
+        }
+
         $className = $exception::class;
         if (str_ends_with($className, 'ProposalConflictException')) {
             return true;
