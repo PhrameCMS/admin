@@ -228,30 +228,115 @@ final class EntityReferenceOptionResolverTest extends TestCase
         self::assertCount(2, $exact->options);
         self::assertSame([['a', 2], ['b', 1]], $queries);
 
-        // 2. Cap exceeded on second bundle: a (2) + c (1) = 3 > 2 -> datalist with 2 capped items and total 3
+        // 2. Cap exceeded on the last bundle (all bundles inspected): a (2) + c (1) = 3 > 2 -> exact count (no +)
+        $queries = [];
+        $lastBundleOverflowDesc = new FormFieldDescriptor('ref', 'Ref', 'entity_reference', 'text', targetEntityType: 'taxonomy', targetBundles: ['a', 'c']);
+        $lastBundleOverflow = $resolver->resolveForDescriptors([$lastBundleOverflowDesc], $this->context())['ref'];
+        self::assertSame(EntityReferenceOptions::MODE_DATALIST, $lastBundleOverflow->mode);
+        self::assertCount(2, $lastBundleOverflow->options);
+        self::assertSame(
+            'Showing 2 of 3 taxonomy (a, c) targets. Enter an entity ID directly or select a suggestion.',
+            $lastBundleOverflow->helpText,
+        );
+        self::assertSame([['a', 2], ['c', 1]], $queries);
+
+        // 3. Cap exceeded on second bundle with remaining bundle b skipped: a (2) + c (1) = 3+ > 2 -> lower-bound '+'
         $queries = [];
         $overflowDesc = new FormFieldDescriptor('ref', 'Ref', 'entity_reference', 'text', targetEntityType: 'taxonomy', targetBundles: ['a', 'c', 'b']);
         $overflow = $resolver->resolveForDescriptors([$overflowDesc], $this->context())['ref'];
         self::assertSame(EntityReferenceOptions::MODE_DATALIST, $overflow->mode);
         self::assertCount(2, $overflow->options);
         self::assertSame(
-            'Showing 2 of 3 taxonomy (a, c, b) targets. Enter an entity ID directly or select a suggestion.',
+            'Showing 2 of 3+ taxonomy (a, c, b) targets. Enter an entity ID directly or select a suggestion.',
             $overflow->helpText,
         );
         // Stops after c because exceedsCap && remaining === 0 (never queries b)
         self::assertSame([['a', 2], ['c', 1]], $queries);
 
-        // 3. Single bundle already exceeds cap (total 5, limit 2) -> stops before next bundle
+        // 4. First bundle already exceeds cap (total 5, limit 2) with remaining bundles skipped -> lower-bound '+'
         $queries = [];
         $bundleData['a']['total'] = 5;
         $firstOverflow = $resolver->resolveForDescriptors([$overflowDesc], $this->context())['ref'];
         self::assertSame(EntityReferenceOptions::MODE_DATALIST, $firstOverflow->mode);
         self::assertCount(2, $firstOverflow->options);
         self::assertSame(
-            'Showing 2 of 5 taxonomy (a, c, b) targets. Enter an entity ID directly or select a suggestion.',
+            'Showing 2 of 5+ taxonomy (a, c, b) targets. Enter an entity ID directly or select a suggestion.',
             $firstOverflow->helpText,
         );
         self::assertSame([['a', 2]], $queries);
+
+        // 5. Single target bundle exceeds cap (total 5, limit 2) -> all bundles inspected -> exact count (no +)
+        $queries = [];
+        $singleOverflowDesc = new FormFieldDescriptor('ref', 'Ref', 'entity_reference', 'text', targetEntityType: 'taxonomy', targetBundles: ['a']);
+        $singleOverflow = $resolver->resolveForDescriptors([$singleOverflowDesc], $this->context())['ref'];
+        self::assertSame(EntityReferenceOptions::MODE_DATALIST, $singleOverflow->mode);
+        self::assertCount(2, $singleOverflow->options);
+        self::assertSame(
+            'Showing 2 of 5 taxonomy (a) targets. Enter an entity ID directly or select a suggestion.',
+            $singleOverflow->helpText,
+        );
+        self::assertSame([['a', 2]], $queries);
+
+        // 6. Earlier bundle exceeds total cap (total 5) but returns fewer items than cap -> continues to last bundle -> exact count (no +)
+        $queries = [];
+        $bundleData['a']['items'] = [
+            ['id' => 'ent_a1', 'displayLabel' => 'A1', 'fields' => []],
+        ];
+        $partialFillOverflow = $resolver->resolveForDescriptors([$lastBundleOverflowDesc], $this->context())['ref'];
+        self::assertSame(EntityReferenceOptions::MODE_DATALIST, $partialFillOverflow->mode);
+        self::assertCount(2, $partialFillOverflow->options);
+        self::assertSame(
+            'Showing 2 of 6 taxonomy (a, c) targets. Enter an entity ID directly or select a suggestion.',
+            $partialFillOverflow->helpText,
+        );
+        self::assertSame([['a', 2], ['c', 1]], $queries);
+    }
+
+    public function testDiscoveredMultiBundleOverflowIndicatesLowerBoundOnlyWhenBundlesSkipped(): void
+    {
+        $schemaOp = $this->createStubOperation('entity.schema', static fn(): OperationResult => new OperationResult(data: [
+            'schemas' => [
+                'taxonomy' => [
+                    'category' => ['type' => 'object'],
+                    'tag' => ['type' => 'object'],
+                ],
+            ],
+        ]));
+
+        $queries = [];
+        $listOp = $this->createStubOperation('entity.list', static function (array $input) use (&$queries): OperationResult {
+            $bundle = is_string($input['bundle'] ?? null) ? $input['bundle'] : '';
+            $queries[] = $bundle;
+
+            if ($bundle === 'category') {
+                return new OperationResult(data: [
+                    'items' => [
+                        ['id' => 'ent_cat_1', 'displayLabel' => 'Cat 1', 'fields' => []],
+                        ['id' => 'ent_cat_2', 'displayLabel' => 'Cat 2', 'fields' => []],
+                    ],
+                    'total' => 5,
+                ]);
+            }
+
+            return new OperationResult(data: [
+                'items' => [
+                    ['id' => 'ent_tag_1', 'displayLabel' => 'Tag 1', 'fields' => []],
+                ],
+                'total' => 3,
+            ]);
+        });
+
+        $resolver = new EntityReferenceOptionResolver($this->createBus([$schemaOp, $listOp]), maxInlineOptions: 2);
+        $descriptor = new FormFieldDescriptor('term', 'Term', 'entity_reference', 'text', targetEntityType: 'taxonomy', targetBundles: []);
+
+        $result = $resolver->resolveForDescriptors([$descriptor], $this->context())['term'];
+        self::assertSame(EntityReferenceOptions::MODE_DATALIST, $result->mode);
+        self::assertCount(2, $result->options);
+        self::assertSame(['category'], $queries);
+        self::assertSame(
+            'Showing 2 of 5+ taxonomy targets. Enter an entity ID directly or select a suggestion.',
+            $result->helpText,
+        );
     }
 
     public function testRbacAndEntityErrorsOnTargetBundleFallBackCleanlyToTextInput(): void

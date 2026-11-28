@@ -102,10 +102,12 @@ final readonly class EntityReferenceOptionResolver
         $optionsById = [];
         $totalCount = 0;
         $exceedsCap = false;
+        $truncated = false;
         $remaining = $this->maxInlineOptions;
 
         foreach ($bundles as $targetBundle) {
             if ($exceedsCap && $remaining <= 0) {
+                $truncated = true;
                 break;
             }
 
@@ -183,9 +185,10 @@ final readonly class EntityReferenceOptionResolver
             return EntityReferenceOptions::datalist(
                 options: $options,
                 helpText: sprintf(
-                    'Showing %d of %d %s targets. Enter an entity ID directly or select a suggestion.',
+                    'Showing %d of %d%s %s targets. Enter an entity ID directly or select a suggestion.',
                     count($options),
                     $totalCount,
+                    $truncated ? '+' : '',
                     self::formatTargetSummary($targetEntityType, $targetBundles),
                 ),
             );
