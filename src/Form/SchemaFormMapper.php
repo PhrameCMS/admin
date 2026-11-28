@@ -198,7 +198,7 @@ final readonly class SchemaFormMapper
             $name = $descriptor->name;
             $hasInput = array_key_exists($name, $submitted);
             $rawValue = $hasInput ? $submitted[$name] : null;
-            $widget = $this->resolveWidget($descriptor->fieldType);
+            $widget = $this->resolveWidget(FieldWidgetContext::fromDescriptor($descriptor));
 
             if ($descriptor->multiple) {
                 $errorCountBefore = count($errors);
@@ -331,12 +331,6 @@ final readonly class SchemaFormMapper
             : $this->inferFieldType($itemSchema);
 
         $schemaType = $this->resolveFallbackSchemaType($itemSchema);
-        $widget = $this->resolveWidget($fieldType);
-
-        $inputType = ($widget !== null && $storage !== null && $instance !== null)
-            ? $widget->inputType($storage, $instance)
-            : $this->mapInputType($fieldType, $schemaType);
-
         $label = $this->resolveLabel($fieldName, $propertySchema, $instance);
         $description = $this->resolveDescription($propertySchema, $instance);
         $required = $requiredInSchema || ($instance !== null && $instance->required);
@@ -349,6 +343,23 @@ final readonly class SchemaFormMapper
         $defaultValue = $instance !== null && $instance->defaultValue !== null
             ? $instance->defaultValue
             : ($propertySchema['default'] ?? null);
+
+        $widget = $this->resolveWidget(new FieldWidgetContext(
+            fieldName: $fieldName,
+            fieldType: $fieldType,
+            multiple: $multiple,
+            cardinality: $cardinality,
+            schemaType: $schemaType,
+            targetEntityType: $targetEntityType,
+            targetBundles: $targetBundles,
+            enumOptions: $enumOptions,
+            pattern: $pattern,
+            required: $required,
+        ));
+
+        $inputType = ($widget !== null && $storage !== null && $instance !== null)
+            ? $widget->inputType($storage, $instance)
+            : $this->mapInputType($fieldType, $schemaType);
 
         return new FormFieldDescriptor(
             name: $fieldName,
@@ -535,15 +546,9 @@ final readonly class SchemaFormMapper
         return null;
     }
 
-    private function resolveWidget(string $fieldType): ?FieldFormWidgetInterface
+    private function resolveWidget(FieldWidgetContext $context): ?FieldFormWidgetInterface
     {
-        foreach ($this->widgets as $widget) {
-            if ($widget->supports($fieldType)) {
-                return $widget;
-            }
-        }
-
-        return null;
+        return FieldWidgetResolver::resolve($this->widgets, $context);
     }
 
     private static function isBooleanField(FormFieldDescriptor $descriptor): bool

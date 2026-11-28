@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Form;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Contract\ContextAwareFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Form\EntityReferenceOptions;
 use PhrameCms\Admin\Form\FieldCoercionResult;
+use PhrameCms\Admin\Form\FieldWidgetContext;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Core\Exception\ValidationException;
@@ -563,5 +565,124 @@ final class FormViewBuilderTest extends TestCase
         self::assertSame(EntityReferenceOptions::MODE_TEXT, $defaultViews[0]['reference_mode']);
         self::assertSame([], $defaultViews[0]['reference_options']);
         self::assertNull($defaultViews[0]['reference_help']);
+    }
+
+    public function testResolvesContextAwareWidgetsConsistentlyForFormatForFormAndLegacyFallback(): void
+    {
+        $mediaPickerWidget = new class implements ContextAwareFieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return false;
+            }
+
+            public function supportsContext(FieldWidgetContext $context): bool
+            {
+                return $context->fieldType === 'entity_reference'
+                    && $context->targetEntityType === 'media';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@media/widgets/media_picker.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::empty();
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? 'media-formatted:' . $value : '';
+            }
+        };
+
+        $legacyRefWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'entity_reference';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::empty();
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? 'legacy-ref:' . $value : '';
+            }
+        };
+
+        $descriptors = [
+            new FormFieldDescriptor(
+                name: 'hero_image',
+                label: 'Hero Image',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                widgetTemplate: '@media/widgets/media_picker.html.twig',
+                targetEntityType: 'media',
+                targetBundles: ['image'],
+            ),
+            new FormFieldDescriptor(
+                name: 'gallery',
+                label: 'Gallery',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                multiple: true,
+                cardinality: FieldStorageDefinition::UNLIMITED_CARDINALITY,
+                widgetTemplate: '@media/widgets/media_picker.html.twig',
+                targetEntityType: 'media',
+                targetBundles: ['image', 'document'],
+            ),
+            new FormFieldDescriptor(
+                name: 'category',
+                label: 'Category',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                targetEntityType: 'taxonomy',
+                targetBundles: ['category'],
+            ),
+        ];
+
+        // 1. Context-aware widget formats matching media references (single + multi) and leaves taxonomy untouched
+        $mediaOnlyBuilder = new FormViewBuilder([$mediaPickerWidget]);
+        $views = $mediaOnlyBuilder->buildFieldViews($descriptors, [
+            'hero_image' => 'ent_med_1',
+            'gallery' => ['ent_med_2', 'ent_med_3'],
+            'category' => 'ent_cat_1',
+        ]);
+
+        self::assertSame('media-formatted:ent_med_1', $views[0]['value']);
+        self::assertSame(['media-formatted:ent_med_2', 'media-formatted:ent_med_3'], $views[1]['values']);
+        self::assertSame('ent_cat_1', $views[2]['value']);
+
+        // 2. When a legacy type-only entity_reference widget is registered BEFORE the context-aware widget,
+        //    the context-aware widget still handles media and the legacy widget formats non-media references
+        $combinedBuilder = new FormViewBuilder([$legacyRefWidget, $mediaPickerWidget]);
+        $combinedViews = $combinedBuilder->buildFieldViews($descriptors, [
+            'hero_image' => 'ent_med_1',
+            'gallery' => ['ent_med_2'],
+            'category' => 'ent_cat_1',
+        ]);
+
+        self::assertSame('media-formatted:ent_med_1', $combinedViews[0]['value']);
+        self::assertSame(['media-formatted:ent_med_2'], $combinedViews[1]['values']);
+        self::assertSame('legacy-ref:ent_cat_1', $combinedViews[2]['value']);
     }
 }

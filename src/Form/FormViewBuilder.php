@@ -96,7 +96,7 @@ final readonly class FormViewBuilder
                 ? $values[$descriptor->name]
                 : ($isRawSubmission ? null : $descriptor->defaultValue);
 
-            $widget = $this->resolveWidget($descriptor->fieldType);
+            $widget = $this->resolveWidget(FieldWidgetContext::fromDescriptor($descriptor));
             $singleValue = '';
             $checked = false;
             $multiValues = [];
@@ -451,15 +451,9 @@ final readonly class FormViewBuilder
         return '';
     }
 
-    private function resolveWidget(string $fieldType): ?FieldFormWidgetInterface
+    private function resolveWidget(FieldWidgetContext $context): ?FieldFormWidgetInterface
     {
-        foreach ($this->widgets as $widget) {
-            if ($widget->supports($fieldType)) {
-                return $widget;
-            }
-        }
-
-        return null;
+        return FieldWidgetResolver::resolve($this->widgets, $context);
     }
 
     private static function isBooleanDescriptor(FormFieldDescriptor $descriptor): bool

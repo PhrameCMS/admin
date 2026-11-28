@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Form;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Contract\ContextAwareFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Form\FieldCoercionResult;
+use PhrameCms\Admin\Form\FieldWidgetContext;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Core\Exception\ValidationException;
@@ -1195,5 +1197,253 @@ final class SchemaFormMapperTest extends TestCase
         $compiler = new BundleSchemaCompiler($registry, $fieldTypes);
 
         return [$compiler->compile('node', 'article'), $instances, $storages];
+    }
+
+    public function testContextAwareWidgetResolutionAcrossMappingAndCoercionWithLegacyFallback(): void
+    {
+        $mediaPickerWidget = new class implements ContextAwareFieldFormWidgetInterface {
+            /** @var array<string, FieldWidgetContext> */
+            public array $capturedContexts = [];
+
+            public function supports(string $fieldType): bool
+            {
+                return false;
+            }
+
+            public function supportsContext(FieldWidgetContext $context): bool
+            {
+                $this->capturedContexts[$context->fieldName] = $context;
+
+                return $context->fieldType === 'entity_reference'
+                    && $context->targetEntityType === 'media';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@media/widgets/media_picker.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                    return FieldCoercionResult::empty();
+                }
+
+                if (!is_string($rawValue) || !str_starts_with(strtolower(trim($rawValue)), 'med_')) {
+                    return FieldCoercionResult::errors([
+                        new ValidationError($path, 'Media reference must start with "med_".', 'pattern'),
+                    ]);
+                }
+
+                return FieldCoercionResult::value(strtolower(trim($rawValue)));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? trim($value) : '';
+            }
+        };
+
+        $legacyRefWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'entity_reference';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'search';
+            }
+
+            public function template(): string
+            {
+                return '@legacy/widgets/entity_ref.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                    return FieldCoercionResult::empty();
+                }
+
+                return FieldCoercionResult::value('legacy:' . trim(is_string($rawValue) ? $rawValue : ''));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? $value : '';
+            }
+        };
+
+        // 1. Without a legacy entity_reference widget, non-media entity_reference falls back to built-in handling
+        $mediaOnlyMapper = new SchemaFormMapper([$mediaPickerWidget]);
+
+        $storages = [
+            new FieldStorageDefinition(
+                entityType: 'content',
+                name: 'hero_image',
+                type: 'entity_reference',
+                cardinality: 1,
+                settings: ['target_entity_type' => 'media', 'target_bundles' => ['image']],
+            ),
+            new FieldStorageDefinition(
+                entityType: 'content',
+                name: 'gallery',
+                type: 'entity_reference',
+                cardinality: 4,
+                settings: ['target_entity_type' => 'media', 'target_bundles' => ['image', 'document']],
+            ),
+            new FieldStorageDefinition(
+                entityType: 'content',
+                name: 'category',
+                type: 'entity_reference',
+                cardinality: 1,
+                settings: ['target_entity_type' => 'taxonomy', 'target_bundles' => ['category']],
+            ),
+            new FieldStorageDefinition(
+                entityType: 'content',
+                name: 'status_code',
+                type: 'string',
+                cardinality: 1,
+                settings: ['enum' => ['open', 'closed'], 'pattern' => '^[a-z]+$'],
+            ),
+        ];
+        $instances = [
+            new FieldInstanceDefinition('content', 'article', 'hero_image', 'Hero Image', required: true),
+            new FieldInstanceDefinition('content', 'article', 'gallery', 'Gallery', required: false),
+            new FieldInstanceDefinition('content', 'article', 'category', 'Category', required: false),
+            new FieldInstanceDefinition('content', 'article', 'status_code', 'Status Code', required: true),
+        ];
+        $schema = [
+            'type' => 'object',
+            'required' => ['hero_image', 'status_code'],
+            'properties' => [
+                'hero_image' => [
+                    'type' => 'string',
+                    'x-target-entity-type' => 'media',
+                    'x-target-bundles' => ['image'],
+                ],
+                'gallery' => [
+                    'type' => 'array',
+                    'maxItems' => 4,
+                    'items' => [
+                        'type' => 'string',
+                        'x-target-entity-type' => 'media',
+                        'x-target-bundles' => ['image', 'document'],
+                    ],
+                ],
+                'category' => [
+                    'type' => 'string',
+                    'x-target-entity-type' => 'taxonomy',
+                    'x-target-bundles' => ['category'],
+                ],
+                'status_code' => [
+                    'type' => 'string',
+                    'enum' => ['open', 'closed'],
+                    'pattern' => '^[a-z]+$',
+                ],
+            ],
+        ];
+
+        $descriptors = $mediaOnlyMapper->mapFields($schema, $instances, $storages);
+
+        self::assertCount(4, $descriptors);
+        self::assertSame('text', $descriptors[0]->inputType);
+        self::assertSame('@media/widgets/media_picker.html.twig', $descriptors[0]->widgetTemplate);
+        self::assertSame('media', $descriptors[0]->targetEntityType);
+        self::assertSame(['image'], $descriptors[0]->targetBundles);
+
+        self::assertSame('@media/widgets/media_picker.html.twig', $descriptors[1]->widgetTemplate);
+        self::assertTrue($descriptors[1]->multiple);
+        self::assertSame(4, $descriptors[1]->cardinality);
+
+        self::assertNull($descriptors[2]->widgetTemplate);
+        self::assertSame('taxonomy', $descriptors[2]->targetEntityType);
+        self::assertSame(['category'], $descriptors[2]->targetBundles);
+
+        // Verify FieldWidgetContext received full metadata during mapFields()
+        $capturedContexts = $mediaPickerWidget->capturedContexts;
+        self::assertArrayHasKey('hero_image', $capturedContexts);
+        self::assertSame('hero_image', $capturedContexts['hero_image']->fieldName);
+        self::assertSame('entity_reference', $capturedContexts['hero_image']->fieldType);
+        self::assertFalse($capturedContexts['hero_image']->multiple);
+        self::assertSame(1, $capturedContexts['hero_image']->cardinality);
+        self::assertSame('string', $capturedContexts['hero_image']->schemaType);
+        self::assertSame('media', $capturedContexts['hero_image']->targetEntityType);
+        self::assertSame(['image'], $capturedContexts['hero_image']->targetBundles);
+        self::assertTrue($capturedContexts['hero_image']->required);
+
+        self::assertArrayHasKey('gallery', $capturedContexts);
+        self::assertTrue($capturedContexts['gallery']->multiple);
+        self::assertSame(4, $capturedContexts['gallery']->cardinality);
+        self::assertSame(['image', 'document'], $capturedContexts['gallery']->targetBundles);
+        self::assertFalse($capturedContexts['gallery']->required);
+
+        self::assertArrayHasKey('status_code', $capturedContexts);
+        self::assertSame(['open', 'closed'], $capturedContexts['status_code']->enumOptions);
+        self::assertSame('^[a-z]+$', $capturedContexts['status_code']->pattern);
+        self::assertTrue($capturedContexts['status_code']->required);
+
+        // 2. Coercion uses the exact same context-matched widget for media (single & multi) and built-in for taxonomy
+        $coerced = $mediaOnlyMapper->coerceSubmission($descriptors, [
+            'hero_image' => ' MED_HERO_1 ',
+            'gallery' => [' MED_1 ', '', 'MED_2'],
+            'category' => 'ent_tax_1',
+            'status_code' => 'open',
+        ]);
+        self::assertSame([
+            'hero_image' => 'med_hero_1',
+            'gallery' => ['med_1', 'med_2'],
+            'category' => 'ent_tax_1',
+            'status_code' => 'open',
+        ], $coerced);
+
+        // Full update coercion also uses the context-aware widget and rejects invalid media IDs
+        try {
+            $mediaOnlyMapper->coerceFullUpdateSubmission($descriptors, [
+                'hero_image' => 'ent_not_media',
+                'gallery' => ['med_1', 'bad_item'],
+                'category' => 'ent_tax_2',
+                'status_code' => 'open',
+            ]);
+            self::fail('Expected ValidationException from context-aware media widget coercion.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertSame(['Media reference must start with "med_".'], $errorsByPath['/hero_image']);
+            self::assertSame(['Media reference must start with "med_".'], $errorsByPath['/gallery/1']);
+            self::assertArrayNotHasKey('/category', $errorsByPath);
+        }
+
+        // 3. Schema-only mapping (without FieldStorageDefinition / FieldInstanceDefinition) still resolves context-aware widget
+        $schemaOnlyDescriptors = $mediaOnlyMapper->mapFields($schema);
+        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyDescriptors[0]->widgetTemplate);
+        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyDescriptors[1]->widgetTemplate);
+        self::assertNull($schemaOnlyDescriptors[2]->widgetTemplate);
+
+        // 4. Coexistence with legacy type-only entity_reference widget registered first:
+        //    context-aware widget wins for media, legacy widget handles non-media entity_reference
+        $combinedMapper = new SchemaFormMapper([$legacyRefWidget, $mediaPickerWidget]);
+        $combinedDescriptors = $combinedMapper->mapFields($schema, $instances, $storages);
+
+        self::assertSame('text', $combinedDescriptors[0]->inputType);
+        self::assertSame('@media/widgets/media_picker.html.twig', $combinedDescriptors[0]->widgetTemplate);
+        self::assertSame('search', $combinedDescriptors[2]->inputType);
+        self::assertSame('@legacy/widgets/entity_ref.html.twig', $combinedDescriptors[2]->widgetTemplate);
+
+        $combinedCoerced = $combinedMapper->coerceSubmission($combinedDescriptors, [
+            'hero_image' => ' MED_99 ',
+            'category' => ' ent_cat_42 ',
+            'status_code' => 'open',
+        ]);
+        self::assertSame([
+            'hero_image' => 'med_99',
+            'category' => 'legacy:ent_cat_42',
+            'status_code' => 'open',
+        ], $combinedCoerced);
     }
 }

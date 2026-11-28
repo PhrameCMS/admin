@@ -10,9 +10,11 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
+use PhrameCms\Admin\Contract\ContextAwareFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Form\FieldCoercionResult;
+use PhrameCms\Admin\Form\FieldWidgetContext;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Config\ConfigModule;
@@ -252,6 +254,179 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                 $exception->getMessage(),
             );
         }
+    }
+
+    public function testContextAwareMediaPickerWidgetRendersCoercesAndFormatsWithoutAffectingNonMediaReferences(): void
+    {
+        $mediaTemplatesDir = $this->createTempDir();
+        mkdir($mediaTemplatesDir . '/widgets', 0o777, true);
+        file_put_contents(
+            $mediaTemplatesDir . '/widgets/media_picker.html.twig',
+            <<<'TWIG'
+            <div class="media-picker-widget" data-media-picker="true" data-target-bundles="{{ field.target_bundles|join(',') }}">
+                <label class="form-label" for="field_{{ field.name }}">{{ field.label }}</label>
+                <input
+                    id="field_{{ field.name }}"
+                    class="form-input"
+                    type="{{ field.input_type }}"
+                    name="fields[{{ field.name }}]"
+                    value="{{ field.value }}"
+                    data-media-input="1"
+                >
+            </div>
+            TWIG,
+        );
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            self::createMediaPickerModule($mediaTemplatesDir),
+        ]);
+        $kernel->boot();
+
+        [$cookie, $csrf] = $this->seedAdminAndLogin($kernel);
+
+        $bus = $kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        $ctx = $this->adminContext();
+
+        // Seed media.image, taxonomy.category, and content.article with both a media reference and a taxonomy reference
+        $bus->execute(new OperationRequest('entity_type.create', ['id' => 'media', 'label' => 'Media'], $ctx));
+        $bus->execute(new OperationRequest('bundle.create', ['entity_type' => 'media', 'id' => 'image', 'label' => 'Image'], $ctx));
+        $bus->execute(new OperationRequest('field_storage.create', ['entity_type' => 'media', 'name' => 'filename', 'type' => 'string', 'cardinality' => 1], $ctx));
+        $bus->execute(new OperationRequest('field_instance.attach', ['entity_type' => 'media', 'bundle' => 'image', 'field_name' => 'filename', 'label' => 'Filename', 'required' => true], $ctx));
+
+        $bus->execute(new OperationRequest('entity_type.create', ['id' => 'taxonomy', 'label' => 'Taxonomy'], $ctx));
+        $bus->execute(new OperationRequest('bundle.create', ['entity_type' => 'taxonomy', 'id' => 'category', 'label' => 'Category'], $ctx));
+        $bus->execute(new OperationRequest('field_storage.create', ['entity_type' => 'taxonomy', 'name' => 'name', 'type' => 'string', 'cardinality' => 1], $ctx));
+        $bus->execute(new OperationRequest('field_instance.attach', ['entity_type' => 'taxonomy', 'bundle' => 'category', 'field_name' => 'name', 'label' => 'Name', 'required' => true], $ctx));
+
+        $bus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $bus->execute(new OperationRequest('bundle.create', ['entity_type' => 'content', 'id' => 'article', 'label' => 'Article'], $ctx));
+        $bus->execute(new OperationRequest('field_storage.create', ['entity_type' => 'content', 'name' => 'title', 'type' => 'string', 'cardinality' => 1], $ctx));
+        $bus->execute(new OperationRequest('field_instance.attach', ['entity_type' => 'content', 'bundle' => 'article', 'field_name' => 'title', 'label' => 'Title', 'required' => true], $ctx));
+
+        $bus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'hero_image',
+            'type' => 'entity_reference',
+            'cardinality' => 1,
+            'settings' => [
+                'target_entity_type' => 'media',
+                'target_bundles' => ['image'],
+            ],
+        ], $ctx));
+        $bus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'hero_image',
+            'label' => 'Hero Image',
+            'required' => false,
+        ], $ctx));
+
+        $bus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'category',
+            'type' => 'entity_reference',
+            'cardinality' => 1,
+            'settings' => [
+                'target_entity_type' => 'taxonomy',
+                'target_bundles' => ['category'],
+            ],
+        ], $ctx));
+        $bus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'category',
+            'label' => 'Category',
+            'required' => false,
+        ], $ctx));
+
+        $mediaEntity = $bus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'media',
+            'bundle' => 'image',
+            'fields' => ['filename' => 'banner.png'],
+        ], $ctx))->data['entity'] ?? null;
+        self::assertIsArray($mediaEntity);
+        $mediaId = $mediaEntity['id'] ?? null;
+        self::assertIsString($mediaId);
+
+        $catEntity = $bus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'taxonomy',
+            'bundle' => 'category',
+            'fields' => ['name' => 'Engineering'],
+        ], $ctx))->data['entity'] ?? null;
+        self::assertIsArray($catEntity);
+        $catId = $catEntity['id'] ?? null;
+        self::assertIsString($catId);
+
+        $httpKernel = $kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+
+        // 1. GET create form renders custom media picker for hero_image and standard <select> for category
+        $createFormResp = $this->get($httpKernel, '/admin/content/content/article/create', $cookie);
+        self::assertSame(200, $createFormResp->getStatusCode());
+        $createHtml = (string) $createFormResp->getBody();
+
+        self::assertStringContainsString('data-media-picker="true"', $createHtml);
+        self::assertStringContainsString('data-target-bundles="image"', $createHtml);
+        self::assertStringContainsString('name="fields[hero_image]"', $createHtml);
+        self::assertMatchesRegularExpression('/<select[^>]*name="fields\[category\]"/', $createHtml);
+        self::assertStringContainsString('Engineering (' . $catId . ')', $createHtml);
+
+        // 2. POST invalid media ID triggers custom context-aware widget validation (422)
+        $invalidResp = $this->post($httpKernel, '/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Media Article',
+                'hero_image' => 'invalid-media-id',
+                'category' => $catId,
+            ],
+        ]);
+        self::assertSame(422, $invalidResp->getStatusCode());
+        self::assertStringContainsString('Media ID must start with &quot;ent_&quot;.', (string) $invalidResp->getBody());
+
+        // 3. POST valid create coerces hero_image via MediaPickerFieldWidget (strips "media:" prefix + whitespace)
+        $createResp = $this->post($httpKernel, '/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Media Article',
+                'hero_image' => '  media:' . $mediaId . '  ',
+                'category' => $catId,
+            ],
+        ]);
+        self::assertSame(302, $createResp->getStatusCode());
+        $locationHeader = $createResp->getHeaderLine('Location');
+        if (preg_match('#/article/(ent_[a-f0-9]+)/edit#', $locationHeader, $match) !== 1) {
+            self::fail('Expected created article ID in redirect Location header, got: ' . $locationHeader);
+        }
+        $articleId = $match[1];
+
+        $stored = $bus->execute(new OperationRequest('entity.get', ['id' => $articleId], $ctx));
+        $storedEntity = $stored->data['entity'] ?? null;
+        self::assertIsArray($storedEntity);
+        $storedFields = $storedEntity['fields'] ?? null;
+        self::assertIsArray($storedFields);
+
+        self::assertSame($mediaId, $storedFields['hero_image']);
+        self::assertSame($catId, $storedFields['category']);
+
+        // 4. GET edit form formats stored hero_image via MediaPickerFieldWidget::formatForForm()
+        //    while category stays a standard selected <option>
+        $editFormResp = $this->get($httpKernel, "/admin/content/content/article/{$articleId}/edit", $cookie);
+        self::assertSame(200, $editFormResp->getStatusCode());
+        $editHtml = (string) $editFormResp->getBody();
+
+        self::assertStringContainsString('data-media-picker="true"', $editHtml);
+        self::assertStringContainsString('value="media:' . $mediaId . '"', $editHtml);
+        self::assertMatchesRegularExpression(
+            '/<option value="' . preg_quote($catId, '/') . '" selected>/',
+            $editHtml,
+        );
     }
 
     /**
@@ -669,6 +844,101 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                     },
                 );
                 $builder->tag('test.widget.markdown_high', FieldFormWidgetInterface::SERVICE_TAG, priority: 50);
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+    }
+
+    private static function createMediaPickerModule(string $mediaTemplatesDir): ModuleInterface
+    {
+        return new class ($mediaTemplatesDir) implements ModuleInterface {
+            public function __construct(private readonly string $mediaTemplatesDir) {}
+
+            public function name(): string
+            {
+                return 'test.media_picker';
+            }
+
+            public function dependencies(): array
+            {
+                return [EntityModule::NAME, AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $templatesDir = $this->mediaTemplatesDir;
+
+                $builder->singleton(
+                    'test.media_picker.template_ns',
+                    static fn(): AdminTemplateNamespaceProviderInterface => new class ($templatesDir) implements AdminTemplateNamespaceProviderInterface {
+                        public function __construct(private readonly string $templatesDir) {}
+
+                        public function namespaces(): array
+                        {
+                            return ['media_mod' => $this->templatesDir];
+                        }
+                    },
+                    [AdminTemplateNamespaceProviderInterface::SERVICE_TAG],
+                );
+
+                $builder->singleton(
+                    'test.widget.media_picker',
+                    static fn(): ContextAwareFieldFormWidgetInterface => new class implements ContextAwareFieldFormWidgetInterface {
+                        public function supports(string $fieldType): bool
+                        {
+                            return false;
+                        }
+
+                        public function supportsContext(FieldWidgetContext $context): bool
+                        {
+                            return $context->fieldType === 'entity_reference'
+                                && $context->targetEntityType === 'media';
+                        }
+
+                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        {
+                            return 'text';
+                        }
+
+                        public function template(): string
+                        {
+                            return '@media_mod/widgets/media_picker.html.twig';
+                        }
+
+                        public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                        {
+                            if ($rawValue === null || (is_string($rawValue) && trim($rawValue) === '')) {
+                                return FieldCoercionResult::empty();
+                            }
+
+                            if (!is_string($rawValue)) {
+                                return FieldCoercionResult::errors([
+                                    new ValidationError($path, 'Media ID must be a string.', 'type'),
+                                ]);
+                            }
+
+                            $normalized = trim($rawValue);
+                            if (str_starts_with($normalized, 'media:')) {
+                                $normalized = substr($normalized, 6);
+                            }
+
+                            if (!str_starts_with($normalized, 'ent_')) {
+                                return FieldCoercionResult::errors([
+                                    new ValidationError($path, 'Media ID must start with "ent_".', 'pattern'),
+                                ]);
+                            }
+
+                            return FieldCoercionResult::value($normalized);
+                        }
+
+                        public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                        {
+                            return is_string($value) && $value !== '' ? 'media:' . $value : '';
+                        }
+                    },
+                    [FieldFormWidgetInterface::SERVICE_TAG],
+                );
             }
 
             public function boot(ContainerInterface $container): void {}
