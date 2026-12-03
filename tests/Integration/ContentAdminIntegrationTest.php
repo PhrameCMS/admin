@@ -1476,7 +1476,15 @@ final class ContentAdminIntegrationTest extends TestCase
             $createHtml,
         );
         self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="required">(?:(?!<\/div>).)*?<input[^>]*data-color-hex[^>]*\bhidden\b[^>]*\bdisabled\b[^>]*>/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
             '/<div class="color-field" data-color-field="optional">.*?<input type="hidden" name="fields\[accent_color\]\[enabled\]" value="0">.*?<input[^>]*id="field_accent_color_enabled"[^>]*type="checkbox"[^>]*name="fields\[accent_color\]\[enabled\]"[^>]*value="1"[^>]*>.*?<input[^>]*id="field_accent_color"[^>]*type="color"[^>]*name="fields\[accent_color\]\[value\]"[^>]*value="#000000"/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="optional">(?:(?!<\/div>).)*?<input[^>]*data-color-hex[^>]*\bhidden\b[^>]*\bdisabled\b[^>]*>/s',
             $createHtml,
         );
         // Optional accent_color checkbox starts unchecked
@@ -1489,6 +1497,10 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('/type="email"[^>]*name="fields\[team_emails\]\[\]"/', $createHtml);
         self::assertMatchesRegularExpression(
             '/<div class="color-field color-field-multi" data-color-field="multi">.*?type="color"[^>]*data-color-picker[^>]*hidden.*?type="text"[^>]*name="fields\[palette\]\[\]"/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field color-field-multi" data-color-field="multi">(?:(?!<\/div>).)*?<input(?![^>]*\bdisabled\b)(?![^>]*\bhidden\b)[^>]*type="text"[^>]*name="fields\[palette\]\[\]"[^>]*data-color-hex[^>]*>/s',
             $createHtml,
         );
         // Strict CSP: zero inline scripts or inline on* handlers
@@ -1611,11 +1623,24 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $invalidHtml);
         // Untouched optional accent_color remains unchecked after 422 re-render
         self::assertDoesNotMatchRegularExpression('/<input[^>]*id="field_accent_color_enabled"[^>]*\bchecked\b/s', $invalidHtml);
+        // Hidden companion hex inputs stay disabled on 422 re-render so non-focusable inputs never block no-JS submission
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="required">(?:(?!<\/div>).)*?<input[^>]*value="not-a-color"[^>]*data-color-hex[^>]*\bhidden\b[^>]*\bdisabled\b[^>]*>/s',
+            $invalidHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="optional">(?:(?!<\/div>).)*?<input[^>]*data-color-hex[^>]*\bhidden\b[^>]*\bdisabled\b[^>]*>/s',
+            $invalidHtml,
+        );
 
-        // 7. /admin/assets/admin.js includes progressive color sync without unsafe HTML sinks
+        // 7. /admin/assets/admin.js includes progressive color sync without unsafe HTML sinks and re-enables hidden controls
         $jsBody = (string) $this->get('/admin/assets/admin.js', $cookie)->getBody();
         self::assertStringContainsString('data-color-field', $jsBody);
         self::assertStringContainsString('data-color-clear', $jsBody);
+        self::assertMatchesRegularExpression(
+            '/function\s+revealColorControls\s*\([^)]*\)\s*\{[^}]*controls\[i\]\.hidden\s*=\s*false;[^}]*controls\[i\]\.disabled\s*=\s*false;/s',
+            $jsBody,
+        );
         self::assertStringNotContainsString('innerHTML', $jsBody);
     }
 

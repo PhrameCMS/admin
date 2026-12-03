@@ -578,6 +578,7 @@
         );
         for (var i = 0; i < controls.length; i += 1) {
             controls[i].hidden = false;
+            controls[i].disabled = false;
         }
     }
 
