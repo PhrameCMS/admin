@@ -32,6 +32,13 @@
         });
     }
 
+    function revealMarkdownToolbars(root) {
+        var toolbars = root.querySelectorAll('[data-markdown-toolbar]');
+        for (var i = 0; i < toolbars.length; i += 1) {
+            toolbars[i].hidden = false;
+        }
+    }
+
     function initRepeaters() {
         document.addEventListener('click', function (event) {
             var addButton = event.target.closest('[data-repeater-add]');
@@ -54,6 +61,7 @@
                 }
 
                 var fragment = template.content.cloneNode(true);
+                revealMarkdownToolbars(fragment);
                 list.appendChild(fragment);
                 return;
             }
@@ -152,17 +160,425 @@
         });
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () {
-            initCopyButtons();
-            initRepeaters();
-            initConfirmPrompts();
-            initBulkSelection();
+    function isSafeLinkUrl(rawUrl) {
+        if (typeof rawUrl !== 'string') {
+            return false;
+        }
+
+        var trimmed = rawUrl.trim();
+        if (trimmed === '') {
+            return false;
+        }
+
+        if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
+            return false;
+        }
+
+        if (trimmed.charAt(0) === '/') {
+            return trimmed.charAt(1) !== '/' && trimmed.charAt(1) !== '\\';
+        }
+
+        var lower = trimmed.toLowerCase();
+        return (
+            lower.indexOf('http://') === 0 ||
+            lower.indexOf('https://') === 0 ||
+            lower.indexOf('mailto:') === 0
+        );
+    }
+
+    function appendInlineNodes(parent, text) {
+        var remaining = String(text || '');
+        var tokenRegex = /`([^`\n]+)`|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|_([^_\n]+)_/g;
+        var lastIndex = 0;
+        var match;
+
+        while ((match = tokenRegex.exec(remaining)) !== null) {
+            if (match.index > lastIndex) {
+                parent.appendChild(document.createTextNode(remaining.slice(lastIndex, match.index)));
+            }
+
+            if (match[1] !== undefined) {
+                var inlineCode = document.createElement('code');
+                inlineCode.textContent = match[1];
+                parent.appendChild(inlineCode);
+            } else if (match[2] !== undefined && match[3] !== undefined) {
+                var href = match[3].trim();
+                if (isSafeLinkUrl(href)) {
+                    var link = document.createElement('a');
+                    link.setAttribute('href', href);
+                    link.setAttribute('rel', 'noopener noreferrer');
+                    link.setAttribute('target', '_blank');
+                    link.textContent = match[2];
+                    parent.appendChild(link);
+                } else {
+                    parent.appendChild(document.createTextNode(match[0]));
+                }
+            } else if (match[4] !== undefined || match[5] !== undefined) {
+                var strong = document.createElement('strong');
+                strong.textContent = match[4] !== undefined ? match[4] : match[5];
+                parent.appendChild(strong);
+            } else if (match[6] !== undefined || match[7] !== undefined) {
+                var emphasis = document.createElement('em');
+                emphasis.textContent = match[6] !== undefined ? match[6] : match[7];
+                parent.appendChild(emphasis);
+            }
+
+            lastIndex = tokenRegex.lastIndex;
+        }
+
+        if (lastIndex < remaining.length) {
+            parent.appendChild(document.createTextNode(remaining.slice(lastIndex)));
+        }
+    }
+
+    function clearElement(element) {
+        while (element.firstChild) {
+            element.removeChild(element.firstChild);
+        }
+    }
+
+    function isBlockStart(line) {
+        var trimmed = line.trim();
+        if (trimmed === '') {
+            return true;
+        }
+
+        return (
+            /^```/.test(trimmed) ||
+            /^#{1,6}\s+/.test(trimmed) ||
+            /^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
+            /^>\s?/.test(trimmed) ||
+            /^[-*+]\s+/.test(trimmed) ||
+            /^\d+\.\s+/.test(trimmed)
+        );
+    }
+
+    function renderMarkdownPreview(container, source) {
+        clearElement(container);
+
+        var normalized = String(source || '').replace(/\r\n?|\u2028|\u2029/g, '\n');
+        if (normalized.trim() === '') {
+            var emptyNote = document.createElement('p');
+            emptyNote.className = 'markdown-preview-empty';
+            emptyNote.textContent = 'Nothing to preview.';
+            container.appendChild(emptyNote);
+            return;
+        }
+
+        var lines = normalized.split('\n');
+        var i = 0;
+
+        while (i < lines.length) {
+            var line = lines[i];
+            var trimmed = line.trim();
+
+            if (trimmed === '') {
+                i += 1;
+                continue;
+            }
+
+            if (/^```/.test(trimmed)) {
+                var codeLines = [];
+                i += 1;
+                while (i < lines.length && !/^```\s*$/.test(lines[i].trim())) {
+                    codeLines.push(lines[i]);
+                    i += 1;
+                }
+                if (i < lines.length) {
+                    i += 1;
+                }
+
+                var pre = document.createElement('pre');
+                var code = document.createElement('code');
+                code.textContent = codeLines.join('\n');
+                pre.appendChild(code);
+                container.appendChild(pre);
+                continue;
+            }
+
+            var headingMatch = /^(#{1,6})\s+([\s\S]+)$/.exec(trimmed);
+            if (headingMatch) {
+                var level = headingMatch[1].length;
+                var heading = document.createElement('h' + String(level));
+                appendInlineNodes(heading, headingMatch[2].trim());
+                container.appendChild(heading);
+                i += 1;
+                continue;
+            }
+
+            if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+                container.appendChild(document.createElement('hr'));
+                i += 1;
+                continue;
+            }
+
+            if (/^>\s?/.test(trimmed)) {
+                var quoteLines = [];
+                while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+                    quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+                    i += 1;
+                }
+                var blockquote = document.createElement('blockquote');
+                var quoteParagraph = document.createElement('p');
+                appendInlineNodes(quoteParagraph, quoteLines.join(' '));
+                blockquote.appendChild(quoteParagraph);
+                container.appendChild(blockquote);
+                continue;
+            }
+
+            if (/^[-*+]\s+/.test(trimmed)) {
+                var ul = document.createElement('ul');
+                while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+                    var ulItem = document.createElement('li');
+                    appendInlineNodes(ulItem, lines[i].trim().replace(/^[-*+]\s+/, ''));
+                    ul.appendChild(ulItem);
+                    i += 1;
+                }
+                container.appendChild(ul);
+                continue;
+            }
+
+            if (/^\d+\.\s+/.test(trimmed)) {
+                var ol = document.createElement('ol');
+                while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+                    var olItem = document.createElement('li');
+                    appendInlineNodes(olItem, lines[i].trim().replace(/^\d+\.\s+/, ''));
+                    ol.appendChild(olItem);
+                    i += 1;
+                }
+                container.appendChild(ol);
+                continue;
+            }
+
+            var paragraphLines = [trimmed];
+            i += 1;
+            while (i < lines.length && !isBlockStart(lines[i])) {
+                paragraphLines.push(lines[i].trim());
+                i += 1;
+            }
+
+            var paragraph = document.createElement('p');
+            for (var pIdx = 0; pIdx < paragraphLines.length; pIdx += 1) {
+                if (pIdx > 0) {
+                    paragraph.appendChild(document.createElement('br'));
+                }
+                appendInlineNodes(paragraph, paragraphLines[pIdx]);
+            }
+            container.appendChild(paragraph);
+        }
+    }
+
+    function applyMarkdownAction(textarea, action) {
+        var value = textarea.value;
+        var start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : value.length;
+        var end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : value.length;
+        var selected = value.slice(start, end);
+        var replacement = '';
+        var nextStart = start;
+        var nextEnd = end;
+
+        if (action === 'bold') {
+            var boldText = selected || 'bold text';
+            replacement = '**' + boldText + '**';
+            nextStart = start + 2;
+            nextEnd = nextStart + boldText.length;
+        } else if (action === 'italic') {
+            var italicText = selected || 'italic text';
+            replacement = '*' + italicText + '*';
+            nextStart = start + 1;
+            nextEnd = nextStart + italicText.length;
+        } else if (action === 'heading') {
+            var headingText = selected || 'Heading';
+            replacement = '## ' + headingText;
+            nextStart = start + 3;
+            nextEnd = nextStart + headingText.length;
+        } else if (action === 'link') {
+            var linkLabel = selected || 'link text';
+            var defaultUrl = 'https://';
+            replacement = '[' + linkLabel + '](' + defaultUrl + ')';
+            nextStart = start + linkLabel.length + 3;
+            nextEnd = nextStart + defaultUrl.length;
+        } else if (action === 'code') {
+            if (selected.indexOf('\n') !== -1) {
+                replacement = '```\n' + selected + '\n```';
+                nextStart = start + 4;
+                nextEnd = nextStart + selected.length;
+            } else {
+                var codeText = selected || 'code';
+                replacement = '`' + codeText + '`';
+                nextStart = start + 1;
+                nextEnd = nextStart + codeText.length;
+            }
+        } else if (action === 'list') {
+            if (selected) {
+                var prefixed = selected
+                    .split('\n')
+                    .map(function (item) {
+                        return item.trim() === '' ? '' : '- ' + item;
+                    })
+                    .join('\n');
+                replacement = prefixed;
+                nextStart = start;
+                nextEnd = start + replacement.length;
+            } else {
+                replacement = '- List item';
+                nextStart = start + 2;
+                nextEnd = start + replacement.length;
+            }
+        } else {
+            return;
+        }
+
+        textarea.value = value.slice(0, start) + replacement + value.slice(end);
+        textarea.focus();
+        if (typeof textarea.setSelectionRange === 'function') {
+            textarea.setSelectionRange(nextStart, nextEnd);
+        }
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function setMarkdownMode(editor, mode) {
+        var textarea = editor.querySelector('[data-markdown-input]');
+        var preview = editor.querySelector('[data-markdown-preview]');
+        if (!textarea || !preview) {
+            return;
+        }
+
+        var isPreview = mode === 'preview';
+        if (isPreview) {
+            renderMarkdownPreview(preview, textarea.value);
+        }
+
+        textarea.hidden = isPreview;
+        preview.hidden = !isPreview;
+
+        var formatButtons = editor.querySelectorAll('[data-markdown-format-controls] button');
+        for (var i = 0; i < formatButtons.length; i += 1) {
+            formatButtons[i].disabled = isPreview;
+        }
+
+        var modeButtons = editor.querySelectorAll('[data-md-mode]');
+        for (var j = 0; j < modeButtons.length; j += 1) {
+            var active = modeButtons[j].getAttribute('data-md-mode') === mode;
+            modeButtons[j].classList.toggle('is-active', active);
+            modeButtons[j].setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+    }
+
+    function initMarkdownEditors() {
+        revealMarkdownToolbars(document);
+
+        document.addEventListener('invalid', function (event) {
+            var target = event.target;
+            if (!target || typeof target.matches !== 'function' || !target.matches('[data-markdown-input]')) {
+                return;
+            }
+
+            var editor = target.closest('[data-markdown-editor]');
+            if (editor && target.hidden) {
+                setMarkdownMode(editor, 'write');
+            }
+        }, true);
+
+        document.addEventListener('click', function (event) {
+            var modeButton = event.target.closest('[data-md-mode]');
+            if (modeButton) {
+                var modeEditor = modeButton.closest('[data-markdown-editor]');
+                if (!modeEditor) {
+                    return;
+                }
+
+                var targetMode = modeButton.getAttribute('data-md-mode');
+                if (targetMode === 'write' || targetMode === 'preview') {
+                    setMarkdownMode(modeEditor, targetMode);
+                }
+                return;
+            }
+
+            var actionButton = event.target.closest('[data-md-action]');
+            if (!actionButton) {
+                return;
+            }
+
+            var editor = actionButton.closest('[data-markdown-editor]');
+            if (!editor) {
+                return;
+            }
+
+            var textarea = editor.querySelector('[data-markdown-input]');
+            if (!textarea || textarea.hidden) {
+                return;
+            }
+
+            var action = actionButton.getAttribute('data-md-action');
+            if (action) {
+                applyMarkdownAction(textarea, action);
+            }
         });
-    } else {
+    }
+
+    function slugify(value) {
+        var normalized = String(value || '')
+            .replace(/[æÆ]/g, 'ae')
+            .replace(/[øØ]/g, 'o')
+            .replace(/[åÅ]/g, 'a')
+            .replace(/ß/g, 'ss')
+            .replace(/[đĐ]/g, 'd')
+            .replace(/[łŁ]/g, 'l');
+
+        if (typeof normalized.normalize === 'function') {
+            normalized = normalized.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+        }
+
+        return normalized
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+    }
+
+    function initAutoSlug() {
+        var targets = document.querySelectorAll('input[data-slug-target]');
+        for (var i = 0; i < targets.length; i += 1) {
+            (function (target) {
+                var sourceId = target.getAttribute('data-slug-source');
+                if (!sourceId) {
+                    return;
+                }
+
+                var source = document.getElementById(sourceId);
+                if (!source || !('value' in source)) {
+                    return;
+                }
+
+                var manualOverride = String(target.value || '').trim() !== '';
+
+                target.addEventListener('input', function () {
+                    manualOverride = String(target.value || '').trim() !== '';
+                });
+
+                source.addEventListener('input', function () {
+                    if (manualOverride) {
+                        return;
+                    }
+
+                    target.value = slugify(source.value);
+                });
+            })(targets[i]);
+        }
+    }
+
+    function bootAdminUi() {
         initCopyButtons();
         initRepeaters();
         initConfirmPrompts();
         initBulkSelection();
+        initMarkdownEditors();
+        initAutoSlug();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootAdminUi);
+    } else {
+        bootAdminUi();
     }
 })();

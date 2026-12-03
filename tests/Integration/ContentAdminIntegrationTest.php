@@ -1266,6 +1266,149 @@ final class ContentAdminIntegrationTest extends TestCase
         return $authorId;
     }
 
+    public function testMarkdownToolbarAutoSlugBindingStrictCspAndSafeAdminJs(): void
+    {
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('entity_type.create', [
+            'id' => 'content',
+            'label' => 'Content',
+        ], $ctx));
+
+        // 1. Standard bundle with title, slug, markdown body, and plain summary
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'blog_post',
+            'label' => 'Blog Post',
+        ], $ctx));
+
+        // 2. Templated bundle using x-phrame-label-template with custom primary field `headline`
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'press_release',
+            'label' => 'Press Release',
+            'label_template' => '{headline}',
+        ], $ctx));
+
+        foreach ([
+            ['name' => 'title', 'type' => 'string', 'settings' => []],
+            ['name' => 'headline', 'type' => 'string', 'settings' => []],
+            ['name' => 'slug', 'type' => 'slug', 'settings' => []],
+            ['name' => 'body', 'type' => 'text', 'settings' => ['format' => 'markdown']],
+            ['name' => 'summary', 'type' => 'text', 'settings' => ['format' => 'plain']],
+        ] as $storage) {
+            $input = [
+                'entity_type' => 'content',
+                'name' => $storage['name'],
+                'type' => $storage['type'],
+                'cardinality' => 1,
+            ];
+            if ($storage['settings'] !== []) {
+                $input['settings'] = $storage['settings'];
+            }
+            $this->operationBus->execute(new OperationRequest('field_storage.create', $input, $ctx));
+        }
+
+        foreach ([
+            ['bundle' => 'blog_post', 'field_name' => 'title', 'label' => 'Title', 'required' => true],
+            ['bundle' => 'blog_post', 'field_name' => 'slug', 'label' => 'Slug', 'required' => true],
+            ['bundle' => 'blog_post', 'field_name' => 'body', 'label' => 'Body', 'required' => false],
+            ['bundle' => 'blog_post', 'field_name' => 'summary', 'label' => 'Summary', 'required' => false],
+            ['bundle' => 'press_release', 'field_name' => 'headline', 'label' => 'Headline', 'required' => true],
+            ['bundle' => 'press_release', 'field_name' => 'slug', 'label' => 'Slug', 'required' => true],
+        ] as $instance) {
+            $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => $instance['bundle'],
+                'field_name' => $instance['field_name'],
+                'label' => $instance['label'],
+                'required' => $instance['required'],
+            ], $ctx));
+        }
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // A. Create form renders Markdown editor controls for `body`, plain textarea for `summary`,
+        //    and auto-slug target binding for `slug` -> `field_title`.
+        $createResp = $this->get('/admin/content/content/blog_post/create', $cookie);
+        self::assertSame(200, $createResp->getStatusCode());
+        self::assertSecurityHeadersPresent($createResp);
+        $createHtml = (string) $createResp->getBody();
+
+        self::assertMatchesRegularExpression(
+            '/<div class="form-field" data-field-name="body" data-field-type="text">.*?data-markdown-editor.*?data-markdown-toolbar.*?data-md-action="bold".*?data-md-action="italic".*?data-md-action="heading".*?data-md-action="link".*?data-md-action="code".*?data-md-action="list".*?data-md-mode="write".*?data-md-mode="preview".*?data-markdown-input.*?data-markdown-preview/s',
+            $createHtml,
+        );
+
+        // Plain text field `summary` MUST NOT render Markdown editor wrapper or toolbar controls
+        if (preg_match('/<div class="form-field" data-field-name="summary" data-field-type="text">(.*?)<\/div>\s*(?:<div class="form-field"|<\/form>|<div class="form-actions"|<div class="form-field">)/s', $createHtml, $summaryMatch) !== 1) {
+            self::fail('Expected plain text summary field wrapper in rendered HTML.');
+        }
+        self::assertStringContainsString('<textarea', $summaryMatch[1]);
+        self::assertStringContainsString('name="fields[summary]"', $summaryMatch[1]);
+        self::assertStringNotContainsString('data-markdown-editor', $summaryMatch[1]);
+        self::assertStringNotContainsString('data-markdown-toolbar', $summaryMatch[1]);
+
+        // Slug field binds to field_title on create form
+        self::assertMatchesRegularExpression(
+            '/<input[^>]*id="field_slug"[^>]*data-slug-target[^>]*data-slug-source="field_title"[^>]*>/s',
+            $createHtml,
+        );
+
+        // Strict CSP HTML guarantees: zero inline <script> blocks and zero inline event handlers
+        self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $createHtml);
+        self::assertDoesNotMatchRegularExpression('/\bon[a-z]+\s*=/i', $createHtml);
+
+        // B. Templated bundle create form binds slug source to `field_headline` from x-phrame-label-template
+        $pressCreateResp = $this->get('/admin/content/content/press_release/create', $cookie);
+        self::assertSame(200, $pressCreateResp->getStatusCode());
+        self::assertSecurityHeadersPresent($pressCreateResp);
+        $pressHtml = (string) $pressCreateResp->getBody();
+        self::assertMatchesRegularExpression(
+            '/<input[^>]*id="field_slug"[^>]*data-slug-target[^>]*data-slug-source="field_headline"[^>]*>/s',
+            $pressHtml,
+        );
+        self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $pressHtml);
+        self::assertDoesNotMatchRegularExpression('/\bon[a-z]+\s*=/i', $pressHtml);
+
+        // C. Edit form with already-populated slug MUST NOT attach auto-slug attributes,
+        //    while still rendering the Markdown toolbar for `body`.
+        $postCreate = $this->post('/admin/content/content/blog_post/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Hello Markdown',
+                'slug' => 'hello-markdown',
+                'body' => "# Heading\n\n**Bold** text",
+                'summary' => 'Plain summary.',
+            ],
+        ]);
+        self::assertSame(302, $postCreate->getStatusCode());
+        $editLocation = $postCreate->getHeaderLine('Location');
+
+        $editResp = $this->get($editLocation, $cookie);
+        self::assertSame(200, $editResp->getStatusCode());
+        self::assertSecurityHeadersPresent($editResp);
+        $editHtml = (string) $editResp->getBody();
+
+        self::assertStringContainsString('data-markdown-editor', $editHtml);
+        self::assertStringNotContainsString('data-slug-target', $editHtml);
+        self::assertStringNotContainsString('data-slug-source=', $editHtml);
+        self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $editHtml);
+        self::assertDoesNotMatchRegularExpression('/\bon[a-z]+\s*=/i', $editHtml);
+
+        // D. /admin/assets/admin.js serves 200 OK with application/javascript and zero unsafe HTML sinks
+        $jsResp = $this->get('/admin/assets/admin.js', $cookie);
+        self::assertSame(200, $jsResp->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $jsResp->getHeaderLine('Content-Type'));
+        $jsBody = (string) $jsResp->getBody();
+        self::assertStringContainsString('data-markdown-editor', $jsBody);
+        self::assertStringContainsString('data-slug-target', $jsBody);
+        self::assertStringNotContainsString('innerHTML', $jsBody);
+        self::assertStringNotContainsString('outerHTML', $jsBody);
+        self::assertStringNotContainsString('insertAdjacentHTML', $jsBody);
+        self::assertStringNotContainsString('document.write', $jsBody);
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(

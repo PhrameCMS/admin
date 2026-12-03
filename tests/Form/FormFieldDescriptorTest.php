@@ -30,6 +30,7 @@ final class FormFieldDescriptorTest extends TestCase
             schemaType: 'integer',
             targetEntityType: 'taxonomy',
             targetBundles: ['category', 'tag'],
+            textFormat: 'markdown',
         );
 
         $expected = [
@@ -50,6 +51,7 @@ final class FormFieldDescriptorTest extends TestCase
             'schemaType' => 'integer',
             'targetEntityType' => 'taxonomy',
             'targetBundles' => ['category', 'tag'],
+            'textFormat' => 'markdown',
         ];
 
         self::assertSame($expected, $descriptor->toArray());
@@ -70,6 +72,20 @@ final class FormFieldDescriptorTest extends TestCase
         self::assertNull($descriptor->schemaType);
         self::assertNull($descriptor->targetEntityType);
         self::assertSame([], $descriptor->targetBundles);
+        self::assertNull($descriptor->textFormat);
+    }
+
+    public function testRejectsInvalidTextFormat(): void
+    {
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Invalid textFormat "rst" for form field "body".');
+        new FormFieldDescriptor(
+            name: 'body',
+            label: 'Body',
+            fieldType: 'text',
+            inputType: 'textarea',
+            textFormat: 'rst',
+        );
     }
 
     public function testRejectsBlankTargetEntityType(): void

@@ -70,6 +70,7 @@ final class SchemaFormMapperTest extends TestCase
             self::assertSame('text', $byName['body']->fieldType);
             self::assertSame('textarea', $byName['body']->inputType);
             self::assertFalse($byName['body']->required);
+            self::assertSame('markdown', $byName['body']->textFormat);
 
             // 3. integer (with min/max)
             self::assertSame('integer', $byName['reading_minutes']->fieldType);
@@ -1131,6 +1132,89 @@ final class SchemaFormMapperTest extends TestCase
             self::assertSame(['Field "req_slug" is required.'], $errorsByPath['/req_slug']);
             self::assertCount(4, $exception->errors());
         }
+    }
+
+    public function testResolvesTextFormatAcrossSchemaMetadataConstraintsAndStorageSettings(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        // 1. Schema-only inference for format, x-phrame-text-format, contentMediaType, plain, and non-text fields
+        $schemaOnly = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'md_standard' => ['type' => 'string', 'format' => 'markdown', 'maxLength' => 120],
+                'md_x_ext' => ['type' => 'string', 'x-phrame-text-format' => 'markdown', 'maxLength' => 120],
+                'md_media_type' => ['type' => 'string', 'contentMediaType' => 'text/markdown', 'maxLength' => 120],
+                'plain_text' => ['type' => 'string', 'format' => 'plain'],
+                'html_text' => ['type' => 'string', 'format' => 'html'],
+                'unformatted_text' => ['type' => 'string'],
+                'invalid_format_text' => ['type' => 'string', 'format' => 'rst'],
+                'datetime_field' => ['type' => 'string', 'format' => 'date-time'],
+            ],
+        ]);
+
+        $byName = [];
+        foreach ($schemaOnly as $descriptor) {
+            $byName[$descriptor->name] = $descriptor;
+        }
+
+        self::assertSame('text', $byName['md_standard']->fieldType);
+        self::assertSame('textarea', $byName['md_standard']->inputType);
+        self::assertSame('markdown', $byName['md_standard']->textFormat);
+
+        self::assertSame('text', $byName['md_x_ext']->fieldType);
+        self::assertSame('textarea', $byName['md_x_ext']->inputType);
+        self::assertSame('markdown', $byName['md_x_ext']->textFormat);
+
+        self::assertSame('text', $byName['md_media_type']->fieldType);
+        self::assertSame('textarea', $byName['md_media_type']->inputType);
+        self::assertSame('markdown', $byName['md_media_type']->textFormat);
+
+        self::assertSame('text', $byName['plain_text']->fieldType);
+        self::assertSame('plain', $byName['plain_text']->textFormat);
+
+        self::assertSame('text', $byName['html_text']->fieldType);
+        self::assertSame('html', $byName['html_text']->textFormat);
+
+        self::assertSame('text', $byName['unformatted_text']->fieldType);
+        self::assertNull($byName['unformatted_text']->textFormat);
+
+        self::assertSame('text', $byName['invalid_format_text']->fieldType);
+        self::assertNull($byName['invalid_format_text']->textFormat);
+
+        self::assertSame('datetime', $byName['datetime_field']->fieldType);
+        self::assertNull($byName['datetime_field']->textFormat);
+
+        // 2. Fallback to instance constraints & storage settings when schema omits format,
+        //    and ensure non-text storage never receives textFormat even if schema has format.
+        $storages = [
+            new FieldStorageDefinition('content', 'from_instance', 'text', 1, ['format' => 'plain']),
+            new FieldStorageDefinition('content', 'from_storage', 'text', 1, ['format' => 'markdown']),
+            new FieldStorageDefinition('content', 'non_text_string', 'string', 1),
+        ];
+        $instances = [
+            new FieldInstanceDefinition('content', 'article', 'from_instance', 'From Instance', constraints: ['format' => 'markdown']),
+            new FieldInstanceDefinition('content', 'article', 'from_storage', 'From Storage'),
+            new FieldInstanceDefinition('content', 'article', 'non_text_string', 'Non Text String'),
+        ];
+
+        $withDefs = $mapper->mapFields(
+            bundleSchema: [
+                'type' => 'object',
+                'properties' => [
+                    'from_instance' => ['type' => 'string'],
+                    'from_storage' => ['type' => 'string'],
+                    'non_text_string' => ['type' => 'string', 'format' => 'markdown'],
+                ],
+            ],
+            instances: $instances,
+            storages: $storages,
+        );
+
+        self::assertSame('markdown', $withDefs[0]->textFormat);
+        self::assertSame('markdown', $withDefs[1]->textFormat);
+        self::assertSame('string', $withDefs[2]->fieldType);
+        self::assertNull($withDefs[2]->textFormat);
     }
 
     /**

@@ -148,6 +148,13 @@ final class AssetControllerTest extends TestCase
         $adminJs = $controller->serve($this->assetRequest('admin.js'));
         self::assertSame(200, $adminJs->getStatusCode());
         self::assertSame('application/javascript; charset=utf-8', $adminJs->getHeaderLine('Content-Type'));
+        $adminJsBody = (string) $adminJs->getBody();
+        self::assertStringContainsString('data-markdown-editor', $adminJsBody);
+        self::assertStringContainsString('data-slug-target', $adminJsBody);
+        self::assertStringNotContainsString('innerHTML', $adminJsBody);
+        self::assertStringNotContainsString('outerHTML', $adminJsBody);
+        self::assertStringNotContainsString('insertAdjacentHTML', $adminJsBody);
+        self::assertStringNotContainsString('document.write', $adminJsBody);
 
         // Disallowed extensions & symlink escapes strictly return 404
         foreach (['secret.env', 'backdoor.php', 'symlink_escape.css', '../outside.css'] as $blocked) {

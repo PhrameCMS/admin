@@ -685,4 +685,84 @@ final class FormViewBuilderTest extends TestCase
         self::assertSame(['media-formatted:ent_med_2'], $combinedViews[1]['values']);
         self::assertSame('legacy-ref:ent_cat_1', $combinedViews[2]['value']);
     }
+
+    public function testPropagatesTextFormatAndResolvesAutoSlugSourceBinding(): void
+    {
+        $builder = new FormViewBuilder();
+
+        $articleDescriptors = [
+            new FormFieldDescriptor('title', 'Title', 'string', 'text', required: true),
+            new FormFieldDescriptor('slug', 'Slug', 'slug', 'text', required: true),
+            new FormFieldDescriptor('body', 'Body', 'text', 'textarea', textFormat: 'markdown'),
+            new FormFieldDescriptor('summary', 'Summary', 'text', 'textarea', textFormat: 'plain'),
+            new FormFieldDescriptor('notes', 'Notes', 'text', 'textarea'),
+            new FormFieldDescriptor('extra_slugs', 'Extra Slugs', 'slug', 'text', multiple: true, cardinality: -1),
+            new FormFieldDescriptor('widget_slug', 'Widget Slug', 'slug', 'text', widgetTemplate: '@custom/slug.html.twig'),
+        ];
+
+        // 1. Create mode: auto-slug binds to field_title even when slug has raw value (422 re-render),
+        //    multi-value and custom-widget slug fields do not bind, and text_format is propagated.
+        $createViews = $builder->buildFieldViews(
+            descriptors: $articleDescriptors,
+            values: ['slug' => 'INVALID SLUG'],
+            isRawSubmission: true,
+            autoSlug: true,
+        );
+        self::assertNull($createViews[0]['slug_source_id']);
+        self::assertSame('field_title', $createViews[1]['slug_source_id']);
+        self::assertSame('markdown', $createViews[2]['text_format']);
+        self::assertSame('plain', $createViews[3]['text_format']);
+        self::assertNull($createViews[4]['text_format']);
+        self::assertNull($createViews[5]['slug_source_id']);
+        self::assertNull($createViews[6]['slug_source_id']);
+
+        // 2. Edit mode with populated slug: MUST NOT attach auto-slug source binding
+        $editPopulated = $builder->buildFieldViews(
+            descriptors: $articleDescriptors,
+            values: ['title' => 'Existing Title', 'slug' => 'existing-slug'],
+            autoSlug: false,
+        );
+        self::assertNull($editPopulated[1]['slug_source_id']);
+
+        // 3. Edit mode when slug starts empty: binds to field_title
+        $editEmptySlug = $builder->buildFieldViews(
+            descriptors: $articleDescriptors,
+            values: ['title' => 'Existing Title', 'slug' => ''],
+            autoSlug: false,
+        );
+        self::assertSame('field_title', $editEmptySlug[1]['slug_source_id']);
+
+        // 4. Label template token takes precedence over fallback fields and skips metadata/ineligible fields
+        $templatedDescriptors = [
+            new FormFieldDescriptor('author', 'Author', 'entity_reference', 'text', targetEntityType: 'content'),
+            new FormFieldDescriptor('tags', 'Tags', 'string', 'text', multiple: true, cardinality: -1),
+            new FormFieldDescriptor('headline', 'Headline', 'string', 'text'),
+            new FormFieldDescriptor('name', 'Name', 'string', 'text'),
+            new FormFieldDescriptor('slug', 'Slug', 'slug', 'text'),
+        ];
+
+        $templatedViews = $builder->buildFieldViews(
+            descriptors: $templatedDescriptors,
+            labelTemplate: '{id} {author} {tags} {headline}',
+            autoSlug: true,
+        );
+        self::assertSame('field_headline', $templatedViews[4]['slug_source_id']);
+
+        // 5. Fallback to `name` when `title` is absent and template has no matching eligible token
+        $fallbackNameViews = $builder->buildFieldViews(
+            descriptors: $templatedDescriptors,
+            labelTemplate: '{id}',
+            autoSlug: true,
+        );
+        self::assertSame('field_name', $fallbackNameViews[4]['slug_source_id']);
+
+        // 6. Returns null when no eligible source field exists (e.g. only integer/textarea/slug fields)
+        $noSourceDescriptors = [
+            new FormFieldDescriptor('count', 'Count', 'integer', 'number'),
+            new FormFieldDescriptor('body', 'Body', 'text', 'textarea'),
+            new FormFieldDescriptor('slug', 'Slug', 'slug', 'text'),
+        ];
+        $noSourceViews = $builder->buildFieldViews($noSourceDescriptors, autoSlug: true);
+        self::assertNull($noSourceViews[2]['slug_source_id']);
+    }
 }

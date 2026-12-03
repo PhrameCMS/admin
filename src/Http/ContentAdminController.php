@@ -350,7 +350,6 @@ final readonly class ContentAdminController
         }
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         return $this->renderContentForm(
             request: $request,
@@ -358,7 +357,7 @@ final readonly class ContentAdminController
             mode: 'create',
             entityType: $entityType,
             bundle: $bundle,
-            bundleTitle: $bundleTitle,
+            bundleSchema: $bundleSchema,
             descriptors: $descriptors,
             fieldValues: [],
             isRawSubmission: false,
@@ -378,7 +377,6 @@ final readonly class ContentAdminController
         }
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $form = self::extractFormData($request);
         $submittedFields = self::extractSubmittedFields($form, $descriptors);
@@ -401,7 +399,7 @@ final readonly class ContentAdminController
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -445,7 +443,7 @@ final readonly class ContentAdminController
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -464,7 +462,7 @@ final readonly class ContentAdminController
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -486,7 +484,7 @@ final readonly class ContentAdminController
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -508,7 +506,7 @@ final readonly class ContentAdminController
                 mode: 'create',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -552,7 +550,6 @@ final readonly class ContentAdminController
         }
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         return $this->renderContentForm(
             request: $request,
@@ -560,7 +557,7 @@ final readonly class ContentAdminController
             mode: 'edit',
             entityType: $entityType,
             bundle: $bundle,
-            bundleTitle: $bundleTitle,
+            bundleSchema: $bundleSchema,
             descriptors: $descriptors,
             fieldValues: $entity['fields'],
             isRawSubmission: false,
@@ -587,7 +584,6 @@ final readonly class ContentAdminController
         }
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $form = self::extractFormData($request);
         $submittedFields = self::extractSubmittedFields($form, $descriptors);
@@ -608,7 +604,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -647,7 +643,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -665,7 +661,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -686,7 +682,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -707,7 +703,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $submittedFields,
                 isRawSubmission: true,
@@ -747,7 +743,6 @@ final readonly class ContentAdminController
         $returnTo = is_string($form['return_to'] ?? null) ? trim($form['return_to']) : 'edit';
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $opInput = [
             'id' => $id,
@@ -776,7 +771,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -793,7 +788,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -812,7 +807,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -858,7 +853,6 @@ final readonly class ContentAdminController
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
         $executionContext = new ExecutionContext(
             actor: $context->actor,
@@ -879,7 +873,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -896,7 +890,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -915,7 +909,7 @@ final readonly class ContentAdminController
                 mode: 'edit',
                 entityType: $entityType,
                 bundle: $bundle,
-                bundleTitle: $bundleTitle,
+                bundleSchema: $bundleSchema,
                 descriptors: $descriptors,
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
@@ -1014,6 +1008,7 @@ final readonly class ContentAdminController
     }
 
     /**
+     * @param array<string, mixed> $bundleSchema
      * @param list<FormFieldDescriptor> $descriptors
      * @param array<string, mixed> $fieldValues
      * @param array{
@@ -1042,7 +1037,7 @@ final readonly class ContentAdminController
         string $mode,
         string $entityType,
         string $bundle,
-        string $bundleTitle,
+        array $bundleSchema,
         array $descriptors,
         array $fieldValues,
         bool $isRawSubmission,
@@ -1056,6 +1051,7 @@ final readonly class ContentAdminController
         ?string $statusNotice = null,
         int $status = 200,
     ): ResponseInterface {
+        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
         $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
         $referenceOptions = $resolver->resolveForDescriptors($descriptors, $context);
 
@@ -1065,6 +1061,8 @@ final readonly class ContentAdminController
             fieldErrors: $fieldErrors,
             isRawSubmission: $isRawSubmission,
             referenceOptions: $referenceOptions,
+            labelTemplate: self::bundleLabelTemplate($bundleSchema),
+            autoSlug: $mode === 'create',
         );
 
         $pageTitle = $mode === 'edit' && $entity !== null
@@ -1381,6 +1379,16 @@ final readonly class ContentAdminController
         $title = $bundleSchema['title'] ?? null;
 
         return is_string($title) && trim($title) !== '' ? $title : $fallback;
+    }
+
+    /**
+     * @param array<string, mixed> $bundleSchema
+     */
+    private static function bundleLabelTemplate(array $bundleSchema): ?string
+    {
+        $template = $bundleSchema['x-phrame-label-template'] ?? null;
+
+        return is_string($template) && trim($template) !== '' ? $template : null;
     }
 
     /**

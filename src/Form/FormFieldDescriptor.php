@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Form;
 
 use JsonSerializable;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Entity\Field\Type\TextFieldType;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 
 final readonly class FormFieldDescriptor implements JsonSerializable
@@ -62,6 +63,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         public ?string $schemaType = null,
         public ?string $targetEntityType = null,
         public array $targetBundles = [],
+        public ?string $textFormat = null,
     ) {
         if (trim($name) === '') {
             throw new AdminException('Form field descriptor name must be a non-empty string.');
@@ -131,6 +133,15 @@ final readonly class FormFieldDescriptor implements JsonSerializable
                 $name,
             ));
         }
+
+        if ($textFormat !== null && !in_array($textFormat, TextFieldType::ALLOWED_FORMATS, true)) {
+            throw new AdminException(sprintf(
+                'Invalid textFormat "%s" for form field "%s". Allowed formats: %s.',
+                $textFormat,
+                $name,
+                implode(', ', TextFieldType::ALLOWED_FORMATS),
+            ));
+        }
     }
 
     /**
@@ -152,6 +163,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     schemaType: ?string,
      *     targetEntityType: ?string,
      *     targetBundles: list<string>,
+     *     textFormat: ?string,
      * }
      */
     public function toArray(): array
@@ -174,6 +186,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
             'schemaType' => $this->schemaType,
             'targetEntityType' => $this->targetEntityType,
             'targetBundles' => $this->targetBundles,
+            'textFormat' => $this->textFormat,
         ];
     }
 
@@ -196,6 +209,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     schemaType: ?string,
      *     targetEntityType: ?string,
      *     targetBundles: list<string>,
+     *     textFormat: ?string,
      * }
      */
     public function jsonSerialize(): array

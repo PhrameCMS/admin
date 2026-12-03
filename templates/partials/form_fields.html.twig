@@ -1,3 +1,31 @@
+{% macro markdown_editor(label, input_name, value, rows, input_id, required) %}
+    <div class="markdown-editor" data-markdown-editor data-field-format="markdown">
+        <div class="markdown-toolbar" role="toolbar" aria-label="{{ label }} formatting" data-markdown-toolbar hidden>
+            <div class="markdown-toolbar-group" data-markdown-format-controls>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="bold" aria-label="Bold" title="Bold">Bold</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="italic" aria-label="Italic" title="Italic">Italic</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="heading" aria-label="Heading" title="Heading">Heading</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="link" aria-label="Link" title="Link">Link</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="code" aria-label="Code" title="Code">Code</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="list" aria-label="List" title="List">List</button>
+            </div>
+            <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
+                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
+            </div>
+        </div>
+        <textarea
+            class="form-textarea markdown-textarea"
+            {% if input_id is not null %}id="{{ input_id }}"{% endif %}
+            name="{{ input_name }}"
+            rows="{{ rows }}"
+            data-markdown-input
+            {% if required %}required{% endif %}
+        >{{ value }}</textarea>
+        <div class="markdown-preview" data-markdown-preview role="region" aria-label="{{ label }} preview" aria-live="polite" hidden></div>
+    </div>
+{% endmacro %}
+{% import _self as form_macros %}
 {% for field in fields %}
     <div class="form-field" data-field-name="{{ field.name }}" data-field-type="{{ field.field_type }}">
         {% if field.widget_template is not null %}
@@ -33,6 +61,8 @@
                                         <option value="{{ option.value }}"{% if item_value == option.value %} selected{% endif %}>{{ option.label }}</option>
                                     {% endfor %}
                                 </select>
+                            {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
+                                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', item_value, 4, loop.first ? 'field_' ~ field.name ~ '_0' : null, false) }}
                             {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
                                 <textarea
                                     class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
@@ -85,6 +115,8 @@
                                     <option value="{{ option.value }}">{{ option.label }}</option>
                                 {% endfor %}
                             </select>
+                        {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
+                            {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', '', 4, null, false) }}
                         {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
                             <textarea
                                 class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
@@ -170,6 +202,8 @@
                         <option value="{{ option.value }}"{% if field.value == option.value %} selected{% endif %}>{{ option.label }}</option>
                     {% endfor %}
                 </select>
+            {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
+                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 8, 'field_' ~ field.name, field.required) }}
             {% elseif field.input_type == 'textarea' %}
                 <textarea
                     class="form-textarea"
@@ -201,6 +235,7 @@
                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
                     {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
                     {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
+                    {% if field.slug_source_id is defined and field.slug_source_id is not null %}data-slug-target data-slug-source="{{ field.slug_source_id }}"{% endif %}
                 >
                 {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}
                     <datalist id="field_{{ field.name }}_options">
@@ -216,6 +251,8 @@
             <div class="form-help">{{ field.description }}</div>
         {% elseif field.field_type == 'slug' %}
             <div class="form-help">Lowercase letters, digits, and hyphens (e.g. <code>hello-world</code>).</div>
+        {% elseif field.text_format is defined and field.text_format == 'markdown' %}
+            <div class="form-help">Markdown formatting supported.</div>
         {% elseif field.widget_template is null and (field.field_type == 'json' or field.input_type == 'json') %}
             <div class="form-help">Valid JSON object or array.</div>
         {% elseif field.field_type == 'datetime' %}

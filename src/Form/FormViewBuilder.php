@@ -16,6 +16,10 @@ use PhrameCms\Entity\Exception\EntityException;
 final readonly class FormViewBuilder
 {
     private const string UTC_DATETIME_LOCAL_REGEX = '/\A(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}(?::\d{2})?)(?:\.\d{1,9})?[Zz]\z/';
+    private const string LABEL_TEMPLATE_TOKEN_REGEX = '/\{([a-z][a-z0-9_]*)\}/';
+
+    /** @var list<string> */
+    private const array SLUG_SOURCE_FALLBACK_FIELDS = ['title', 'name', 'label'];
 
     /** @var list<string> */
     private const array BUILTIN_FIELD_TYPES = [
@@ -64,6 +68,8 @@ final readonly class FormViewBuilder
      *     schema_type: ?string,
      *     target_entity_type: ?string,
      *     target_bundles: list<string>,
+     *     text_format: ?string,
+     *     slug_source_id: ?string,
      *     reference_mode: 'select'|'datalist'|'text',
      *     reference_options: list<array{value: string, label: string}>,
      *     reference_help: ?string,
@@ -87,8 +93,11 @@ final readonly class FormViewBuilder
         array $fieldErrors = [],
         bool $isRawSubmission = false,
         array $referenceOptions = [],
+        ?string $labelTemplate = null,
+        bool $autoSlug = false,
     ): array {
         $views = [];
+        $slugSourceField = self::resolveSlugSourceField($descriptors, $labelTemplate);
 
         foreach ($descriptors as $descriptor) {
             $hasValue = array_key_exists($descriptor->name, $values);
@@ -129,6 +138,17 @@ final readonly class FormViewBuilder
                 );
             }
 
+            $slugSourceId = null;
+            if (
+                $descriptor->fieldType === 'slug'
+                && !$descriptor->multiple
+                && $descriptor->widgetTemplate === null
+                && $slugSourceField !== null
+                && ($autoSlug || $singleValue === '')
+            ) {
+                $slugSourceId = 'field_' . $slugSourceField;
+            }
+
             $views[] = [
                 'name' => $descriptor->name,
                 'label' => $descriptor->label,
@@ -138,6 +158,8 @@ final readonly class FormViewBuilder
                 'schema_type' => $descriptor->schemaType,
                 'target_entity_type' => $descriptor->targetEntityType,
                 'target_bundles' => $descriptor->targetBundles,
+                'text_format' => $descriptor->textFormat,
+                'slug_source_id' => $slugSourceId,
                 'reference_mode' => $referenceMode,
                 'reference_options' => $resolvedReferenceOptions,
                 'reference_help' => $referenceHelp,
@@ -500,6 +522,45 @@ final readonly class FormViewBuilder
         }
 
         return $indexed;
+    }
+
+    /**
+     * Resolves the best single-value text field name to act as the auto-slug source,
+     * preferring the first matching field placeholder in `x-phrame-label-template`
+     * before falling back to `title`, `name`, or `label`.
+     *
+     * @param list<FormFieldDescriptor> $descriptors
+     */
+    private static function resolveSlugSourceField(array $descriptors, ?string $labelTemplate): ?string
+    {
+        $eligible = [];
+        foreach ($descriptors as $descriptor) {
+            if (
+                !$descriptor->multiple
+                && $descriptor->inputType === 'text'
+                && !in_array($descriptor->fieldType, ['slug', 'entity_reference'], true)
+            ) {
+                $eligible[$descriptor->name] = true;
+            }
+        }
+
+        if ($labelTemplate !== null && $labelTemplate !== '') {
+            if (preg_match_all(self::LABEL_TEMPLATE_TOKEN_REGEX, $labelTemplate, $matches) > 0) {
+                foreach ($matches[1] as $token) {
+                    if (isset($eligible[$token])) {
+                        return $token;
+                    }
+                }
+            }
+        }
+
+        foreach (self::SLUG_SOURCE_FALLBACK_FIELDS as $candidate) {
+            if (isset($eligible[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**

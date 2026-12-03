@@ -340,6 +340,7 @@ final readonly class SchemaFormMapper
         $enumOptions = $this->resolveEnumOptions($itemSchema, $instance, $storage);
         $targetEntityType = $this->resolveTargetEntityType($itemSchema, $instance, $storage);
         $targetBundles = $this->resolveTargetBundles($itemSchema, $instance, $storage);
+        $textFormat = $this->resolveTextFormat($fieldType, $itemSchema, $instance, $storage);
         $defaultValue = $instance !== null && $instance->defaultValue !== null
             ? $instance->defaultValue
             : ($propertySchema['default'] ?? null);
@@ -379,6 +380,7 @@ final readonly class SchemaFormMapper
             schemaType: $schemaType,
             targetEntityType: $targetEntityType,
             targetBundles: $targetBundles,
+            textFormat: $textFormat,
         );
     }
 
@@ -458,7 +460,12 @@ final readonly class SchemaFormMapper
                 return 'slug';
             }
 
-            if (is_string($format) && in_array($format, TextFieldType::ALLOWED_FORMATS, true)) {
+            $xTextFormat = $itemSchema['x-phrame-text-format'] ?? null;
+            if (
+                (is_string($format) && in_array($format, TextFieldType::ALLOWED_FORMATS, true))
+                || (is_string($xTextFormat) && in_array($xTextFormat, TextFieldType::ALLOWED_FORMATS, true))
+                || ($itemSchema['contentMediaType'] ?? null) === 'text/markdown'
+            ) {
                 return 'text';
             }
 
@@ -728,6 +735,39 @@ final readonly class SchemaFormMapper
         }
 
         return $bundles;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolveTextFormat(
+        string $fieldType,
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): ?string {
+        if ($fieldType !== 'text') {
+            return null;
+        }
+
+        $candidates = [
+            $itemSchema['format'] ?? null,
+            $itemSchema['x-phrame-text-format'] ?? null,
+            $instance?->constraints['format'] ?? null,
+            $storage?->settings['format'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && in_array($candidate, TextFieldType::ALLOWED_FORMATS, true)) {
+                return $candidate;
+            }
+        }
+
+        if (($itemSchema['contentMediaType'] ?? null) === 'text/markdown') {
+            return 'markdown';
+        }
+
+        return null;
     }
 
     /**
