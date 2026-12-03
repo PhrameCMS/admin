@@ -107,6 +107,7 @@
                                                             <th>Field</th>
                                                             <th>Label</th>
                                                             <th>Type</th>
+                                                            <th>Weight</th>
                                                             <th>Cardinality</th>
                                                             <th>Required</th>
                                                             <th>API Visible</th>
@@ -118,6 +119,7 @@
                                                                 <td><code>{{ field.name }}</code></td>
                                                                 <td>{{ field.label }}</td>
                                                                 <td><code>{{ field.type }}</code></td>
+                                                                <td><code>{{ field.weight }}</code></td>
                                                                 <td>{{ field.cardinality }}</td>
                                                                 <td>
                                                                     <span class="badge {{ field.required ? 'badge-in_review' : 'badge-draft' }}">
@@ -531,6 +533,19 @@
                         value="{{ forms.field_instance.description }}"
                         placeholder="Optional help text"
                     >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="fi_weight">Weight</label>
+                    <input
+                        class="form-input"
+                        id="fi_weight"
+                        type="number"
+                        name="weight"
+                        value="{{ forms.field_instance.weight }}"
+                        step="1"
+                    >
+                    <span class="form-help">Display order in content forms and schemas (lower values appear first; default: 0).</span>
                 </div>
 
                 <div class="form-field">

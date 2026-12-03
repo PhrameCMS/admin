@@ -301,6 +301,7 @@ final readonly class SchemaAdminController
         $fieldName = self::stringParam($form, 'field_name');
         $label = self::stringParam($form, 'label');
         $description = self::stringParam($form, 'description');
+        $rawWeight = self::stringParam($form, 'weight');
         $hasRequired = array_key_exists('required', $form);
         $required = $hasRequired && self::isTruthyFlag($form['required']);
         $hasApiVisible = array_key_exists('api_visible', $form);
@@ -314,11 +315,27 @@ final readonly class SchemaAdminController
                 'field_name' => $fieldName,
                 'label' => $label,
                 'description' => $description,
+                'weight' => $rawWeight !== '' ? $rawWeight : '0',
                 'required' => $required,
                 'api_visible' => $apiVisible,
                 'constraints_json' => $rawConstraintsJson,
             ],
         ];
+
+        $weight = null;
+        if ($rawWeight !== '') {
+            $parsedWeight = filter_var($rawWeight, FILTER_VALIDATE_INT);
+            if ($parsedWeight === false) {
+                return $this->renderSchemaPage(
+                    request: $request,
+                    context: $context,
+                    formErrors: ['Weight must be an integer (e.g. -10, 0, or 10).'],
+                    formValues: $formValues,
+                    status: 422,
+                );
+            }
+            $weight = $parsedWeight;
+        }
 
         $constraints = null;
         if (array_key_exists('constraints', $form) && is_array($form['constraints'])) {
@@ -346,6 +363,9 @@ final readonly class SchemaAdminController
         if ($description !== '') {
             $input['description'] = $description;
         }
+        if ($weight !== null) {
+            $input['weight'] = $weight;
+        }
         if ($hasRequired) {
             $input['required'] = $required;
         }
@@ -365,6 +385,9 @@ final readonly class SchemaAdminController
             ['name' => 'required', 'value' => $required ? '1' : '0'],
             ['name' => 'api_visible', 'value' => $apiVisible ? '1' : '0'],
         ];
+        if ($weight !== null) {
+            $confirmFields[] = ['name' => 'weight', 'value' => (string) $weight];
+        }
         $confirmConstraintsJson = $rawConstraintsJson !== ''
             ? $rawConstraintsJson
             : ($constraints !== null ? $this->diffViewBuilder->encodeCanonicalJson($constraints) : '');
@@ -514,6 +537,7 @@ final readonly class SchemaAdminController
                 'field_name' => '',
                 'label' => '',
                 'description' => '',
+                'weight' => '0',
                 'required' => false,
                 'api_visible' => true,
                 'constraints_json' => '',
@@ -566,6 +590,7 @@ final readonly class SchemaAdminController
      *                 name: string,
      *                 label: string,
      *                 type: string,
+     *                 weight: int,
      *                 required: bool,
      *                 cardinality: string,
      *                 api_visible: bool,
@@ -674,7 +699,7 @@ final readonly class SchemaAdminController
             ];
         }
 
-        /** @var array<string, array<string, array<string, array{label: string, required: bool, api_visible: bool}>>> $instanceMetaMap */
+        /** @var array<string, array<string, array<string, array{label: string, required: bool, api_visible: bool, weight: int}>>> $instanceMetaMap */
         $instanceMetaMap = [];
         foreach ($configInstances as $data) {
             $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
@@ -688,6 +713,7 @@ final readonly class SchemaAdminController
                 'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $fieldName,
                 'required' => (bool) ($data['required'] ?? false),
                 'api_visible' => is_bool($data['apiVisible'] ?? null) ? $data['apiVisible'] : true,
+                'weight' => is_int($data['weight'] ?? null) ? $data['weight'] : 0,
             ];
         }
 
@@ -769,17 +795,27 @@ final readonly class SchemaAdminController
                         ? $storageInfo['cardinality_label']
                         : (($propSchema['type'] ?? null) === 'array' ? 'Multiple' : 'Single (1)');
 
+                    $weight = is_int($propSchema['x-phrame-weight'] ?? null)
+                        ? $propSchema['x-phrame-weight']
+                        : ($instMeta !== null ? $instMeta['weight'] : 0);
+
                     $fields[] = [
                         'name' => $fieldName,
                         'label' => $instMeta !== null
                             ? $instMeta['label']
                             : (is_string($propSchema['title'] ?? null) && $propSchema['title'] !== '' ? $propSchema['title'] : $fieldName),
                         'type' => $fieldType,
+                        'weight' => $weight,
                         'required' => $instMeta !== null ? $instMeta['required'] : isset($requiredLookup[$fieldName]),
                         'cardinality' => $cardinalityLabel,
                         'api_visible' => $instMeta !== null ? $instMeta['api_visible'] : true,
                     ];
                 }
+
+                usort(
+                    $fields,
+                    static fn(array $a, array $b): int => ($a['weight'] <=> $b['weight']) ?: strcmp($a['name'], $b['name']),
+                );
 
                 $totalInstances += count($fields);
                 ++$totalBundles;

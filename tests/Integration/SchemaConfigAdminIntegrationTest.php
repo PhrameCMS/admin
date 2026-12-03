@@ -16,6 +16,7 @@ use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Core\Event\ListenerProvider;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
@@ -23,6 +24,7 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Entity\Event\BundleSchemaAlterEvent;
 use PhrameCms\Entity\Field\FieldTypeRegistry;
 use PhrameCms\Entity\Field\Type\AbstractFieldType;
 use PhrameCms\Entity\Schema\FieldInstanceDefinition;
@@ -744,6 +746,208 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('<span title="tok_config_bot">config-sync-bot</span>', $html);
         self::assertStringNotContainsString('<td><code>user_admin</code></td>', $html);
         self::assertStringNotContainsString('<td><code>tok_config_bot</code></td>', $html);
+    }
+
+    public function testSchemaBuilderFieldWeightsDryRunLiveUpdateValidationAndOrderedTable(): void
+    {
+        $ctx = $this->systemContext();
+        $this->operationBus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'weighted',
+            'label' => 'Weighted',
+        ], $ctx));
+
+        foreach (['body', 'tags', 'summary', 'title'] as $name) {
+            $this->operationBus->execute(new OperationRequest('field_storage.create', [
+                'entity_type' => 'content',
+                'name' => $name,
+                'type' => $name === 'body' ? 'text' : 'string',
+                'cardinality' => 1,
+            ], $ctx));
+        }
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/schema renders Weight numeric input defaulting to 0
+        $initialResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $initialResp->getStatusCode());
+        $initialHtml = (string) $initialResp->getBody();
+        self::assertMatchesRegularExpression('/id="fi_weight"[^>]*type="number"[^>]*name="weight"[^>]*value="0"/', $initialHtml);
+
+        // 2. Dry-run field_instance.attach with weight = -10 passes weight:-10, preserves confirm hidden field, and does not mutate
+        $dryRunResp = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'weight' => '-10',
+            'required' => '1',
+            'api_visible' => '1',
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Attach Field Instance', $dryRunHtml);
+        self::assertStringContainsString('field.instance.content.weighted.title', $dryRunHtml);
+        self::assertStringContainsString('&quot;weight&quot;: -10', $dryRunHtml);
+        self::assertMatchesRegularExpression('/<input[^>]*type="hidden"[^>]*name="weight"[^>]*value="-10"/', $dryRunHtml);
+        self::assertMatchesRegularExpression('/id="fi_weight"[^>]*name="weight"[^>]*value="-10"/', $dryRunHtml);
+        self::assertSame([], $this->listConfigNames('field.instance.'));
+
+        // 3. Live attach fields intentionally out of order (body=10, tags=0, summary omitted->0, title=-10)
+        $liveBody = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'body',
+            'label' => 'Body',
+            'weight' => '10',
+        ]);
+        self::assertSame(302, $liveBody->getStatusCode());
+
+        $liveTags = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'tags',
+            'label' => 'Tags',
+            'weight' => '0',
+        ]);
+        self::assertSame(302, $liveTags->getStatusCode());
+
+        $liveSummary = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'summary',
+            'label' => 'Summary',
+        ]);
+        self::assertSame(302, $liveSummary->getStatusCode());
+
+        $liveTitle = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'weight' => '-10',
+            'required' => '1',
+        ]);
+        self::assertSame(302, $liveTitle->getStatusCode());
+
+        // 4. Verify persisted weights in active config and compiled schema
+        $titleCfg = $this->getConfig('field.instance.content.weighted.title');
+        self::assertSame(-10, $titleCfg['weight'] ?? null);
+        $summaryCfg = $this->getConfig('field.instance.content.weighted.summary');
+        self::assertSame(0, $summaryCfg['weight'] ?? null);
+        $bodyCfg = $this->getConfig('field.instance.content.weighted.body');
+        self::assertSame(10, $bodyCfg['weight'] ?? null);
+
+        // 5. Updating title with empty weight preserves existing weight (-10) via field_instance.attach
+        $updateTitlePreserveWeight = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'weighted',
+            'field_name' => 'title',
+            'label' => 'Headline',
+            'weight' => '',
+            'required' => '1',
+        ]);
+        self::assertSame(302, $updateTitlePreserveWeight->getStatusCode());
+        $updatedTitleCfg = $this->getConfig('field.instance.content.weighted.title');
+        self::assertSame(-10, $updatedTitleCfg['weight'] ?? null);
+        self::assertSame('Headline', $updatedTitleCfg['label'] ?? null);
+
+        // 6. GET /admin/schema renders Weight column and rows ordered: title (-10) -> summary (0) -> tags (0) -> body (10)
+        $schemaResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $schemaResp->getStatusCode());
+        $schemaHtml = (string) $schemaResp->getBody();
+        self::assertStringContainsString('<th>Weight</th>', $schemaHtml);
+        self::assertMatchesRegularExpression(
+            '/<td><code>title<\/code><\/td>\s*<td>Headline<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>-10<\/code><\/td>.*?'
+            . '<td><code>summary<\/code><\/td>\s*<td>Summary<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>0<\/code><\/td>.*?'
+            . '<td><code>tags<\/code><\/td>\s*<td>Tags<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>0<\/code><\/td>.*?'
+            . '<td><code>body<\/code><\/td>\s*<td>Body<\/td>\s*<td><code>text<\/code><\/td>\s*<td><code>10<\/code><\/td>/s',
+            $schemaHtml,
+        );
+
+        // 7. Schema reader (schema.read only, without config.read) also renders weights and exact order from x-phrame-weight
+        [$schemaReaderCookie] = $this->login('schema_reader', 'reader-password');
+        $readerResp = $this->get('/admin/schema', $schemaReaderCookie);
+        self::assertSame(200, $readerResp->getStatusCode());
+        $readerHtml = (string) $readerResp->getBody();
+        self::assertStringContainsString('<th>Weight</th>', $readerHtml);
+        self::assertMatchesRegularExpression(
+            '/<td><code>title<\/code><\/td>.*?<td><code>-10<\/code><\/td>.*?'
+            . '<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            $readerHtml,
+        );
+
+        // 8. Invalid non-integer weights return 422 and preserve escaped value
+        foreach (['abc', '1.5'] as $badWeight) {
+            $badResp = $this->post('/admin/schema/field-instances', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'bundle' => 'weighted',
+                'field_name' => 'title',
+                'label' => 'Title',
+                'weight' => $badWeight,
+            ]);
+            self::assertSame(422, $badResp->getStatusCode());
+            $badHtml = (string) $badResp->getBody();
+            self::assertStringContainsString('Weight must be an integer', $badHtml);
+            self::assertMatchesRegularExpression(
+                '/id="fi_weight"[^>]*value="' . preg_quote($badWeight, '/') . '"/',
+                $badHtml,
+            );
+        }
+
+        // 9. SchemaAdminController still sorts fields deterministically and falls back to config weight/0
+        //    even if a schema alter listener scrambles property order or removes x-phrame-weight
+        $listeners = $this->kernel->container()->get(ListenerProvider::class);
+        self::assertInstanceOf(ListenerProvider::class, $listeners);
+        $listeners->addListener(
+            BundleSchemaAlterEvent::class,
+            static function (BundleSchemaAlterEvent $event): void {
+                if (!isset($event->schema['properties']) || !is_array($event->schema['properties'])) {
+                    return;
+                }
+
+                $props = $event->schema['properties'];
+                // Strip x-phrame-weight from title so controller falls back to config weight (-10) or 0 (reader)
+                if (isset($props['title']) && is_array($props['title'])) {
+                    unset($props['title']['x-phrame-weight']);
+                }
+                // Reverse property insertion order to prove controller sorts independently
+                $event->schema['properties'] = array_reverse($props, true);
+            },
+        );
+
+        // Admin (with config.read) falls back to config weight (-10) for title and keeps sorted order
+        $alteredAdminResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $alteredAdminResp->getStatusCode());
+        self::assertMatchesRegularExpression(
+            '/<td><code>title<\/code><\/td>.*?<td><code>-10<\/code><\/td>.*?'
+            . '<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            (string) $alteredAdminResp->getBody(),
+        );
+
+        // Schema reader (no config.read) falls back to 0 for title -> alphabetical among 0-weight fields (summary, tags, title) then body (10)
+        $alteredReaderResp = $this->get('/admin/schema', $schemaReaderCookie);
+        self::assertSame(200, $alteredReaderResp->getStatusCode());
+        self::assertMatchesRegularExpression(
+            '/<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>title<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
+            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            (string) $alteredReaderResp->getBody(),
+        );
     }
 
     private function bootKernelWithSyncStorage(?InMemoryConfigStorage $syncStorage): void

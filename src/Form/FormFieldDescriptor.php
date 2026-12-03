@@ -66,6 +66,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         public ?string $textFormat = null,
         public ?int $minLength = null,
         public ?int $maxLength = null,
+        public int $weight = 0,
     ) {
         if (trim($name) === '') {
             throw new AdminException('Form field descriptor name must be a non-empty string.');
@@ -193,6 +194,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     textFormat: ?string,
      *     minLength: ?int,
      *     maxLength: ?int,
+     *     weight: int,
      * }
      */
     public function toArray(): array
@@ -218,6 +220,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
             'textFormat' => $this->textFormat,
             'minLength' => $this->minLength,
             'maxLength' => $this->maxLength,
+            'weight' => $this->weight,
         ];
     }
 
@@ -243,6 +246,7 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     textFormat: ?string,
      *     minLength: ?int,
      *     maxLength: ?int,
+     *     weight: int,
      * }
      */
     public function jsonSerialize(): array

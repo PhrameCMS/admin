@@ -33,6 +33,7 @@ final class FormFieldDescriptorTest extends TestCase
             textFormat: 'markdown',
             minLength: 3,
             maxLength: 120,
+            weight: -10,
         );
 
         $expected = [
@@ -56,6 +57,7 @@ final class FormFieldDescriptorTest extends TestCase
             'textFormat' => 'markdown',
             'minLength' => 3,
             'maxLength' => 120,
+            'weight' => -10,
         ];
 
         self::assertSame($expected, $descriptor->toArray());
@@ -79,6 +81,7 @@ final class FormFieldDescriptorTest extends TestCase
         self::assertNull($descriptor->textFormat);
         self::assertNull($descriptor->minLength);
         self::assertNull($descriptor->maxLength);
+        self::assertSame(0, $descriptor->weight);
     }
 
     public function testEqualAndZeroLengthBoundsAreAllowed(): void

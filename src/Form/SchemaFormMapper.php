@@ -134,6 +134,11 @@ final readonly class SchemaFormMapper
             );
         }
 
+        usort(
+            $descriptors,
+            static fn(FormFieldDescriptor $a, FormFieldDescriptor $b): int => ($a->weight <=> $b->weight) ?: strcmp($a->name, $b->name),
+        );
+
         return $descriptors;
     }
 
@@ -384,6 +389,7 @@ final readonly class SchemaFormMapper
         $targetEntityType = $this->resolveTargetEntityType($itemSchema, $instance, $storage);
         $targetBundles = $this->resolveTargetBundles($itemSchema, $instance, $storage);
         $textFormat = $this->resolveTextFormat($fieldType, $itemSchema, $instance, $storage);
+        $weight = $this->resolveWeight($propertySchema, $instance);
         $defaultValue = $instance !== null && $instance->defaultValue !== null
             ? $instance->defaultValue
             : ($propertySchema['default'] ?? null);
@@ -426,6 +432,7 @@ final readonly class SchemaFormMapper
             textFormat: $textFormat,
             minLength: $minLength,
             maxLength: $maxLength,
+            weight: $weight,
         );
     }
 
@@ -845,6 +852,21 @@ final readonly class SchemaFormMapper
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $propertySchema
+     */
+    private function resolveWeight(
+        array $propertySchema,
+        ?FieldInstanceDefinition $instance,
+    ): int {
+        $schemaWeight = $propertySchema['x-phrame-weight'] ?? null;
+        if (is_int($schemaWeight)) {
+            return $schemaWeight;
+        }
+
+        return $instance !== null ? $instance->weight : 0;
     }
 
     /**

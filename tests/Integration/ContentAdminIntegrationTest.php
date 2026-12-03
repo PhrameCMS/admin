@@ -1619,6 +1619,104 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringNotContainsString('innerHTML', $jsBody);
     }
 
+    public function testContentCreateAndEditFormsRenderLabelsAndControlsInWeightOrder(): void
+    {
+        $ctx = $this->adminContext();
+        $this->operationBus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'weighted_article',
+            'label' => 'Weighted Article',
+        ], $ctx));
+
+        // Seed storages and attach fields intentionally out of weight/alphabetical order
+        foreach ([
+            ['name' => 'body', 'type' => 'text', 'label' => 'Body', 'weight' => 10, 'required' => false],
+            ['name' => 'tags', 'type' => 'string', 'label' => 'Tags', 'weight' => 0, 'required' => false],
+            ['name' => 'title', 'type' => 'string', 'label' => 'Title', 'weight' => -10, 'required' => true],
+            ['name' => 'summary', 'type' => 'string', 'label' => 'Summary', 'weight' => 0, 'required' => false],
+        ] as $field) {
+            $this->operationBus->execute(new OperationRequest('field_storage.create', [
+                'entity_type' => 'content',
+                'name' => $field['name'],
+                'type' => $field['type'],
+                'cardinality' => 1,
+            ], $ctx));
+
+            $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => 'weighted_article',
+                'field_name' => $field['name'],
+                'label' => $field['label'],
+                'required' => $field['required'],
+                'weight' => $field['weight'],
+            ], $ctx));
+        }
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Create form renders <label> and inputs in weight order: title (-10) -> summary (0) -> tags (0) -> body (10)
+        $createResp = $this->get('/admin/content/content/weighted_article/create', $cookie);
+        self::assertSame(200, $createResp->getStatusCode());
+        self::assertSecurityHeadersPresent($createResp);
+        $createHtml = (string) $createResp->getBody();
+
+        self::assertFieldOrderInFormHtml($createHtml, ['title', 'summary', 'tags', 'body']);
+
+        // 2. Create entity and verify edit form also renders <label> and inputs in exact weight order
+        $postResp = $this->post('/admin/content/content/weighted_article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Ordered Headline',
+                'summary' => 'Short summary',
+                'tags' => 'news',
+                'body' => 'Full body content.',
+            ],
+        ]);
+        self::assertSame(302, $postResp->getStatusCode());
+        $editLocation = $postResp->getHeaderLine('Location');
+
+        $editResp = $this->get($editLocation, $cookie);
+        self::assertSame(200, $editResp->getStatusCode());
+        self::assertSecurityHeadersPresent($editResp);
+        $editHtml = (string) $editResp->getBody();
+
+        self::assertFieldOrderInFormHtml($editHtml, ['title', 'summary', 'tags', 'body']);
+    }
+
+    /**
+     * @param list<string> $expectedFields
+     */
+    private static function assertFieldOrderInFormHtml(string $html, array $expectedFields): void
+    {
+        $lastLabelPos = -1;
+        $lastInputPos = -1;
+
+        foreach ($expectedFields as $fieldName) {
+            $labelNeedle = sprintf('for="field_%s"', $fieldName);
+            $inputNeedle = sprintf('name="fields[%s]"', $fieldName);
+
+            $labelPos = strpos($html, $labelNeedle);
+            $inputPos = strpos($html, $inputNeedle);
+
+            self::assertNotFalse($labelPos, sprintf('Expected label for "%s" in form HTML.', $fieldName));
+            self::assertNotFalse($inputPos, sprintf('Expected input for "%s" in form HTML.', $fieldName));
+            self::assertGreaterThan(
+                $lastLabelPos,
+                $labelPos,
+                sprintf('Expected label for "%s" to appear after previous field label.', $fieldName),
+            );
+            self::assertGreaterThan(
+                $lastInputPos,
+                $inputPos,
+                sprintf('Expected input for "%s" to appear after previous field input.', $fieldName),
+            );
+
+            $lastLabelPos = $labelPos;
+            $lastInputPos = $inputPos;
+        }
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(

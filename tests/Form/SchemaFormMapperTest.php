@@ -136,25 +136,30 @@ final class SchemaFormMapperTest extends TestCase
         ]);
 
         self::assertCount(5, $descriptors);
-        self::assertSame('Summary Notes', $descriptors[0]->label);
-        self::assertSame('text', $descriptors[0]->fieldType);
-        self::assertSame('textarea', $descriptors[0]->inputType);
+        $byName = [];
+        foreach ($descriptors as $descriptor) {
+            $byName[$descriptor->name] = $descriptor;
+        }
 
-        self::assertSame('string', $descriptors[1]->fieldType);
-        self::assertSame('text', $descriptors[1]->inputType);
+        self::assertSame('Summary Notes', $byName['summary_notes']->label);
+        self::assertSame('text', $byName['summary_notes']->fieldType);
+        self::assertSame('textarea', $byName['summary_notes']->inputType);
 
-        self::assertSame('text', $descriptors[2]->fieldType);
-        self::assertSame('textarea', $descriptors[2]->inputType);
+        self::assertSame('string', $byName['max_255_string']->fieldType);
+        self::assertSame('text', $byName['max_255_string']->inputType);
 
-        self::assertSame('string', $descriptors[3]->fieldType);
-        self::assertSame('text', $descriptors[3]->inputType);
-        self::assertSame('^[A-Z]+$', $descriptors[3]->pattern);
+        self::assertSame('text', $byName['long_notes']->fieldType);
+        self::assertSame('textarea', $byName['long_notes']->inputType);
 
-        self::assertSame('json', $descriptors[4]->fieldType);
-        self::assertSame('json', $descriptors[4]->inputType);
+        self::assertSame('string', $byName['short_code']->fieldType);
+        self::assertSame('text', $byName['short_code']->inputType);
+        self::assertSame('^[A-Z]+$', $byName['short_code']->pattern);
+
+        self::assertSame('json', $byName['custom_json_obj']->fieldType);
+        self::assertSame('json', $byName['custom_json_obj']->inputType);
     }
 
-    public function testMapFieldsPreservesInstanceOrderAndFallsBackToConstraintsAndStorageSettings(): void
+    public function testMapFieldsOrdersByWeightAndFallsBackToConstraintsAndStorageSettings(): void
     {
         $mapper = new SchemaFormMapper();
 
@@ -163,17 +168,19 @@ final class SchemaFormMapperTest extends TestCase
                 entityType: 'node',
                 bundle: 'article',
                 fieldName: 'second_in_schema',
-                label: 'First By Instance Order',
+                label: 'First By Weight',
                 description: 'Instance description',
                 required: true,
                 defaultValue: 'alpha',
                 constraints: ['enum' => ['alpha', 'beta']],
+                weight: -5,
             ),
             new FieldInstanceDefinition(
                 entityType: 'node',
                 bundle: 'article',
                 fieldName: 'first_in_schema',
                 label: '',
+                weight: 0,
             ),
         ];
 
@@ -198,15 +205,85 @@ final class SchemaFormMapperTest extends TestCase
             static fn(FormFieldDescriptor $d): string => $d->name,
             $descriptors,
         ));
-        self::assertSame('First By Instance Order', $descriptors[0]->label);
+        self::assertSame('First By Weight', $descriptors[0]->label);
+        self::assertSame(-5, $descriptors[0]->weight);
         self::assertSame('Instance description', $descriptors[0]->description);
         self::assertTrue($descriptors[0]->required);
         self::assertSame(['alpha', 'beta'], $descriptors[0]->enumOptions);
         self::assertSame('alpha', $descriptors[0]->defaultValue);
 
         self::assertSame('Schema Title', $descriptors[1]->label);
+        self::assertSame(0, $descriptors[1]->weight);
         self::assertSame(0, $descriptors[1]->min);
         self::assertSame(10, $descriptors[1]->max);
+    }
+
+    public function testOrdersFieldsByXPhramWeightWithAlphabeticalTieBreakerAndFallback(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        // 1. Explicit x-phrame-weight values in scrambled key order -> sorted by (weight ASC, name ASC)
+        $weighted = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'body' => ['type' => 'string', 'x-phrame-weight' => 10],
+                'tags' => ['type' => 'string', 'x-phrame-weight' => 0],
+                'title' => ['type' => 'string', 'maxLength' => 255, 'x-phrame-weight' => -10],
+                'summary' => ['type' => 'string', 'x-phrame-weight' => 0],
+            ],
+        ]);
+
+        self::assertSame(['title', 'summary', 'tags', 'body'], array_map(
+            static fn(FormFieldDescriptor $d): string => $d->name,
+            $weighted,
+        ));
+        self::assertSame([-10, 0, 0, 10], array_map(
+            static fn(FormFieldDescriptor $d): int => $d->weight,
+            $weighted,
+        ));
+
+        // 2. Schemas without x-phrame-weight (or non-int x-phrame-weight) default to 0 + alphabetical tie-breaker
+        $unweighted = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'zeta' => ['type' => 'string', 'maxLength' => 100],
+                'alpha' => ['type' => 'string', 'maxLength' => 100, 'x-phrame-weight' => '5'],
+                'beta' => ['type' => 'string', 'maxLength' => 100],
+            ],
+        ]);
+
+        self::assertSame(['alpha', 'beta', 'zeta'], array_map(
+            static fn(FormFieldDescriptor $d): string => $d->name,
+            $unweighted,
+        ));
+        self::assertSame([0, 0, 0], array_map(
+            static fn(FormFieldDescriptor $d): int => $d->weight,
+            $unweighted,
+        ));
+
+        // 3. Schema x-phrame-weight takes precedence over FieldInstanceDefinition::$weight when both exist
+        $overrideDescriptors = $mapper->mapFields(
+            bundleSchema: [
+                'type' => 'object',
+                'properties' => [
+                    'body' => ['type' => 'string', 'x-phrame-weight' => -20],
+                    'title' => ['type' => 'string', 'maxLength' => 255, 'x-phrame-weight' => 5],
+                ],
+            ],
+            instances: [
+                new FieldInstanceDefinition('content', 'article', 'body', 'Body', weight: 50),
+                new FieldInstanceDefinition('content', 'article', 'title', 'Title', weight: -50),
+            ],
+        );
+
+        self::assertSame(['body', 'title'], array_map(
+            static fn(FormFieldDescriptor $d): string => $d->name,
+            $overrideDescriptors,
+        ));
+        self::assertSame([-20, 5], array_map(
+            static fn(FormFieldDescriptor $d): int => $d->weight,
+            $overrideDescriptors,
+        ));
     }
 
     public function testMapsEntityReferenceTargetsFromSchemaConstraintsAndStorageSettings(): void
@@ -637,8 +714,8 @@ final class SchemaFormMapperTest extends TestCase
             'palette' => ['#112233', '', '#FF00AA'],
         ]);
         self::assertSame([
-            'required_color' => '#aabbcc',
             'palette' => ['#112233', '#ff00aa'],
+            'required_color' => '#aabbcc',
         ], $created);
 
         $clearedOnEdit = $mapper->coerceSubmission($descriptors, [
@@ -1438,18 +1515,23 @@ final class SchemaFormMapperTest extends TestCase
         $descriptors = $mediaOnlyMapper->mapFields($schema, $instances, $storages);
 
         self::assertCount(4, $descriptors);
-        self::assertSame('text', $descriptors[0]->inputType);
-        self::assertSame('@media/widgets/media_picker.html.twig', $descriptors[0]->widgetTemplate);
-        self::assertSame('media', $descriptors[0]->targetEntityType);
-        self::assertSame(['image'], $descriptors[0]->targetBundles);
+        $byName = [];
+        foreach ($descriptors as $descriptor) {
+            $byName[$descriptor->name] = $descriptor;
+        }
 
-        self::assertSame('@media/widgets/media_picker.html.twig', $descriptors[1]->widgetTemplate);
-        self::assertTrue($descriptors[1]->multiple);
-        self::assertSame(4, $descriptors[1]->cardinality);
+        self::assertSame('text', $byName['hero_image']->inputType);
+        self::assertSame('@media/widgets/media_picker.html.twig', $byName['hero_image']->widgetTemplate);
+        self::assertSame('media', $byName['hero_image']->targetEntityType);
+        self::assertSame(['image'], $byName['hero_image']->targetBundles);
 
-        self::assertNull($descriptors[2]->widgetTemplate);
-        self::assertSame('taxonomy', $descriptors[2]->targetEntityType);
-        self::assertSame(['category'], $descriptors[2]->targetBundles);
+        self::assertSame('@media/widgets/media_picker.html.twig', $byName['gallery']->widgetTemplate);
+        self::assertTrue($byName['gallery']->multiple);
+        self::assertSame(4, $byName['gallery']->cardinality);
+
+        self::assertNull($byName['category']->widgetTemplate);
+        self::assertSame('taxonomy', $byName['category']->targetEntityType);
+        self::assertSame(['category'], $byName['category']->targetBundles);
 
         // Verify FieldWidgetContext received full metadata during mapFields()
         $capturedContexts = $mediaPickerWidget->capturedContexts;
@@ -1482,9 +1564,9 @@ final class SchemaFormMapperTest extends TestCase
             'status_code' => 'open',
         ]);
         self::assertSame([
-            'hero_image' => 'med_hero_1',
-            'gallery' => ['med_1', 'med_2'],
             'category' => 'ent_tax_1',
+            'gallery' => ['med_1', 'med_2'],
+            'hero_image' => 'med_hero_1',
             'status_code' => 'open',
         ], $coerced);
 
@@ -1506,19 +1588,27 @@ final class SchemaFormMapperTest extends TestCase
 
         // 3. Schema-only mapping (without FieldStorageDefinition / FieldInstanceDefinition) still resolves context-aware widget
         $schemaOnlyDescriptors = $mediaOnlyMapper->mapFields($schema);
-        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyDescriptors[0]->widgetTemplate);
-        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyDescriptors[1]->widgetTemplate);
-        self::assertNull($schemaOnlyDescriptors[2]->widgetTemplate);
+        $schemaOnlyByName = [];
+        foreach ($schemaOnlyDescriptors as $descriptor) {
+            $schemaOnlyByName[$descriptor->name] = $descriptor;
+        }
+        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyByName['hero_image']->widgetTemplate);
+        self::assertSame('@media/widgets/media_picker.html.twig', $schemaOnlyByName['gallery']->widgetTemplate);
+        self::assertNull($schemaOnlyByName['category']->widgetTemplate);
 
         // 4. Coexistence with legacy type-only entity_reference widget registered first:
         //    context-aware widget wins for media, legacy widget handles non-media entity_reference
         $combinedMapper = new SchemaFormMapper([$legacyRefWidget, $mediaPickerWidget]);
         $combinedDescriptors = $combinedMapper->mapFields($schema, $instances, $storages);
+        $combinedByName = [];
+        foreach ($combinedDescriptors as $descriptor) {
+            $combinedByName[$descriptor->name] = $descriptor;
+        }
 
-        self::assertSame('text', $combinedDescriptors[0]->inputType);
-        self::assertSame('@media/widgets/media_picker.html.twig', $combinedDescriptors[0]->widgetTemplate);
-        self::assertSame('search', $combinedDescriptors[2]->inputType);
-        self::assertSame('@legacy/widgets/entity_ref.html.twig', $combinedDescriptors[2]->widgetTemplate);
+        self::assertSame('text', $combinedByName['hero_image']->inputType);
+        self::assertSame('@media/widgets/media_picker.html.twig', $combinedByName['hero_image']->widgetTemplate);
+        self::assertSame('search', $combinedByName['category']->inputType);
+        self::assertSame('@legacy/widgets/entity_ref.html.twig', $combinedByName['category']->widgetTemplate);
 
         $combinedCoerced = $combinedMapper->coerceSubmission($combinedDescriptors, [
             'hero_image' => ' MED_99 ',
@@ -1526,8 +1616,8 @@ final class SchemaFormMapperTest extends TestCase
             'status_code' => 'open',
         ]);
         self::assertSame([
-            'hero_image' => 'med_99',
             'category' => 'legacy:ent_cat_42',
+            'hero_image' => 'med_99',
             'status_code' => 'open',
         ], $combinedCoerced);
     }
@@ -2004,12 +2094,13 @@ final class SchemaFormMapperTest extends TestCase
 
         $descriptors = $mapper->mapFields($schema, $instances, $storages);
 
+        self::assertSame(['accent', 'contact', 'website'], array_map(static fn(FormFieldDescriptor $d): string => $d->name, $descriptors));
         self::assertSame('text', $descriptors[0]->inputType);
-        self::assertSame('@custom/widgets/url.html.twig', $descriptors[0]->widgetTemplate);
+        self::assertSame('@custom/widgets/color_swatch.html.twig', $descriptors[0]->widgetTemplate);
         self::assertSame('text', $descriptors[1]->inputType);
         self::assertSame('@custom/widgets/email.html.twig', $descriptors[1]->widgetTemplate);
         self::assertSame('text', $descriptors[2]->inputType);
-        self::assertSame('@custom/widgets/color_swatch.html.twig', $descriptors[2]->widgetTemplate);
+        self::assertSame('@custom/widgets/url.html.twig', $descriptors[2]->widgetTemplate);
 
         $coerced = $mapper->coerceSubmission($descriptors, [
             'website' => 'example.com',
@@ -2018,9 +2109,9 @@ final class SchemaFormMapperTest extends TestCase
         ]);
 
         self::assertSame([
-            'website' => 'https://example.com',
-            'contact' => 'admin@example.com',
             'accent' => 'custom:#abcdef',
+            'contact' => 'admin@example.com',
+            'website' => 'https://example.com',
         ], $coerced);
     }
 }
