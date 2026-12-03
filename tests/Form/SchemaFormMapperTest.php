@@ -16,6 +16,7 @@ use PhrameCms\Core\Schema\JsonSchemaValidator;
 use PhrameCms\Core\Schema\ValidationError;
 use PhrameCms\Entity\Field\FieldTypeRegistry;
 use PhrameCms\Entity\Field\Type\BooleanFieldType;
+use PhrameCms\Entity\Field\Type\ColorFieldType;
 use PhrameCms\Entity\Field\Type\DateTimeFieldType;
 use PhrameCms\Entity\Field\Type\EntityReferenceFieldType;
 use PhrameCms\Entity\Field\Type\FloatFieldType;
@@ -1529,5 +1530,497 @@ final class SchemaFormMapperTest extends TestCase
             'category' => 'legacy:ent_cat_42',
             'status_code' => 'open',
         ], $combinedCoerced);
+    }
+
+    public function testMapsUrlEmailAndColorWithMetadataAndSchemaOnlyInference(): void
+    {
+        $registry = new ConfigEntitySchemaRegistry(
+            new ConfigManager(
+                new InMemoryConfigStorage(),
+                new InMemorySnapshotStore(),
+                new JsonSchemaValidator(),
+            ),
+        );
+        $registry->saveEntityType(new EntityTypeDefinition('content', 'Brand Profile'));
+        $registry->saveBundle(new BundleDefinition('content', 'brand', 'Brand'));
+
+        $storages = [
+            new FieldStorageDefinition('content', 'website', 'url', 1, ['minLength' => 10, 'maxLength' => 200]),
+            new FieldStorageDefinition('content', 'contact_email', 'email', 1, ['maxLength' => 120]),
+            new FieldStorageDefinition('content', 'brand_color', 'color', 1),
+            new FieldStorageDefinition('content', 'accent_color', 'color', 1),
+            new FieldStorageDefinition('content', 'social_links', 'url', -1),
+            new FieldStorageDefinition('content', 'team_emails', 'email', 5),
+            new FieldStorageDefinition('content', 'palette', 'color', -1),
+        ];
+
+        $instances = [
+            new FieldInstanceDefinition('content', 'brand', 'website', 'Website', required: true),
+            new FieldInstanceDefinition('content', 'brand', 'contact_email', 'Contact Email', required: true, constraints: ['minLength' => 5]),
+            new FieldInstanceDefinition('content', 'brand', 'brand_color', 'Brand Color', required: true, defaultValue: '#2563eb'),
+            new FieldInstanceDefinition('content', 'brand', 'accent_color', 'Accent Color', required: false),
+            new FieldInstanceDefinition('content', 'brand', 'social_links', 'Social Links', required: false),
+            new FieldInstanceDefinition('content', 'brand', 'team_emails', 'Team Emails', required: false),
+            new FieldInstanceDefinition('content', 'brand', 'palette', 'Palette', required: false),
+        ];
+
+        foreach ($storages as $storage) {
+            $registry->saveFieldStorage($storage);
+        }
+        foreach ($instances as $instance) {
+            $registry->saveFieldInstance($instance);
+        }
+
+        $compiler = new BundleSchemaCompiler($registry, FieldTypeRegistry::withBuiltInTypes());
+        $schema = $compiler->compile('content', 'brand');
+
+        $mapper = new SchemaFormMapper();
+        $withMetadata = $mapper->mapFields($schema, $instances, $storages);
+        $fromSchemaOnly = $mapper->mapFields($schema);
+
+        foreach ([$withMetadata, $fromSchemaOnly] as $descriptors) {
+            self::assertCount(7, $descriptors);
+
+            $byName = [];
+            foreach ($descriptors as $descriptor) {
+                $byName[$descriptor->name] = $descriptor;
+            }
+
+            self::assertSame('url', $byName['website']->fieldType);
+            self::assertSame('url', $byName['website']->inputType);
+            self::assertTrue($byName['website']->required);
+            self::assertFalse($byName['website']->multiple);
+            self::assertSame(10, $byName['website']->minLength);
+            self::assertSame(200, $byName['website']->maxLength);
+
+            self::assertSame('email', $byName['contact_email']->fieldType);
+            self::assertSame('email', $byName['contact_email']->inputType);
+            self::assertTrue($byName['contact_email']->required);
+            self::assertSame(5, $byName['contact_email']->minLength);
+            self::assertSame(120, $byName['contact_email']->maxLength);
+
+            self::assertSame('color', $byName['brand_color']->fieldType);
+            self::assertSame('color', $byName['brand_color']->inputType);
+            self::assertTrue($byName['brand_color']->required);
+            self::assertSame(ColorFieldType::JSON_SCHEMA_PATTERN, $byName['brand_color']->pattern);
+            self::assertSame('#2563eb', $byName['brand_color']->defaultValue);
+
+            self::assertSame('color', $byName['accent_color']->fieldType);
+            self::assertSame('color', $byName['accent_color']->inputType);
+            self::assertFalse($byName['accent_color']->required);
+            self::assertNull($byName['accent_color']->defaultValue);
+
+            self::assertSame('url', $byName['social_links']->fieldType);
+            self::assertSame('url', $byName['social_links']->inputType);
+            self::assertTrue($byName['social_links']->multiple);
+            self::assertSame(FieldStorageDefinition::UNLIMITED_CARDINALITY, $byName['social_links']->cardinality);
+
+            self::assertSame('email', $byName['team_emails']->fieldType);
+            self::assertSame('email', $byName['team_emails']->inputType);
+            self::assertTrue($byName['team_emails']->multiple);
+            self::assertSame(5, $byName['team_emails']->cardinality);
+
+            self::assertSame('color', $byName['palette']->fieldType);
+            self::assertSame('color', $byName['palette']->inputType);
+            self::assertTrue($byName['palette']->multiple);
+            self::assertSame(FieldStorageDefinition::UNLIMITED_CARDINALITY, $byName['palette']->cardinality);
+            self::assertSame(ColorFieldType::JSON_SCHEMA_PATTERN, $byName['palette']->pattern);
+        }
+
+        // Verify minLength/maxLength fallback resolution from instance constraints and storage settings
+        $fallbackDescriptors = $mapper->mapFields(
+            bundleSchema: [
+                'type' => 'object',
+                'properties' => [
+                    'from_instance' => ['type' => 'string', 'format' => 'uri'],
+                    'from_storage' => ['type' => 'string', 'format' => 'email'],
+                    'invalid_negative' => ['type' => 'string', 'format' => 'uri', 'minLength' => -5],
+                ],
+            ],
+            instances: [
+                new FieldInstanceDefinition('content', 'brand', 'from_instance', 'From Instance', constraints: ['minLength' => 0, 'maxLength' => 64]),
+                new FieldInstanceDefinition('content', 'brand', 'from_storage', 'From Storage'),
+                new FieldInstanceDefinition('content', 'brand', 'invalid_negative', 'Invalid Negative'),
+            ],
+            storages: [
+                new FieldStorageDefinition('content', 'from_instance', 'url', 1),
+                new FieldStorageDefinition('content', 'from_storage', 'email', 1, ['minLength' => 3, 'maxLength' => 80]),
+                new FieldStorageDefinition('content', 'invalid_negative', 'url', 1),
+            ],
+        );
+        self::assertSame(0, $fallbackDescriptors[0]->minLength);
+        self::assertSame(64, $fallbackDescriptors[0]->maxLength);
+        self::assertSame(3, $fallbackDescriptors[1]->minLength);
+        self::assertSame(80, $fallbackDescriptors[1]->maxLength);
+        self::assertNull($fallbackDescriptors[2]->minLength);
+    }
+
+    public function testCoercesUrlEmailAndColorRequiredOptionalMultiValueAndClearingWithoutDefaultingToBlack(): void
+    {
+        $mapper = new SchemaFormMapper();
+        $descriptors = [
+            new FormFieldDescriptor('website', 'Website', 'url', 'url', required: true),
+            new FormFieldDescriptor('secondary_url', 'Secondary URL', 'url', 'url', required: false),
+            new FormFieldDescriptor('contact_email', 'Contact Email', 'email', 'email', required: true),
+            new FormFieldDescriptor('support_email', 'Support Email', 'email', 'email', required: false),
+            new FormFieldDescriptor('brand_color', 'Brand Color', 'color', 'color', required: true),
+            new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false),
+            new FormFieldDescriptor('social_links', 'Social Links', 'url', 'url', required: false, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('team_emails', 'Team Emails', 'email', 'email', required: false, multiple: true, cardinality: -1),
+            new FormFieldDescriptor('palette', 'Palette', 'color', 'color', required: false, multiple: true, cardinality: -1),
+        ];
+
+        // 1. Create submission: trims url/email, normalizes color to lowercase, ignores browser-default #000000 when optional color disabled
+        $created = $mapper->coerceSubmission($descriptors, [
+            'website' => '  https://example.com/docs  ',
+            'secondary_url' => '   ',
+            'contact_email' => '  editor@example.com  ',
+            'support_email' => '',
+            'brand_color' => ' #FF00AA ',
+            'accent_color' => ['enabled' => '0', 'value' => '#000000'],
+            'social_links' => ['https://a.example', '  ', 'https://b.example'],
+            'team_emails' => "alice@example.com\r\n\nbob@example.com\n",
+            'palette' => ['#AABBCC', '', '  ', '#001122'],
+        ]);
+
+        self::assertSame([
+            'website' => 'https://example.com/docs',
+            'contact_email' => 'editor@example.com',
+            'brand_color' => '#ff00aa',
+            'social_links' => ['https://a.example', 'https://b.example'],
+            'team_emails' => ['alice@example.com', 'bob@example.com'],
+            'palette' => ['#aabbcc', '#001122'],
+        ], $created);
+        self::assertArrayNotHasKey('accent_color', $created);
+
+        // 2. Full update submission clears optional fields to null (including disabled color with #000000)
+        $clearedUpdate = $mapper->coerceFullUpdateSubmission($descriptors, [
+            'website' => 'https://example.com',
+            'secondary_url' => '',
+            'contact_email' => 'editor@example.com',
+            'support_email' => '   ',
+            'brand_color' => '#000000',
+            'accent_color' => ['enabled' => '0', 'value' => '#000000'],
+            'social_links' => ['', '  '],
+            'team_emails' => [],
+            'palette' => ['', '   '],
+        ]);
+
+        self::assertSame([
+            'website' => 'https://example.com',
+            'secondary_url' => null,
+            'contact_email' => 'editor@example.com',
+            'support_email' => null,
+            'brand_color' => '#000000',
+            'accent_color' => null,
+            'social_links' => null,
+            'team_emails' => null,
+            'palette' => null,
+        ], $clearedUpdate);
+
+        // 3. Optional color enabled variants (including explicit pure black #000000) vs disabled variants
+        $colorOnly = [new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false)];
+
+        foreach ([true, 1, '1', 'true', 'TRUE', 'on', 'yes'] as $truthy) {
+            self::assertSame(
+                ['accent_color' => '#000000'],
+                $mapper->coerceSubmission($colorOnly, ['accent_color' => ['enabled' => $truthy, 'value' => '#000000']]),
+            );
+        }
+
+        foreach ([false, 0, null, '', '0', 'false', 'FALSE', 'off', 'no'] as $falsy) {
+            self::assertSame(
+                ['accent_color' => null],
+                $mapper->coerceSubmission($colorOnly, ['accent_color' => ['enabled' => $falsy, 'value' => '#000000']], includeNullForEmptyOptional: true),
+            );
+        }
+
+        // Unchecked checkbox without hidden input (missing 'enabled' key) and enabled with empty value both clear cleanly
+        self::assertSame(
+            ['accent_color' => null],
+            $mapper->coerceSubmission($colorOnly, ['accent_color' => ['value' => '#000000']], includeNullForEmptyOptional: true),
+        );
+        self::assertSame(
+            ['accent_color' => null],
+            $mapper->coerceSubmission($colorOnly, ['accent_color' => ['enabled' => '1', 'value' => '   ']], includeNullForEmptyOptional: true),
+        );
+        self::assertSame(
+            ['accent_color' => null],
+            $mapper->coerceSubmission($colorOnly, ['accent_color' => null], includeNullForEmptyOptional: true),
+        );
+        self::assertSame(
+            ['accent_color' => null],
+            $mapper->coerceSubmission($colorOnly, [], includeNullForEmptyOptional: true),
+        );
+        self::assertSame(
+            ['accent_color' => '#12ab34'],
+            $mapper->coerceSubmission($colorOnly, ['accent_color' => ' #12AB34 ']),
+        );
+
+        // 4. Required fields cleared on full update submission trigger required errors (including disabled color payload)
+        $requiredOnly = [
+            new FormFieldDescriptor('website', 'Website', 'url', 'url', required: true),
+            new FormFieldDescriptor('contact_email', 'Contact Email', 'email', 'email', required: true),
+            new FormFieldDescriptor('brand_color', 'Brand Color', 'color', 'color', required: true),
+            new FormFieldDescriptor('missing_color', 'Missing Color', 'color', 'color', required: true),
+        ];
+
+        try {
+            $mapper->coerceFullUpdateSubmission($requiredOnly, [
+                'website' => '   ',
+                'contact_email' => '',
+                'brand_color' => ['enabled' => '0', 'value' => '#000000'],
+            ]);
+            self::fail('Expected ValidationException for cleared required url/email/color fields.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertArrayHasKey('/website', $errorsByPath);
+            self::assertArrayHasKey('/contact_email', $errorsByPath);
+            self::assertArrayHasKey('/brand_color', $errorsByPath);
+            self::assertArrayHasKey('/missing_color', $errorsByPath);
+        }
+    }
+
+    public function testRejectsInvalidUrlEmailAndColorSubmissionsWithStructuredValidationErrors(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        // Invalid URLs
+        $urlDesc = [new FormFieldDescriptor('website', 'Website', 'url', 'url')];
+        $invalidUrls = [
+            'not-a-url',
+            '/relative/path',
+            'https://exa mple.com',
+            'javascript:alert(1)',
+            'JAVASCRIPT:alert(1)',
+            'data:text/html,<script>alert(1)</script>',
+            'vbscript:msgbox(1)',
+            'file:///etc/passwd',
+            "https://example.com\n",
+            12345,
+        ];
+
+        foreach ($invalidUrls as $badUrl) {
+            try {
+                $mapper->coerceSubmission($urlDesc, ['website' => $badUrl]);
+                self::fail(sprintf('Expected ValidationException for invalid URL: %s', var_export($badUrl, true)));
+            } catch (ValidationException $exception) {
+                $errors = $exception->errors();
+                self::assertCount(1, $errors);
+                self::assertSame('/website', $errors[0]->path);
+                self::assertSame(is_string($badUrl) ? 'format' : 'type', $errors[0]->keyword);
+            }
+        }
+
+        // Invalid Emails
+        $emailDesc = [new FormFieldDescriptor('contact_email', 'Contact Email', 'email', 'email')];
+        $invalidEmails = [
+            'not-an-email',
+            'missing-domain@',
+            '@missing-user.com',
+            "user@example.com\nBcc: evil@example.com",
+            "user@example.com\r",
+            12345,
+        ];
+
+        foreach ($invalidEmails as $badEmail) {
+            try {
+                $mapper->coerceSubmission($emailDesc, ['contact_email' => $badEmail]);
+                self::fail(sprintf('Expected ValidationException for invalid email: %s', var_export($badEmail, true)));
+            } catch (ValidationException $exception) {
+                $errors = $exception->errors();
+                self::assertCount(1, $errors);
+                self::assertSame('/contact_email', $errors[0]->path);
+                self::assertSame(is_string($badEmail) ? 'format' : 'type', $errors[0]->keyword);
+            }
+        }
+
+        // Invalid Colors (single-value direct, composite, and non-string)
+        $colorDesc = [new FormFieldDescriptor('brand_color', 'Brand Color', 'color', 'color')];
+        $invalidColors = [
+            ['#fff', 'pattern'],
+            ['aabbcc', 'pattern'],
+            ['#gggggg', 'pattern'],
+            ['#1234567', 'pattern'],
+            ["#112233\n", 'pattern'],
+            ['red', 'pattern'],
+            [12345, 'type'],
+            [['enabled' => '1', 'value' => 'not-a-hex'], 'pattern'],
+            [['enabled' => '1', 'value' => 999], 'type'],
+            [['enabled' => 'maybe', 'value' => '#112233'], 'type'],
+            [['unrelated' => 'value'], 'type'],
+        ];
+
+        foreach ($invalidColors as [$badColor, $expectedKeyword]) {
+            try {
+                $mapper->coerceSubmission($colorDesc, ['brand_color' => $badColor]);
+                self::fail(sprintf('Expected ValidationException for invalid color: %s', var_export($badColor, true)));
+            } catch (ValidationException $exception) {
+                $errors = $exception->errors();
+                self::assertCount(1, $errors);
+                self::assertSame('/brand_color', $errors[0]->path);
+                self::assertSame($expectedKeyword, $errors[0]->keyword);
+            }
+        }
+
+        // Multi-value invalid items report indexed JSON Pointer paths
+        $multiDescriptors = [
+            new FormFieldDescriptor('links', 'Links', 'url', 'url', multiple: true, cardinality: -1),
+            new FormFieldDescriptor('emails', 'Emails', 'email', 'email', multiple: true, cardinality: -1),
+            new FormFieldDescriptor('palette', 'Palette', 'color', 'color', multiple: true, cardinality: -1),
+        ];
+
+        try {
+            $mapper->coerceSubmission($multiDescriptors, [
+                'links' => ['https://good.example', 'javascript:alert(1)'],
+                'emails' => ['ok@example.com', 'broken-email'],
+                'palette' => ['#112233', '#xyz'],
+            ]);
+            self::fail('Expected ValidationException for invalid multi-value url/email/color items.');
+        } catch (ValidationException $exception) {
+            $errorsByPath = $exception->validationResult()->errorsByPath();
+            self::assertArrayHasKey('/links/1', $errorsByPath);
+            self::assertArrayHasKey('/emails/1', $errorsByPath);
+            self::assertArrayHasKey('/palette/1', $errorsByPath);
+        }
+    }
+
+    public function testCustomFieldWidgetsOverrideBuiltInUrlEmailAndColorMappingAndCoercion(): void
+    {
+        $urlWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'url';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@custom/widgets/url.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if (!is_string($rawValue) || trim($rawValue) === '') {
+                    return FieldCoercionResult::empty();
+                }
+
+                $trimmed = trim($rawValue);
+
+                return FieldCoercionResult::value(str_starts_with($trimmed, 'https://') ? $trimmed : 'https://' . $trimmed);
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? $value : '';
+            }
+        };
+
+        $emailWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'email';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@custom/widgets/email.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if (!is_string($rawValue) || trim($rawValue) === '') {
+                    return FieldCoercionResult::empty();
+                }
+
+                return FieldCoercionResult::value(strtolower(trim($rawValue)));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? $value : '';
+            }
+        };
+
+        $colorWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'text';
+            }
+
+            public function template(): string
+            {
+                return '@custom/widgets/color_swatch.html.twig';
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                if (!is_string($rawValue) || trim($rawValue) === '') {
+                    return FieldCoercionResult::empty();
+                }
+
+                return FieldCoercionResult::value('custom:' . strtolower(trim($rawValue)));
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? $value : '';
+            }
+        };
+
+        $mapper = new SchemaFormMapper([$urlWidget, $emailWidget, $colorWidget]);
+        $storages = [
+            new FieldStorageDefinition('content', 'website', 'url', 1),
+            new FieldStorageDefinition('content', 'contact', 'email', 1),
+            new FieldStorageDefinition('content', 'accent', 'color', 1),
+        ];
+        $instances = [
+            new FieldInstanceDefinition('content', 'brand', 'website', 'Website'),
+            new FieldInstanceDefinition('content', 'brand', 'contact', 'Contact'),
+            new FieldInstanceDefinition('content', 'brand', 'accent', 'Accent'),
+        ];
+        $schema = [
+            'type' => 'object',
+            'properties' => [
+                'website' => ['type' => 'string', 'format' => 'uri'],
+                'contact' => ['type' => 'string', 'format' => 'email'],
+                'accent' => ['type' => 'string', 'pattern' => ColorFieldType::JSON_SCHEMA_PATTERN],
+            ],
+        ];
+
+        $descriptors = $mapper->mapFields($schema, $instances, $storages);
+
+        self::assertSame('text', $descriptors[0]->inputType);
+        self::assertSame('@custom/widgets/url.html.twig', $descriptors[0]->widgetTemplate);
+        self::assertSame('text', $descriptors[1]->inputType);
+        self::assertSame('@custom/widgets/email.html.twig', $descriptors[1]->widgetTemplate);
+        self::assertSame('text', $descriptors[2]->inputType);
+        self::assertSame('@custom/widgets/color_swatch.html.twig', $descriptors[2]->widgetTemplate);
+
+        $coerced = $mapper->coerceSubmission($descriptors, [
+            'website' => 'example.com',
+            'contact' => 'ADMIN@EXAMPLE.COM',
+            'accent' => '#ABCDEF',
+        ]);
+
+        self::assertSame([
+            'website' => 'https://example.com',
+            'contact' => 'admin@example.com',
+            'accent' => 'custom:#abcdef',
+        ], $coerced);
     }
 }

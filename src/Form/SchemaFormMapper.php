@@ -9,8 +9,10 @@ use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Schema\ValidationError;
 use PhrameCms\Core\Schema\ValidationResult;
+use PhrameCms\Entity\Field\Type\ColorFieldType;
 use PhrameCms\Entity\Field\Type\SlugFieldType;
 use PhrameCms\Entity\Field\Type\TextFieldType;
+use PhrameCms\Entity\Field\Type\UrlFieldType;
 use PhrameCms\Entity\Schema\FieldInstanceDefinition;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 
@@ -20,6 +22,9 @@ final readonly class SchemaFormMapper
     private const string FLOAT_REGEX = '/\A[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?\z/';
     private const string DATETIME_LOCAL_MINUTE_REGEX = '/\A\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}\z/';
     private const string DATETIME_LOCAL_SECOND_REGEX = '/\A\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\z/';
+    private const string COLOR_HEX_REGEX = '/\A#[0-9a-fA-F]{6}\z/';
+    private const string CONTROL_CHAR_REGEX = '/[\x00-\x1F\x7F]/';
+    private const string CONTROL_OR_WHITESPACE_REGEX = '/[\x00-\x1F\x7F\s]/u';
 
     /** @var list<string> */
     private const array TRUTHY_STRINGS = ['1', 'true', 'on', 'yes'];
@@ -38,6 +43,9 @@ final readonly class SchemaFormMapper
         'json',
         'slug',
         'entity_reference',
+        'url',
+        'email',
+        'color',
     ];
 
     /** @var list<FieldFormWidgetInterface> */
@@ -261,6 +269,39 @@ final readonly class SchemaFormMapper
                 continue;
             }
 
+            if ($descriptor->fieldType === 'color') {
+                if (!$hasInput) {
+                    self::handleEmptyField(
+                        descriptor: $descriptor,
+                        includeNullForEmptyOptional: $includeNullForEmptyOptional,
+                        rejectEmptyRequired: $rejectEmptyRequired,
+                        payload: $payload,
+                        errors: $errors,
+                    );
+
+                    continue;
+                }
+
+                $errorCountBefore = count($errors);
+                $coercedColor = $this->coerceColorSubmission($descriptor, $rawValue, '/' . $name, $errors);
+                if ($coercedColor === null) {
+                    if (count($errors) === $errorCountBefore) {
+                        self::handleEmptyField(
+                            descriptor: $descriptor,
+                            includeNullForEmptyOptional: $includeNullForEmptyOptional,
+                            rejectEmptyRequired: $rejectEmptyRequired,
+                            payload: $payload,
+                            errors: $errors,
+                        );
+                    }
+
+                    continue;
+                }
+
+                $payload[$name] = $coercedColor;
+                continue;
+            }
+
             if (!$hasInput || $this->isEmptyScalarInput($descriptor->fieldType, $rawValue)) {
                 self::handleEmptyField(
                     descriptor: $descriptor,
@@ -337,6 +378,8 @@ final readonly class SchemaFormMapper
         $pattern = $this->resolvePattern($itemSchema, $instance, $storage);
         $min = $this->resolveNumericBound('minimum', $itemSchema, $instance, $storage);
         $max = $this->resolveNumericBound('maximum', $itemSchema, $instance, $storage);
+        $minLength = $this->resolveLengthBound('minLength', $itemSchema, $instance, $storage);
+        $maxLength = $this->resolveLengthBound('maxLength', $itemSchema, $instance, $storage);
         $enumOptions = $this->resolveEnumOptions($itemSchema, $instance, $storage);
         $targetEntityType = $this->resolveTargetEntityType($itemSchema, $instance, $storage);
         $targetBundles = $this->resolveTargetBundles($itemSchema, $instance, $storage);
@@ -381,6 +424,8 @@ final readonly class SchemaFormMapper
             targetEntityType: $targetEntityType,
             targetBundles: $targetBundles,
             textFormat: $textFormat,
+            minLength: $minLength,
+            maxLength: $maxLength,
         );
     }
 
@@ -456,8 +501,20 @@ final readonly class SchemaFormMapper
                 return 'datetime';
             }
 
+            if ($format === 'uri') {
+                return 'url';
+            }
+
+            if ($format === 'email') {
+                return 'email';
+            }
+
             if (($itemSchema['pattern'] ?? null) === SlugFieldType::JSON_SCHEMA_PATTERN) {
                 return 'slug';
+            }
+
+            if (($itemSchema['pattern'] ?? null) === ColorFieldType::JSON_SCHEMA_PATTERN) {
+                return 'color';
             }
 
             $xTextFormat = $itemSchema['x-phrame-text-format'] ?? null;
@@ -495,6 +552,9 @@ final readonly class SchemaFormMapper
             'boolean' => 'checkbox',
             'datetime' => 'datetime-local',
             'json' => 'json',
+            'url' => 'url',
+            'email' => 'email',
+            'color' => 'color',
             default => match ($schemaType) {
                 'object', 'array' => 'json',
                 'integer', 'number' => 'number',
@@ -650,6 +710,23 @@ final readonly class SchemaFormMapper
             ?? null;
 
         return (is_int($bound) || is_float($bound)) ? $bound : null;
+    }
+
+    /**
+     * @param array<string, mixed> $itemSchema
+     */
+    private function resolveLengthBound(
+        string $key,
+        array $itemSchema,
+        ?FieldInstanceDefinition $instance,
+        ?FieldStorageDefinition $storage,
+    ): ?int {
+        $bound = $itemSchema[$key]
+            ?? $instance?->constraints[$key]
+            ?? $storage?->settings[$key]
+            ?? null;
+
+        return is_int($bound) && $bound >= 0 ? $bound : null;
     }
 
     /**
@@ -870,6 +947,9 @@ final readonly class SchemaFormMapper
             'boolean' => $this->coerceBoolean($descriptor, $rawValue, $path, $errors),
             'datetime' => $this->coerceDateTime($descriptor, $rawValue, $path, $errors),
             'json' => $this->coerceJson($descriptor, $rawValue, $path, $errors),
+            'url' => $this->coerceUrl($descriptor, $rawValue, $path, $errors),
+            'email' => $this->coerceEmail($descriptor, $rawValue, $path, $errors),
+            'color' => $this->coerceColor($descriptor, $rawValue, $path, $errors),
             'slug', 'entity_reference' => $this->coerceTrimmedString($descriptor, $rawValue, $path, $errors),
             'string', 'text' => $this->coerceString($descriptor, $rawValue, $path, $errors),
             default => $this->coerceFallbackValue($descriptor, $rawValue, $path, $errors),
@@ -986,6 +1066,22 @@ final readonly class SchemaFormMapper
         string $path,
         array &$errors,
     ): ?bool {
+        $parsed = self::parseBooleanFlag($rawValue);
+        if ($parsed !== null) {
+            return $parsed;
+        }
+
+        $errors[] = new ValidationError(
+            path: $path,
+            message: sprintf('Field "%s" must be a valid boolean value.', $descriptor->name),
+            keyword: 'type',
+        );
+
+        return null;
+    }
+
+    private static function parseBooleanFlag(mixed $rawValue): ?bool
+    {
         if (is_bool($rawValue)) {
             return $rawValue;
         }
@@ -1009,13 +1105,208 @@ final readonly class SchemaFormMapper
             }
         }
 
-        $errors[] = new ValidationError(
-            path: $path,
-            message: sprintf('Field "%s" must be a valid boolean value.', $descriptor->name),
-            keyword: 'type',
-        );
-
         return null;
+    }
+
+    /**
+     * Coerces a single-value color submission, supporting both direct hex strings and
+     * the optional-color composite payload (`['enabled' => '0'|'1', 'value' => '#rrggbb']`)
+     * so untouched or cleared optional color fields never silently default to `#000000`.
+     *
+     * @param list<ValidationError> $errors
+     */
+    private function coerceColorSubmission(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if ($rawValue === null) {
+            return null;
+        }
+
+        if (is_array($rawValue)) {
+            if (!array_key_exists('enabled', $rawValue) && !array_key_exists('value', $rawValue)) {
+                $errors[] = new ValidationError(
+                    path: $path,
+                    message: sprintf('Field "%s" must be a valid 6-digit hex color (#rrggbb).', $descriptor->name),
+                    keyword: 'type',
+                );
+
+                return null;
+            }
+
+            $enabledRaw = array_key_exists('enabled', $rawValue) && $rawValue['enabled'] !== null
+                ? $rawValue['enabled']
+                : false;
+            $enabled = self::parseBooleanFlag($enabledRaw);
+
+            if ($enabled === null) {
+                $errors[] = new ValidationError(
+                    path: $path,
+                    message: sprintf('Field "%s" enabled flag must be a valid boolean value.', $descriptor->name),
+                    keyword: 'type',
+                );
+
+                return null;
+            }
+
+            if (!$enabled) {
+                return null;
+            }
+
+            $rawValue = $rawValue['value'] ?? null;
+        }
+
+        if ($this->isEmptyScalarInput('color', $rawValue)) {
+            return null;
+        }
+
+        return $this->coerceColor($descriptor, $rawValue, $path, $errors);
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceUrl(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid URL.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        if (preg_match(self::CONTROL_CHAR_REGEX, $rawValue) !== 0) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must not contain control characters.', $descriptor->name),
+                keyword: 'format',
+            );
+
+            return null;
+        }
+
+        $trimmed = trim($rawValue);
+
+        if (
+            preg_match(self::CONTROL_OR_WHITESPACE_REGEX, $trimmed) !== 0
+            || filter_var($trimmed, FILTER_VALIDATE_URL) === false
+        ) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid URL.', $descriptor->name),
+                keyword: 'format',
+            );
+
+            return null;
+        }
+
+        $scheme = parse_url($trimmed, PHP_URL_SCHEME);
+        if (!is_string($scheme) || in_array(strtolower($scheme), UrlFieldType::DANGEROUS_SCHEMES, true)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" uses an unsupported or unsafe URL scheme.', $descriptor->name),
+                keyword: 'format',
+            );
+
+            return null;
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceEmail(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid email address.', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        if (preg_match(self::CONTROL_CHAR_REGEX, $rawValue) !== 0) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must not contain control characters.', $descriptor->name),
+                keyword: 'format',
+            );
+
+            return null;
+        }
+
+        $trimmed = trim($rawValue);
+        if (filter_var($trimmed, FILTER_VALIDATE_EMAIL) === false) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid email address.', $descriptor->name),
+                keyword: 'format',
+            );
+
+            return null;
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * @param list<ValidationError> $errors
+     */
+    private function coerceColor(
+        FormFieldDescriptor $descriptor,
+        mixed $rawValue,
+        string $path,
+        array &$errors,
+    ): ?string {
+        if (!is_string($rawValue)) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid 6-digit hex color (#rrggbb).', $descriptor->name),
+                keyword: 'type',
+            );
+
+            return null;
+        }
+
+        if (preg_match(self::CONTROL_CHAR_REGEX, $rawValue) !== 0) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid 6-digit hex color (#rrggbb).', $descriptor->name),
+                keyword: 'pattern',
+            );
+
+            return null;
+        }
+
+        $trimmed = trim($rawValue);
+        if (preg_match(self::COLOR_HEX_REGEX, $trimmed) !== 1) {
+            $errors[] = new ValidationError(
+                path: $path,
+                message: sprintf('Field "%s" must be a valid 6-digit hex color (#rrggbb).', $descriptor->name),
+                keyword: 'pattern',
+            );
+
+            return null;
+        }
+
+        return strtolower($trimmed);
     }
 
     /**

@@ -765,4 +765,127 @@ final class FormViewBuilderTest extends TestCase
         $noSourceViews = $builder->buildFieldViews($noSourceDescriptors, autoSlug: true);
         self::assertNull($noSourceViews[2]['slug_source_id']);
     }
+
+    public function testFormatsUrlEmailAndColorViewsIncludingOptionalColorStatesLengthBoundsAndCustomWidgets(): void
+    {
+        $descriptors = [
+            new FormFieldDescriptor('website', 'Website', 'url', 'url', required: true, minLength: 10, maxLength: 200),
+            new FormFieldDescriptor('contact_email', 'Contact Email', 'email', 'email', required: false, minLength: 5, maxLength: 120),
+            new FormFieldDescriptor('brand_color', 'Brand Color', 'color', 'color', required: true, defaultValue: '#2563EB'),
+            new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false),
+            new FormFieldDescriptor('palette', 'Palette', 'color', 'color', required: false, multiple: true, cardinality: -1),
+        ];
+
+        $builder = new FormViewBuilder();
+
+        // 1. Defaults on create form: optional color is disabled with empty value; required color default is lowercase
+        $defaults = $builder->buildFieldViews($descriptors);
+        self::assertSame(10, $defaults[0]['min_length']);
+        self::assertSame(200, $defaults[0]['max_length']);
+        self::assertFalse($defaults[0]['has_custom_widget']);
+        self::assertSame(5, $defaults[1]['min_length']);
+        self::assertSame(120, $defaults[1]['max_length']);
+        self::assertSame('#2563eb', $defaults[2]['value']);
+        self::assertTrue($defaults[2]['color_enabled']);
+        self::assertSame('', $defaults[3]['value']);
+        self::assertFalse($defaults[3]['color_enabled']);
+        self::assertSame([''], $defaults[4]['values']);
+
+        // 2. Stored values: uppercase hex values normalize to lowercase for HTML5 <input type="color">
+        $stored = $builder->buildFieldViews(
+            descriptors: $descriptors,
+            values: [
+                'website' => 'https://example.com',
+                'contact_email' => 'team@example.com',
+                'brand_color' => '#AABBCC',
+                'accent_color' => '#112233',
+                'palette' => ['#FF00AA', '#00BB11'],
+            ],
+            isRawSubmission: false,
+        );
+        self::assertSame('https://example.com', $stored[0]['value']);
+        self::assertSame('team@example.com', $stored[1]['value']);
+        self::assertSame('#aabbcc', $stored[2]['value']);
+        self::assertTrue($stored[2]['color_enabled']);
+        self::assertSame('#112233', $stored[3]['value']);
+        self::assertTrue($stored[3]['color_enabled']);
+        self::assertSame(['#ff00aa', '#00bb11'], $stored[4]['values']);
+
+        // 3. Raw submissions: disabled optional color stays unset (never #000000), enabled preserves raw value
+        $rawDisabled = $builder->buildFieldViews(
+            descriptors: $descriptors,
+            values: [
+                'brand_color' => '#AABBCC',
+                'accent_color' => ['enabled' => '0', 'value' => '#000000'],
+                'palette' => ['#AABBCC', 'bad-hex'],
+            ],
+            isRawSubmission: true,
+        );
+        self::assertSame('#AABBCC', $rawDisabled[2]['value']);
+        self::assertTrue($rawDisabled[2]['color_enabled']);
+        self::assertSame('', $rawDisabled[3]['value']);
+        self::assertFalse($rawDisabled[3]['color_enabled']);
+        self::assertSame(['#AABBCC', 'bad-hex'], $rawDisabled[4]['values']);
+
+        $rawEnabledBad = $builder->buildFieldViews(
+            descriptors: [new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false)],
+            values: ['accent_color' => ['enabled' => '1', 'value' => 'not-a-hex']],
+            isRawSubmission: true,
+        );
+        self::assertSame('not-a-hex', $rawEnabledBad[0]['value']);
+        self::assertTrue($rawEnabledBad[0]['color_enabled']);
+
+        $rawEnabledEmpty = $builder->buildFieldViews(
+            descriptors: [new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false)],
+            values: ['accent_color' => ['enabled' => '1', 'value' => '   ']],
+            isRawSubmission: true,
+        );
+        self::assertSame('', $rawEnabledEmpty[0]['value']);
+        self::assertFalse($rawEnabledEmpty[0]['color_enabled']);
+
+        $rawMissingEnabled = $builder->buildFieldViews(
+            descriptors: [new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false)],
+            values: ['accent_color' => ['value' => '#000000']],
+            isRawSubmission: true,
+        );
+        self::assertSame('', $rawMissingEnabled[0]['value']);
+        self::assertFalse($rawMissingEnabled[0]['color_enabled']);
+
+        // 4. Custom widget overrides color formatting and marks has_custom_widget = true
+        $customColorWidget = new class implements FieldFormWidgetInterface {
+            public function supports(string $fieldType): bool
+            {
+                return $fieldType === 'color';
+            }
+
+            public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+            {
+                return 'color';
+            }
+
+            public function template(): ?string
+            {
+                return null;
+            }
+
+            public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+            {
+                return FieldCoercionResult::empty();
+            }
+
+            public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+            {
+                return is_string($value) ? strtoupper($value) : '';
+            }
+        };
+
+        $customBuilder = new FormViewBuilder([$customColorWidget]);
+        $customViews = $customBuilder->buildFieldViews(
+            descriptors: [new FormFieldDescriptor('accent_color', 'Accent Color', 'color', 'color', required: false)],
+            values: ['accent_color' => '#1a2b3c'],
+        );
+        self::assertTrue($customViews[0]['has_custom_widget']);
+        self::assertSame('#1A2B3C', $customViews[0]['value']);
+        self::assertFalse($customViews[0]['color_enabled']);
+    }
 }

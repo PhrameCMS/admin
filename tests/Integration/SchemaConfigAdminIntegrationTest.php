@@ -69,7 +69,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
         [$cookie, $csrf] = $this->login('admin', 'admin-password');
 
-        // Initial GET /admin/schema renders empty state + all 9 field types in dropdown
+        // Initial GET /admin/schema renders empty state + all 12 built-in field types in dropdown
         $initialResp = $this->get('/admin/schema', $cookie);
         self::assertSame(200, $initialResp->getStatusCode());
         self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $initialResp->getHeaderLine('Content-Type'));
@@ -77,9 +77,12 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $initialHtml = (string) $initialResp->getBody();
 
         self::assertStringContainsString('No entity types defined yet', $initialHtml);
-        foreach (['string', 'text', 'integer', 'float', 'boolean', 'datetime', 'json', 'slug', 'entity_reference'] as $fieldType) {
+        foreach (['string', 'text', 'integer', 'float', 'boolean', 'datetime', 'json', 'slug', 'entity_reference', 'url', 'email', 'color'] as $fieldType) {
             self::assertStringContainsString(sprintf('value="%s"', $fieldType), $initialHtml);
         }
+        self::assertStringContainsString('URL (Web address) (url)', $initialHtml);
+        self::assertStringContainsString('Email (Email address) (email)', $initialHtml);
+        self::assertStringContainsString('Color (6-digit hex #rrggbb) (color)', $initialHtml);
         self::assertStringContainsString('name="cardinality"', $initialHtml);
 
         // 1. Dry-run entity_type.create leaves config untouched
@@ -965,6 +968,75 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         }
 
         return $snapshots;
+    }
+
+    public function testSchemaBuilderCreatesAndAttachesUrlEmailAndColorFields(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ])->getStatusCode());
+
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'brand',
+            'label' => 'Brand',
+        ])->getStatusCode());
+
+        $storages = [
+            ['name' => 'website', 'type' => 'url', 'cardinality' => '1', 'settings_json' => '{"maxLength": 200}'],
+            ['name' => 'contact_email', 'type' => 'email', 'cardinality' => '1', 'settings_json' => '{"maxLength": 120}'],
+            ['name' => 'accent_color', 'type' => 'color', 'cardinality' => '1', 'settings_json' => ''],
+        ];
+
+        foreach ($storages as $storage) {
+            $resp = $this->post('/admin/schema/field-storages', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'name' => $storage['name'],
+                'type' => $storage['type'],
+                'cardinality' => $storage['cardinality'],
+                'settings_json' => $storage['settings_json'],
+            ]);
+            self::assertSame(302, $resp->getStatusCode());
+            self::assertSame('/admin/schema?status=field_storage_created', $resp->getHeaderLine('Location'));
+        }
+
+        $instances = [
+            ['field_name' => 'website', 'label' => 'Website', 'required' => '1', 'constraints_json' => '{"minLength": 10}'],
+            ['field_name' => 'contact_email', 'label' => 'Contact Email', 'required' => '0', 'constraints_json' => '{"minLength": 5}'],
+            ['field_name' => 'accent_color', 'label' => 'Accent Color', 'required' => '0', 'constraints_json' => ''],
+        ];
+
+        foreach ($instances as $instance) {
+            $resp = $this->post('/admin/schema/field-instances', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'bundle' => 'brand',
+                'field_name' => $instance['field_name'],
+                'label' => $instance['label'],
+                'required' => $instance['required'],
+                'api_visible' => '1',
+                'constraints_json' => $instance['constraints_json'],
+            ]);
+            self::assertSame(302, $resp->getStatusCode());
+            self::assertSame('/admin/schema?status=field_instance_attached', $resp->getHeaderLine('Location'));
+        }
+
+        $schemaResp = $this->get('/admin/schema', $cookie);
+        self::assertSame(200, $schemaResp->getStatusCode());
+        $schemaHtml = (string) $schemaResp->getBody();
+
+        self::assertStringContainsString('<code>url</code>', $schemaHtml);
+        self::assertStringContainsString('<code>email</code>', $schemaHtml);
+        self::assertStringContainsString('<code>color</code>', $schemaHtml);
+        self::assertStringContainsString('&quot;format&quot;: &quot;uri&quot;', $schemaHtml);
+        self::assertStringContainsString('&quot;format&quot;: &quot;email&quot;', $schemaHtml);
+        self::assertStringContainsString('&quot;pattern&quot;: &quot;^#[0-9a-fA-F]{6}$&quot;', $schemaHtml);
     }
 
     private function systemContext(): ExecutionContext

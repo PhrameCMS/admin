@@ -16,6 +16,7 @@ use PhrameCms\Entity\Exception\EntityException;
 final readonly class FormViewBuilder
 {
     private const string UTC_DATETIME_LOCAL_REGEX = '/\A(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}(?::\d{2})?)(?:\.\d{1,9})?[Zz]\z/';
+    private const string COLOR_HEX_REGEX = '/\A#[0-9a-fA-F]{6}\z/';
     private const string LABEL_TEMPLATE_TOKEN_REGEX = '/\{([a-z][a-z0-9_]*)\}/';
 
     /** @var list<string> */
@@ -32,6 +33,9 @@ final readonly class FormViewBuilder
         'json',
         'slug',
         'entity_reference',
+        'url',
+        'email',
+        'color',
     ];
 
     /** @var list<FieldFormWidgetInterface> */
@@ -65,6 +69,7 @@ final readonly class FormViewBuilder
      *     field_type: string,
      *     input_type: string,
      *     widget_template: ?string,
+     *     has_custom_widget: bool,
      *     schema_type: ?string,
      *     target_entity_type: ?string,
      *     target_bundles: list<string>,
@@ -80,9 +85,12 @@ final readonly class FormViewBuilder
      *     pattern: ?string,
      *     min: int|float|null,
      *     max: int|float|null,
+     *     min_length: ?int,
+     *     max_length: ?int,
      *     enum_options: list<string>,
      *     value: string,
      *     checked: bool,
+     *     color_enabled: bool,
      *     values: list<string>,
      *     errors: list<string>,
      * }>
@@ -108,6 +116,7 @@ final readonly class FormViewBuilder
             $widget = $this->resolveWidget(FieldWidgetContext::fromDescriptor($descriptor));
             $singleValue = '';
             $checked = false;
+            $colorEnabled = false;
             $multiValues = [];
 
             if ($descriptor->multiple) {
@@ -115,6 +124,10 @@ final readonly class FormViewBuilder
             } elseif ($widget === null && self::isBooleanDescriptor($descriptor)) {
                 $checked = self::toBool($rawValue);
                 $singleValue = $checked ? '1' : '0';
+            } elseif ($widget === null && $descriptor->fieldType === 'color') {
+                $colorState = self::resolveColorViewState($rawValue, $isRawSubmission);
+                $singleValue = $colorState['value'];
+                $colorEnabled = $colorState['enabled'];
             } else {
                 $singleValue = $this->formatScalarInputValue($descriptor, $rawValue, $isRawSubmission, $widget);
                 if ($descriptor->inputType === 'checkbox') {
@@ -155,6 +168,7 @@ final readonly class FormViewBuilder
                 'field_type' => $descriptor->fieldType,
                 'input_type' => $descriptor->inputType,
                 'widget_template' => $descriptor->widgetTemplate,
+                'has_custom_widget' => $widget !== null,
                 'schema_type' => $descriptor->schemaType,
                 'target_entity_type' => $descriptor->targetEntityType,
                 'target_bundles' => $descriptor->targetBundles,
@@ -170,9 +184,12 @@ final readonly class FormViewBuilder
                 'pattern' => $descriptor->pattern,
                 'min' => $descriptor->min,
                 'max' => $descriptor->max,
+                'min_length' => $descriptor->minLength,
+                'max_length' => $descriptor->maxLength,
                 'enum_options' => $descriptor->enumOptions,
                 'value' => $singleValue,
                 'checked' => $checked,
+                'color_enabled' => $colorEnabled,
                 'values' => $multiValues,
                 'errors' => $fieldErrors[$descriptor->name] ?? [],
             ];
@@ -450,6 +467,14 @@ final readonly class FormViewBuilder
             return $value;
         }
 
+        if ($descriptor->fieldType === 'color' && is_string($value)) {
+            if (!$isRawSubmission && preg_match(self::COLOR_HEX_REGEX, $value) === 1) {
+                return strtolower($value);
+            }
+
+            return $value;
+        }
+
         if (self::isBooleanDescriptor($descriptor)) {
             return self::toBool($value) ? '1' : '0';
         }
@@ -476,6 +501,31 @@ final readonly class FormViewBuilder
     private function resolveWidget(FieldWidgetContext $context): ?FieldFormWidgetInterface
     {
         return FieldWidgetResolver::resolve($this->widgets, $context);
+    }
+
+    /**
+     * @return array{value: string, enabled: bool}
+     */
+    private static function resolveColorViewState(mixed $rawValue, bool $isRawSubmission): array
+    {
+        if (is_array($rawValue)) {
+            $enabled = array_key_exists('enabled', $rawValue) && self::toBool($rawValue['enabled']);
+            if (!$enabled) {
+                return ['value' => '', 'enabled' => false];
+            }
+
+            $rawValue = $rawValue['value'] ?? null;
+        }
+
+        if (!is_string($rawValue) || trim($rawValue) === '') {
+            return ['value' => '', 'enabled' => false];
+        }
+
+        if (!$isRawSubmission && preg_match(self::COLOR_HEX_REGEX, $rawValue) === 1) {
+            return ['value' => strtolower($rawValue), 'enabled' => true];
+        }
+
+        return ['value' => $rawValue, 'enabled' => true];
     }
 
     private static function isBooleanDescriptor(FormFieldDescriptor $descriptor): bool

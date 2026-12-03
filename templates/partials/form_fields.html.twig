@@ -80,6 +80,29 @@
                                     <option value="1"{% if item_value == '1' or item_value == 'true' %} selected{% endif %}>True</option>
                                     <option value="0"{% if item_value == '0' or item_value == 'false' %} selected{% endif %}>False</option>
                                 </select>
+                            {% elseif field.field_type == 'color' and not (field.has_custom_widget is defined and field.has_custom_widget) %}
+                                {% set item_color_picker_value = item_value matches '/\\A#[0-9a-fA-F]{6}\\z/' ? item_value|lower : '#000000' %}
+                                <div class="color-field color-field-multi" data-color-field="multi">
+                                    <input
+                                        class="form-color-input"
+                                        type="color"
+                                        value="{{ item_color_picker_value }}"
+                                        aria-label="{{ field.label }} color picker"
+                                        data-color-picker
+                                        hidden
+                                    >
+                                    <input
+                                        class="form-input form-color-hex"
+                                        {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                        type="text"
+                                        name="fields[{{ field.name }}][]"
+                                        value="{{ item_value }}"
+                                        placeholder="#rrggbb"
+                                        maxlength="7"
+                                        {% if field.pattern is not null %}pattern="{{ field.pattern }}"{% endif %}
+                                        data-color-hex
+                                    >
+                                </div>
                             {% else %}
                                 <input
                                     class="form-input"
@@ -90,8 +113,10 @@
                                     {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                                     {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                                    {% if field.min_length is defined and field.min_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}minlength="{{ field.min_length }}"{% endif %}
+                                    {% if field.max_length is defined and field.max_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}maxlength="{{ field.max_length }}"{% endif %}
                                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
-                                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% elseif field.field_type == 'url' %}placeholder="https://example.com"{% elseif field.field_type == 'email' %}placeholder="name@example.com"{% endif %}
                                     {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                                 >
                             {% endif %}
@@ -129,6 +154,27 @@
                                 <option value="1">True</option>
                                 <option value="0">False</option>
                             </select>
+                        {% elseif field.field_type == 'color' and not (field.has_custom_widget is defined and field.has_custom_widget) %}
+                            <div class="color-field color-field-multi" data-color-field="multi">
+                                <input
+                                    class="form-color-input"
+                                    type="color"
+                                    value="#000000"
+                                    aria-label="{{ field.label }} color picker"
+                                    data-color-picker
+                                    hidden
+                                >
+                                <input
+                                    class="form-input form-color-hex"
+                                    type="text"
+                                    name="fields[{{ field.name }}][]"
+                                    value=""
+                                    placeholder="#rrggbb"
+                                    maxlength="7"
+                                    {% if field.pattern is not null %}pattern="{{ field.pattern }}"{% endif %}
+                                    data-color-hex
+                                >
+                            </div>
                         {% else %}
                             <input
                                 class="form-input"
@@ -138,8 +184,10 @@
                                 {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                                 {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                                 {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                                {% if field.min_length is defined and field.min_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}minlength="{{ field.min_length }}"{% endif %}
+                                {% if field.max_length is defined and field.max_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}maxlength="{{ field.max_length }}"{% endif %}
                                 {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
-                                {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                                {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% elseif field.field_type == 'url' %}placeholder="https://example.com"{% elseif field.field_type == 'email' %}placeholder="name@example.com"{% endif %}
                                 {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                             >
                         {% endif %}
@@ -221,6 +269,68 @@
                     placeholder='{"key": "value"}'
                     {% if field.required %}required{% endif %}
                 >{{ field.value }}</textarea>
+            {% elseif field.field_type == 'color' and not (field.has_custom_widget is defined and field.has_custom_widget) %}
+                {% set color_picker_value = field.value matches '/\\A#[0-9a-fA-F]{6}\\z/' ? field.value|lower : '#000000' %}
+                {% if field.required %}
+                    <div class="color-field" data-color-field="required">
+                        <input
+                            class="form-color-input"
+                            id="field_{{ field.name }}"
+                            type="color"
+                            name="fields[{{ field.name }}]"
+                            value="{{ color_picker_value }}"
+                            required
+                            data-color-picker
+                        >
+                        <input
+                            class="form-input form-color-hex"
+                            type="text"
+                            value="{{ field.value != '' ? field.value : '#000000' }}"
+                            placeholder="#rrggbb"
+                            maxlength="7"
+                            pattern="^#[0-9a-fA-F]{6}$"
+                            aria-label="{{ field.label }} hex value"
+                            required
+                            data-color-hex
+                            hidden
+                        >
+                    </div>
+                {% else %}
+                    <div class="color-field" data-color-field="optional">
+                        <input type="hidden" name="fields[{{ field.name }}][enabled]" value="0">
+                        <label class="form-checkbox color-field-toggle" for="field_{{ field.name }}_enabled">
+                            <input
+                                id="field_{{ field.name }}_enabled"
+                                type="checkbox"
+                                name="fields[{{ field.name }}][enabled]"
+                                value="1"
+                                {% if field.color_enabled is defined and field.color_enabled %}checked{% endif %}
+                                data-color-enabled
+                            >
+                            <span>Set color</span>
+                        </label>
+                        <input
+                            class="form-color-input"
+                            id="field_{{ field.name }}"
+                            type="color"
+                            name="fields[{{ field.name }}][value]"
+                            value="{{ color_picker_value }}"
+                            data-color-picker
+                        >
+                        <input
+                            class="form-input form-color-hex"
+                            type="text"
+                            value="{{ field.value }}"
+                            placeholder="#rrggbb"
+                            maxlength="7"
+                            pattern="^#[0-9a-fA-F]{6}$"
+                            aria-label="{{ field.label }} hex value"
+                            data-color-hex
+                            hidden
+                        >
+                        <button type="button" class="btn btn-secondary btn-sm" data-color-clear hidden>Clear</button>
+                    </div>
+                {% endif %}
             {% else %}
                 <input
                     class="form-input"
@@ -232,8 +342,10 @@
                     {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                     {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                     {% if field.max is not null %}max="{{ field.max }}"{% endif %}
+                    {% if field.min_length is defined and field.min_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}minlength="{{ field.min_length }}"{% endif %}
+                    {% if field.max_length is defined and field.max_length is not null and field.input_type in ['text', 'url', 'email', 'search', 'tel'] %}maxlength="{{ field.max_length }}"{% endif %}
                     {% if field.pattern is not null and field.input_type == 'text' %}pattern="{{ field.pattern }}"{% endif %}
-                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% endif %}
+                    {% if field.field_type == 'entity_reference' %}placeholder="Entity ID (e.g. ent_...)"{% elseif field.field_type == 'url' %}placeholder="https://example.com"{% elseif field.field_type == 'email' %}placeholder="name@example.com"{% endif %}
                     {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                     {% if field.slug_source_id is defined and field.slug_source_id is not null %}data-slug-target data-slug-source="{{ field.slug_source_id }}"{% endif %}
                 >
@@ -251,6 +363,12 @@
             <div class="form-help">{{ field.description }}</div>
         {% elseif field.field_type == 'slug' %}
             <div class="form-help">Lowercase letters, digits, and hyphens (e.g. <code>hello-world</code>).</div>
+        {% elseif field.field_type == 'url' %}
+            <div class="form-help">Full URL including scheme (e.g. <code>https://example.com</code>).</div>
+        {% elseif field.field_type == 'email' %}
+            <div class="form-help">Valid email address (e.g. <code>name@example.com</code>).</div>
+        {% elseif field.field_type == 'color' %}
+            <div class="form-help">6-digit hex color (e.g. <code>#2563eb</code>).</div>
         {% elseif field.text_format is defined and field.text_format == 'markdown' %}
             <div class="form-help">Markdown formatting supported.</div>
         {% elseif field.widget_template is null and (field.field_type == 'json' or field.input_type == 'json') %}

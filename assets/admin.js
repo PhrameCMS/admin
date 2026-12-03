@@ -62,6 +62,7 @@
 
                 var fragment = template.content.cloneNode(true);
                 revealMarkdownToolbars(fragment);
+                revealColorControls(fragment);
                 list.appendChild(fragment);
                 return;
             }
@@ -567,6 +568,105 @@
         }
     }
 
+    function isValidHexColor(value) {
+        return /^#[0-9a-fA-F]{6}$/.test(String(value || '').trim());
+    }
+
+    function revealColorControls(root) {
+        var controls = root.querySelectorAll(
+            '[data-color-field] [data-color-hex], [data-color-field] [data-color-clear], [data-color-field="multi"] [data-color-picker]'
+        );
+        for (var i = 0; i < controls.length; i += 1) {
+            controls[i].hidden = false;
+        }
+    }
+
+    function handleColorControlChange(event) {
+        var target = event.target;
+        if (!(target instanceof HTMLInputElement)) {
+            return;
+        }
+
+        var container = target.closest('[data-color-field]');
+        if (!container) {
+            return;
+        }
+
+        var picker = container.querySelector('[data-color-picker]');
+        var hexInput = container.querySelector('[data-color-hex]');
+        var enabledCheckbox = container.querySelector('[data-color-enabled]');
+
+        if (target.matches('[data-color-picker]')) {
+            var normalizedPicker = String(target.value || '').toLowerCase();
+            if (hexInput instanceof HTMLInputElement) {
+                hexInput.value = normalizedPicker;
+            }
+            if (enabledCheckbox instanceof HTMLInputElement) {
+                enabledCheckbox.checked = true;
+            }
+            return;
+        }
+
+        if (target.matches('[data-color-hex]')) {
+            var trimmed = String(target.value || '').trim();
+            if (isValidHexColor(trimmed)) {
+                if (picker instanceof HTMLInputElement) {
+                    picker.value = trimmed.toLowerCase();
+                }
+                if (enabledCheckbox instanceof HTMLInputElement) {
+                    enabledCheckbox.checked = true;
+                }
+            } else if (trimmed === '' && enabledCheckbox instanceof HTMLInputElement) {
+                enabledCheckbox.checked = false;
+            }
+            return;
+        }
+
+        if (target.matches('[data-color-enabled]')) {
+            if (target.checked) {
+                if (
+                    hexInput instanceof HTMLInputElement &&
+                    !isValidHexColor(hexInput.value) &&
+                    picker instanceof HTMLInputElement &&
+                    isValidHexColor(picker.value)
+                ) {
+                    hexInput.value = picker.value.toLowerCase();
+                }
+            } else if (hexInput instanceof HTMLInputElement) {
+                hexInput.value = '';
+            }
+        }
+    }
+
+    function initColorFields() {
+        revealColorControls(document);
+
+        document.addEventListener('input', handleColorControlChange);
+        document.addEventListener('change', handleColorControlChange);
+
+        document.addEventListener('click', function (event) {
+            var clearButton = event.target.closest('[data-color-clear]');
+            if (!clearButton) {
+                return;
+            }
+
+            var container = clearButton.closest('[data-color-field]');
+            if (!container) {
+                return;
+            }
+
+            var enabledCheckbox = container.querySelector('[data-color-enabled]');
+            var hexInput = container.querySelector('[data-color-hex]');
+
+            if (enabledCheckbox instanceof HTMLInputElement) {
+                enabledCheckbox.checked = false;
+            }
+            if (hexInput instanceof HTMLInputElement) {
+                hexInput.value = '';
+            }
+        });
+    }
+
     function bootAdminUi() {
         initCopyButtons();
         initRepeaters();
@@ -574,6 +674,7 @@
         initBulkSelection();
         initMarkdownEditors();
         initAutoSlug();
+        initColorFields();
     }
 
     if (document.readyState === 'loading') {

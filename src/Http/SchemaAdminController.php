@@ -40,6 +40,9 @@ final readonly class SchemaAdminController
         'json' => 'JSON (Structured data)',
         'slug' => 'Slug (URL-safe identifier)',
         'entity_reference' => 'Entity Reference',
+        'url' => 'URL (Web address)',
+        'email' => 'Email (Email address)',
+        'color' => 'Color (6-digit hex #rrggbb)',
     ];
 
     /** @var array<string, string> */

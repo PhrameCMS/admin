@@ -1409,6 +1409,216 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringNotContainsString('document.write', $jsBody);
     }
 
+    public function testUrlEmailAndColorHtml5InputsOptionalColorClearingAndCspSafetyEndToEnd(): void
+    {
+        $ctx = $this->adminContext();
+        $this->operationBus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'brand_profile',
+            'label' => 'Brand Profile',
+        ], $ctx));
+
+        $fields = [
+            ['name' => 'title', 'type' => 'string', 'cardinality' => 1, 'label' => 'Brand Name', 'required' => true, 'settings' => [], 'constraints' => []],
+            ['name' => 'website', 'type' => 'url', 'cardinality' => 1, 'label' => 'Website', 'required' => true, 'settings' => ['maxLength' => 200], 'constraints' => ['minLength' => 10]],
+            ['name' => 'contact_email', 'type' => 'email', 'cardinality' => 1, 'label' => 'Contact Email', 'required' => false, 'settings' => ['maxLength' => 120], 'constraints' => ['minLength' => 5]],
+            ['name' => 'brand_color', 'type' => 'color', 'cardinality' => 1, 'label' => 'Brand Color', 'required' => true, 'settings' => [], 'constraints' => []],
+            ['name' => 'accent_color', 'type' => 'color', 'cardinality' => 1, 'label' => 'Accent Color', 'required' => false, 'settings' => [], 'constraints' => []],
+            ['name' => 'social_links', 'type' => 'url', 'cardinality' => -1, 'label' => 'Social Links', 'required' => false, 'settings' => [], 'constraints' => []],
+            ['name' => 'team_emails', 'type' => 'email', 'cardinality' => -1, 'label' => 'Team Emails', 'required' => false, 'settings' => [], 'constraints' => []],
+            ['name' => 'palette', 'type' => 'color', 'cardinality' => -1, 'label' => 'Palette', 'required' => false, 'settings' => [], 'constraints' => []],
+        ];
+
+        foreach ($fields as $field) {
+            $storageInput = [
+                'entity_type' => 'content',
+                'name' => $field['name'],
+                'type' => $field['type'],
+                'cardinality' => $field['cardinality'],
+            ];
+            if ($field['settings'] !== []) {
+                $storageInput['settings'] = $field['settings'];
+            }
+            $this->operationBus->execute(new OperationRequest('field_storage.create', $storageInput, $ctx));
+
+            $instanceInput = [
+                'entity_type' => 'content',
+                'bundle' => 'brand_profile',
+                'field_name' => $field['name'],
+                'label' => $field['label'],
+                'required' => $field['required'],
+            ];
+            if ($field['constraints'] !== []) {
+                $instanceInput['constraints'] = $field['constraints'];
+            }
+            $this->operationBus->execute(new OperationRequest('field_instance.attach', $instanceInput, $ctx));
+        }
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET create form renders HTML5 url, email, and color controls with length constraints, optional color toggle, and CSP-safe markup
+        $createResp = $this->get('/admin/content/content/brand_profile/create', $cookie);
+        self::assertSame(200, $createResp->getStatusCode());
+        self::assertSecurityHeadersPresent($createResp);
+        $createHtml = (string) $createResp->getBody();
+
+        self::assertMatchesRegularExpression(
+            '/<input[^>]*id="field_website"[^>]*type="url"[^>]*name="fields\[website\]"[^>]*required[^>]*minlength="10"[^>]*maxlength="200"/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<input[^>]*id="field_contact_email"[^>]*type="email"[^>]*name="fields\[contact_email\]"[^>]*minlength="5"[^>]*maxlength="120"/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="required">.*?<input[^>]*id="field_brand_color"[^>]*type="color"[^>]*name="fields\[brand_color\]"[^>]*value="#000000"[^>]*required/s',
+            $createHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field" data-color-field="optional">.*?<input type="hidden" name="fields\[accent_color\]\[enabled\]" value="0">.*?<input[^>]*id="field_accent_color_enabled"[^>]*type="checkbox"[^>]*name="fields\[accent_color\]\[enabled\]"[^>]*value="1"[^>]*>.*?<input[^>]*id="field_accent_color"[^>]*type="color"[^>]*name="fields\[accent_color\]\[value\]"[^>]*value="#000000"/s',
+            $createHtml,
+        );
+        // Optional accent_color checkbox starts unchecked
+        self::assertDoesNotMatchRegularExpression(
+            '/<input[^>]*id="field_accent_color_enabled"[^>]*\bchecked\b/s',
+            $createHtml,
+        );
+        // Multi-value url, email, and color repeaters
+        self::assertMatchesRegularExpression('/type="url"[^>]*name="fields\[social_links\]\[\]"/', $createHtml);
+        self::assertMatchesRegularExpression('/type="email"[^>]*name="fields\[team_emails\]\[\]"/', $createHtml);
+        self::assertMatchesRegularExpression(
+            '/<div class="color-field color-field-multi" data-color-field="multi">.*?type="color"[^>]*data-color-picker[^>]*hidden.*?type="text"[^>]*name="fields\[palette\]\[\]"/s',
+            $createHtml,
+        );
+        // Strict CSP: zero inline scripts or inline on* handlers
+        self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $createHtml);
+        self::assertDoesNotMatchRegularExpression('/\bon[a-z]+\s*=/i', $createHtml);
+
+        // 2. POST create simulating a browser submitting untouched optional color (enabled=0, value=#000000) without JS
+        $postCreate = $this->post('/admin/content/content/brand_profile/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Acme Corp',
+                'website' => 'https://acme.example.com',
+                'contact_email' => 'hello@acme.example.com',
+                'brand_color' => '#2563EB',
+                'accent_color' => ['enabled' => '0', 'value' => '#000000'],
+                'social_links' => ['https://social.acme.example', ''],
+                'team_emails' => ['ops@acme.example.com', '   '],
+                'palette' => ['#112233', '', '#AABBCC'],
+            ],
+        ]);
+        self::assertSame(302, $postCreate->getStatusCode());
+        $editLocation = $postCreate->getHeaderLine('Location');
+        if (preg_match('#/brand_profile/(ent_[a-f0-9]+)/edit#', $editLocation, $idMatch) !== 1) {
+            self::fail('Expected entity ID in redirect Location header, got: ' . $editLocation);
+        }
+        $entityId = $idMatch[1];
+
+        $storedResult = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $storedEntity = $storedResult->data['entity'] ?? null;
+        self::assertIsArray($storedEntity);
+        $storedFields = $storedEntity['fields'] ?? null;
+        self::assertIsArray($storedFields);
+
+        self::assertSame('https://acme.example.com', $storedFields['website']);
+        self::assertSame('hello@acme.example.com', $storedFields['contact_email']);
+        self::assertSame('#2563eb', $storedFields['brand_color']);
+        // Optional accent_color MUST NOT have been silently set to #000000
+        self::assertNull($storedFields['accent_color'] ?? null);
+        self::assertSame(['https://social.acme.example'], $storedFields['social_links']);
+        self::assertSame(['ops@acme.example.com'], $storedFields['team_emails']);
+        self::assertSame(['#112233', '#aabbcc'], $storedFields['palette']);
+
+        // 3. GET edit form preserves unset optional color (checkbox unchecked) and populates stored values
+        $editGetResp = $this->get("/admin/content/content/brand_profile/{$entityId}/edit", $cookie);
+        self::assertSame(200, $editGetResp->getStatusCode());
+        $editHtml = (string) $editGetResp->getBody();
+        self::assertStringContainsString('value="https://acme.example.com"', $editHtml);
+        self::assertStringContainsString('value="hello@acme.example.com"', $editHtml);
+        self::assertMatchesRegularExpression('/id="field_brand_color"[^>]*value="#2563eb"/s', $editHtml);
+        self::assertDoesNotMatchRegularExpression('/<input[^>]*id="field_accent_color_enabled"[^>]*\bchecked\b/s', $editHtml);
+
+        // 4. POST edit enabling optional color -> persists normalized lowercase hex
+        $enableColorResp = $this->post("/admin/content/content/brand_profile/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Acme Corp',
+                'website' => 'https://acme.example.com',
+                'contact_email' => 'hello@acme.example.com',
+                'brand_color' => '#2563eb',
+                'accent_color' => ['enabled' => '1', 'value' => '#AA11BB'],
+                'social_links' => ['https://social.acme.example'],
+                'team_emails' => ['ops@acme.example.com'],
+                'palette' => ['#112233', '#aabbcc'],
+            ],
+        ]);
+        self::assertSame(302, $enableColorResp->getStatusCode());
+
+        $afterEnable = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $enabledEntity = $afterEnable->data['entity'] ?? null;
+        self::assertIsArray($enabledEntity);
+        self::assertIsArray($enabledEntity['fields'] ?? null);
+        self::assertSame('#aa11bb', $enabledEntity['fields']['accent_color']);
+
+        // GET edit now renders accent_color checkbox checked and value="#aa11bb"
+        $editWithColorHtml = (string) $this->get("/admin/content/content/brand_profile/{$entityId}/edit", $cookie)->getBody();
+        self::assertMatchesRegularExpression('/<input[^>]*id="field_accent_color_enabled"[^>]*\bchecked\b/s', $editWithColorHtml);
+        self::assertMatchesRegularExpression('/id="field_accent_color"[^>]*type="color"[^>]*value="#aa11bb"/s', $editWithColorHtml);
+
+        // 5. POST edit unchecking optional color -> clears accent_color back to null (NOT #000000)
+        $clearColorResp = $this->post("/admin/content/content/brand_profile/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Acme Corp',
+                'website' => 'https://acme.example.com',
+                'contact_email' => '',
+                'brand_color' => '#2563eb',
+                'accent_color' => ['enabled' => '0', 'value' => '#aa11bb'],
+                'social_links' => [''],
+                'team_emails' => [''],
+                'palette' => [''],
+            ],
+        ]);
+        self::assertSame(302, $clearColorResp->getStatusCode());
+
+        $afterClear = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $clearedEntity = $afterClear->data['entity'] ?? null;
+        self::assertIsArray($clearedEntity);
+        self::assertIsArray($clearedEntity['fields'] ?? null);
+        self::assertNull($clearedEntity['fields']['accent_color'] ?? null);
+        self::assertNull($clearedEntity['fields']['contact_email'] ?? null);
+
+        // 6. POST invalid url (with XSS quote breakout attempt), invalid email, and invalid color -> 422 with escaped output & zero XSS
+        $invalidResp = $this->post('/admin/content/content/brand_profile/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Bad Brand',
+                'website' => 'javascript:alert("xss")',
+                'contact_email' => '" onclick="alert(1)',
+                'brand_color' => 'not-a-color',
+                'accent_color' => ['enabled' => '0', 'value' => '#000000'],
+            ],
+        ]);
+        self::assertSame(422, $invalidResp->getStatusCode());
+        self::assertSecurityHeadersPresent($invalidResp);
+        $invalidHtml = (string) $invalidResp->getBody();
+
+        self::assertStringContainsString('form-error', $invalidHtml);
+        self::assertStringContainsString('value="&quot; onclick=&quot;alert(1)"', $invalidHtml);
+        self::assertStringNotContainsString('" onclick="alert(1)', $invalidHtml);
+        self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $invalidHtml);
+        // Untouched optional accent_color remains unchecked after 422 re-render
+        self::assertDoesNotMatchRegularExpression('/<input[^>]*id="field_accent_color_enabled"[^>]*\bchecked\b/s', $invalidHtml);
+
+        // 7. /admin/assets/admin.js includes progressive color sync without unsafe HTML sinks
+        $jsBody = (string) $this->get('/admin/assets/admin.js', $cookie)->getBody();
+        self::assertStringContainsString('data-color-field', $jsBody);
+        self::assertStringContainsString('data-color-clear', $jsBody);
+        self::assertStringNotContainsString('innerHTML', $jsBody);
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(

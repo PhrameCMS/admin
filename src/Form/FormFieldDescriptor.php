@@ -64,6 +64,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
         public ?string $targetEntityType = null,
         public array $targetBundles = [],
         public ?string $textFormat = null,
+        public ?int $minLength = null,
+        public ?int $maxLength = null,
     ) {
         if (trim($name) === '') {
             throw new AdminException('Form field descriptor name must be a non-empty string.');
@@ -142,6 +144,31 @@ final readonly class FormFieldDescriptor implements JsonSerializable
                 implode(', ', TextFieldType::ALLOWED_FORMATS),
             ));
         }
+
+        if ($minLength !== null && $minLength < 0) {
+            throw new AdminException(sprintf(
+                'Form field "%s" minLength (%d) must be non-negative.',
+                $name,
+                $minLength,
+            ));
+        }
+
+        if ($maxLength !== null && $maxLength < 0) {
+            throw new AdminException(sprintf(
+                'Form field "%s" maxLength (%d) must be non-negative.',
+                $name,
+                $maxLength,
+            ));
+        }
+
+        if ($minLength !== null && $maxLength !== null && $minLength > $maxLength) {
+            throw new AdminException(sprintf(
+                'Form field "%s" minLength (%d) cannot exceed maxLength (%d).',
+                $name,
+                $minLength,
+                $maxLength,
+            ));
+        }
     }
 
     /**
@@ -164,6 +191,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     targetEntityType: ?string,
      *     targetBundles: list<string>,
      *     textFormat: ?string,
+     *     minLength: ?int,
+     *     maxLength: ?int,
      * }
      */
     public function toArray(): array
@@ -187,6 +216,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
             'targetEntityType' => $this->targetEntityType,
             'targetBundles' => $this->targetBundles,
             'textFormat' => $this->textFormat,
+            'minLength' => $this->minLength,
+            'maxLength' => $this->maxLength,
         ];
     }
 
@@ -210,6 +241,8 @@ final readonly class FormFieldDescriptor implements JsonSerializable
      *     targetEntityType: ?string,
      *     targetBundles: list<string>,
      *     textFormat: ?string,
+     *     minLength: ?int,
+     *     maxLength: ?int,
      * }
      */
     public function jsonSerialize(): array

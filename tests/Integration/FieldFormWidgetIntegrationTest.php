@@ -945,6 +945,166 @@ final class FieldFormWidgetIntegrationTest extends TestCase
         };
     }
 
+    public function testCustomWidgetsOverrideBuiltInUrlEmailAndColorRenderingAndCoercionEndToEnd(): void
+    {
+        // Verify custom widget override on built-in url, email, and color field types
+        $customHtml5TemplatesDir = $this->createTempDir();
+        mkdir($customHtml5TemplatesDir . '/widgets', 0o777, true);
+        file_put_contents(
+            $customHtml5TemplatesDir . '/widgets/custom_url.html.twig',
+            '<div data-custom-url-widget="1"><input type="text" name="fields[{{ field.name }}]" value="{{ field.value }}"></div>',
+        );
+        file_put_contents(
+            $customHtml5TemplatesDir . '/widgets/custom_email.html.twig',
+            '<div data-custom-email-widget="1"><input type="text" name="fields[{{ field.name }}]" value="{{ field.value }}"></div>',
+        );
+        file_put_contents(
+            $customHtml5TemplatesDir . '/widgets/custom_color.html.twig',
+            '<div data-custom-color-widget="1"><input type="text" name="fields[{{ field.name }}]" value="{{ field.value }}"></div>',
+        );
+
+        $overrideKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            new class ($customHtml5TemplatesDir) implements ModuleInterface {
+                public function __construct(private readonly string $templatesDir) {}
+
+                public function name(): string
+                {
+                    return 'test.override_html5_widgets';
+                }
+
+                public function dependencies(): array
+                {
+                    return [EntityModule::NAME, AdminModule::NAME];
+                }
+
+                public function register(ContainerBuilderInterface $builder): void
+                {
+                    $templatesDir = $this->templatesDir;
+
+                    $builder->singleton(
+                        'test.override_html5.ns',
+                        static fn(): AdminTemplateNamespaceProviderInterface => new class ($templatesDir) implements AdminTemplateNamespaceProviderInterface {
+                            public function __construct(private readonly string $dir) {}
+
+                            public function namespaces(): array
+                            {
+                                return ['html5_override' => $this->dir];
+                            }
+                        },
+                        [AdminTemplateNamespaceProviderInterface::SERVICE_TAG],
+                    );
+
+                    foreach (['url', 'email', 'color'] as $type) {
+                        $builder->singleton(
+                            'test.override_widget.' . $type,
+                            static fn(): FieldFormWidgetInterface => new class ($type) implements FieldFormWidgetInterface {
+                                public function __construct(private readonly string $type) {}
+
+                                public function supports(string $fieldType): bool
+                                {
+                                    return $fieldType === $this->type;
+                                }
+
+                                public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                                {
+                                    return 'text';
+                                }
+
+                                public function template(): string
+                                {
+                                    return sprintf('@html5_override/widgets/custom_%s.html.twig', $this->type);
+                                }
+
+                                public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                                {
+                                    if (!is_string($rawValue) || trim($rawValue) === '') {
+                                        return FieldCoercionResult::empty();
+                                    }
+
+                                    $trimmed = trim($rawValue);
+
+                                    return match ($this->type) {
+                                        'url' => FieldCoercionResult::value(str_starts_with($trimmed, 'https://') ? $trimmed : 'https://' . $trimmed),
+                                        'email' => FieldCoercionResult::value(strtolower($trimmed)),
+                                        default => FieldCoercionResult::value(strtolower(str_starts_with($trimmed, '#') ? $trimmed : '#' . $trimmed)),
+                                    };
+                                }
+
+                                public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                                {
+                                    return is_string($value) ? $value : '';
+                                }
+                            },
+                            [FieldFormWidgetInterface::SERVICE_TAG],
+                        );
+                    }
+                }
+
+                public function boot(ContainerInterface $container): void {}
+            },
+        ]);
+        $overrideKernel->boot();
+
+        [$overrideCookie, $overrideCsrf] = $this->seedAdminAndLogin($overrideKernel);
+        $overrideBus = $overrideKernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $overrideBus);
+        $overrideHttp = $overrideKernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $overrideHttp);
+        $overrideCtx = $this->adminContext();
+
+        $overrideBus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $overrideCtx));
+        $overrideBus->execute(new OperationRequest('bundle.create', ['entity_type' => 'content', 'id' => 'card', 'label' => 'Card'], $overrideCtx));
+        foreach (['website' => 'url', 'contact' => 'email', 'tint' => 'color'] as $name => $type) {
+            $overrideBus->execute(new OperationRequest('field_storage.create', [
+                'entity_type' => 'content',
+                'name' => $name,
+                'type' => $type,
+                'cardinality' => 1,
+            ], $overrideCtx));
+            $overrideBus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => 'card',
+                'field_name' => $name,
+                'label' => ucfirst($name),
+                'required' => false,
+            ], $overrideCtx));
+        }
+
+        $overrideFormHtml = (string) $this->get($overrideHttp, '/admin/content/content/card/create', $overrideCookie)->getBody();
+        self::assertStringContainsString('data-custom-url-widget="1"', $overrideFormHtml);
+        self::assertStringContainsString('data-custom-email-widget="1"', $overrideFormHtml);
+        self::assertStringContainsString('data-custom-color-widget="1"', $overrideFormHtml);
+        self::assertStringNotContainsString('data-color-field="optional"', $overrideFormHtml);
+
+        $overridePost = $this->post($overrideHttp, '/admin/content/content/card/create', $overrideCookie, [
+            '_csrf' => $overrideCsrf,
+            'fields' => [
+                'website' => 'phrame.example.com',
+                'contact' => 'HELLO@PHRAME.EXAMPLE.COM',
+                'tint' => 'FF5500',
+            ],
+        ]);
+        self::assertSame(302, $overridePost->getStatusCode());
+        $overrideLoc = $overridePost->getHeaderLine('Location');
+        if (preg_match('#/card/(ent_[a-f0-9]+)/edit#', $overrideLoc, $overrideMatch) !== 1) {
+            self::fail('Expected created card ID in Location header, got: ' . $overrideLoc);
+        }
+
+        $savedCard = $overrideBus->execute(new OperationRequest('entity.get', ['id' => $overrideMatch[1]], $overrideCtx));
+        $cardEntity = $savedCard->data['entity'] ?? null;
+        self::assertIsArray($cardEntity);
+        self::assertIsArray($cardEntity['fields'] ?? null);
+        self::assertSame('https://phrame.example.com', $cardEntity['fields']['website']);
+        self::assertSame('hello@phrame.example.com', $cardEntity['fields']['contact']);
+        self::assertSame('#ff5500', $cardEntity['fields']['tint']);
+    }
+
     private function createTempDir(): string
     {
         $dir = sys_get_temp_dir() . '/phrame_admin_widget_' . bin2hex(random_bytes(8));

@@ -31,6 +31,8 @@ final class FormFieldDescriptorTest extends TestCase
             targetEntityType: 'taxonomy',
             targetBundles: ['category', 'tag'],
             textFormat: 'markdown',
+            minLength: 3,
+            maxLength: 120,
         );
 
         $expected = [
@@ -52,6 +54,8 @@ final class FormFieldDescriptorTest extends TestCase
             'targetEntityType' => 'taxonomy',
             'targetBundles' => ['category', 'tag'],
             'textFormat' => 'markdown',
+            'minLength' => 3,
+            'maxLength' => 120,
         ];
 
         self::assertSame($expected, $descriptor->toArray());
@@ -73,6 +77,63 @@ final class FormFieldDescriptorTest extends TestCase
         self::assertNull($descriptor->targetEntityType);
         self::assertSame([], $descriptor->targetBundles);
         self::assertNull($descriptor->textFormat);
+        self::assertNull($descriptor->minLength);
+        self::assertNull($descriptor->maxLength);
+    }
+
+    public function testEqualAndZeroLengthBoundsAreAllowed(): void
+    {
+        $descriptor = new FormFieldDescriptor(
+            name: 'website',
+            label: 'Website',
+            fieldType: 'url',
+            inputType: 'url',
+            minLength: 0,
+            maxLength: 0,
+        );
+
+        self::assertSame(0, $descriptor->minLength);
+        self::assertSame(0, $descriptor->maxLength);
+    }
+
+    public function testRejectsNegativeMinLength(): void
+    {
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Form field "website" minLength (-1) must be non-negative.');
+        new FormFieldDescriptor(
+            name: 'website',
+            label: 'Website',
+            fieldType: 'url',
+            inputType: 'url',
+            minLength: -1,
+        );
+    }
+
+    public function testRejectsNegativeMaxLength(): void
+    {
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Form field "website" maxLength (-1) must be non-negative.');
+        new FormFieldDescriptor(
+            name: 'website',
+            label: 'Website',
+            fieldType: 'url',
+            inputType: 'url',
+            maxLength: -1,
+        );
+    }
+
+    public function testRejectsMinLengthGreaterThanMaxLength(): void
+    {
+        $this->expectException(AdminException::class);
+        $this->expectExceptionMessage('Form field "website" minLength (50) cannot exceed maxLength (10).');
+        new FormFieldDescriptor(
+            name: 'website',
+            label: 'Website',
+            fieldType: 'url',
+            inputType: 'url',
+            minLength: 50,
+            maxLength: 10,
+        );
     }
 
     public function testRejectsInvalidTextFormat(): void
