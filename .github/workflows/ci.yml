@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/phramecms/ci-php:8.5
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,8 +183,14 @@ jobs:
               "--git-diff-lines"
               "--git-diff-base=origin/${TARGET_REF}"
             )
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            echo "Running differential Infection mutation testing against HEAD~1 on ${EVENT_NAME}..."
+            INFECTION_ARGS+=(
+              "--git-diff-lines"
+              "--git-diff-base=HEAD~1"
+            )
           else
-            echo "Running full Infection mutation testing suite on ${EVENT_NAME}..."
+            echo "Running full Infection mutation testing suite on ${EVENT_NAME} (no parent commit)..."
           fi
 
           INFECTION_EXIT=0
