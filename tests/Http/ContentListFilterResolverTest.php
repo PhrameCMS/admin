@@ -313,23 +313,120 @@ final class ContentListFilterResolverTest extends TestCase
         );
     }
 
+    public function testResolveSkipsReferenceOptionResolutionWhenDisabledWhilePreservingNormalizedFilters(): void
+    {
+        $resolver = new ContentListFilterResolver();
+        $entityListCalls = 0;
+        $refResolver = $this->createReferenceResolver(
+            pagesByKey: [
+                'taxonomy.category' => [
+                    'total' => 2,
+                    'items' => [
+                        ['id' => 'cat_breeds', 'displayLabel' => 'Dog Breeds', 'fields' => ['name' => 'Dog Breeds']],
+                        ['id' => 'cat_care', 'displayLabel' => 'Dog Care', 'fields' => ['name' => 'Dog Care']],
+                    ],
+                ],
+            ],
+            onEntityList: static function () use (&$entityListCalls): void {
+                $entityListCalls++;
+            },
+        );
+        $context = $this->actorContext();
+
+        $descriptors = [
+            new FormFieldDescriptor(name: 'title', label: 'Title', fieldType: 'string', inputType: 'text'),
+            new FormFieldDescriptor(name: 'breed_size', label: 'Breed Size', fieldType: 'string', inputType: 'text', enumOptions: ['small', 'medium', 'large']),
+            new FormFieldDescriptor(
+                name: 'category',
+                label: 'Category',
+                fieldType: 'entity_reference',
+                inputType: 'text',
+                targetEntityType: 'taxonomy',
+                targetBundles: ['category'],
+            ),
+            new FormFieldDescriptor(name: 'featured', label: 'Featured', fieldType: 'boolean', inputType: 'checkbox'),
+        ];
+
+        $query = [
+            'q' => '  Retriever  ',
+            'filter' => [
+                'breed_size' => 'large',
+                'category' => 'cat_breeds',
+                'featured' => 'true',
+                'unknown_field' => 'ignored',
+            ],
+        ];
+
+        $skippedState = $resolver->resolve(
+            bundleSchema: [],
+            descriptors: $descriptors,
+            query: $query,
+            context: $context,
+            referenceOptionResolver: $refResolver,
+            resolveReferenceOptions: false,
+        );
+
+        self::assertSame(0, $entityListCalls);
+        self::assertSame('title', $skippedState->searchFieldName);
+        self::assertSame('Retriever', $skippedState->searchQuery);
+        self::assertSame([
+            'breed_size' => 'large',
+            'category' => 'cat_breeds',
+            'featured' => '1',
+        ], $skippedState->activeQueryFilters);
+        self::assertSame([
+            'title' => ['contains' => 'Retriever'],
+            'breed_size' => 'large',
+            'category' => 'cat_breeds',
+            'featured' => true,
+        ], $skippedState->entityListFilters);
+        self::assertCount(3, $skippedState->fieldFilters);
+        self::assertSame('category', $skippedState->fieldFilters[1]['name']);
+        self::assertSame(EntityReferenceOptions::MODE_TEXT, $skippedState->fieldFilters[1]['mode']);
+        self::assertSame([], $skippedState->fieldFilters[1]['options']);
+        self::assertSame('cat_breeds', $skippedState->fieldFilters[1]['value']);
+        self::assertNull($skippedState->fieldFilters[1]['help_text']);
+        self::assertSame(
+            '/admin/content/content/article?state=draft&q=Retriever&filter%5Bbreed_size%5D=large&filter%5Bcategory%5D=cat_breeds&filter%5Bfeatured%5D=1&limit=10',
+            $skippedState->buildListUrl('/admin/content/content/article', 'draft', 10),
+        );
+
+        // Sanity check: default resolveReferenceOptions=true resolves reference options via entity.list
+        $defaultState = $resolver->resolve(
+            bundleSchema: [],
+            descriptors: $descriptors,
+            query: $query,
+            context: $context,
+            referenceOptionResolver: $refResolver,
+        );
+
+        self::assertSame(1, $entityListCalls);
+        self::assertSame(EntityReferenceOptions::MODE_SELECT, $defaultState->fieldFilters[1]['mode']);
+        self::assertCount(2, $defaultState->fieldFilters[1]['options']);
+        self::assertSame($skippedState->activeQueryFilters, $defaultState->activeQueryFilters);
+    }
+
     /**
      * @param array<string, array{total: int, items: list<array<string, mixed>>}> $pagesByKey
+     * @param (callable(): void)|null $onEntityList
      */
     private function createReferenceResolver(
         array $pagesByKey,
         ?PolicyEnforcerInterface $policyEnforcer = null,
+        ?callable $onEntityList = null,
     ): EntityReferenceOptionResolver {
         $registry = new OperationRegistry();
         $policy = $policyEnforcer ?? new AllowAllPolicyEnforcer();
 
-        $registry->register(new class ($pagesByKey, $policy) implements OperationInterface {
+        $registry->register(new class ($pagesByKey, $policy, $onEntityList) implements OperationInterface {
             /**
              * @param array<string, array{total: int, items: list<array<string, mixed>>}> $pagesByKey
+             * @param (callable(): void)|null $onEntityList
              */
             public function __construct(
                 private readonly array $pagesByKey,
                 private readonly PolicyEnforcerInterface $policy,
+                private readonly mixed $onEntityList,
             ) {}
 
             public function metadata(): OperationMetadata
@@ -344,6 +441,10 @@ final class ContentListFilterResolverTest extends TestCase
 
             public function execute(array $input, ExecutionContext $context): OperationResult
             {
+                if (is_callable($this->onEntityList)) {
+                    ($this->onEntityList)();
+                }
+
                 $entityType = is_string($input['entity_type'] ?? null) ? $input['entity_type'] : '';
                 $bundle = is_string($input['bundle'] ?? null) ? $input['bundle'] : '';
 

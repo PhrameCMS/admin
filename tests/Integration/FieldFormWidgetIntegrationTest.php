@@ -472,7 +472,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
 
         $fields = [
             ['name' => 'title', 'type' => 'string', 'label' => 'Title', 'required' => true],
-            ['name' => 'accent_color', 'type' => 'color', 'label' => 'Accent Color', 'required' => false],
+            ['name' => 'accent_color', 'type' => 'hex_color', 'label' => 'Accent Color', 'required' => false],
             ['name' => 'notes', 'type' => 'markdown', 'label' => 'Notes', 'required' => false],
             ['name' => 'location', 'type' => 'geopoint', 'label' => 'Location', 'required' => true],
             ['name' => 'cents', 'type' => 'cents', 'label' => 'Price (Cents)', 'required' => false],
@@ -564,13 +564,13 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                     [AdminTemplateNamespaceProviderInterface::SERVICE_TAG],
                 );
 
-                // Custom field types: color, markdown, geopoint (object), cents (integer), decimal_score (number), consent_flag (boolean)
+                // Custom field types: hex_color, markdown, geopoint (object), cents (integer), decimal_score (number), consent_flag (boolean)
                 $builder->singleton(
                     'test.field_type.color',
                     static fn(): FieldTypeInterface => new readonly class extends AbstractFieldType {
                         public function type(): string
                         {
-                            return 'color';
+                            return 'hex_color';
                         }
 
                         public function jsonSchema(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): array
@@ -735,7 +735,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                     static fn(): FieldFormWidgetInterface => new class implements FieldFormWidgetInterface {
                         public function supports(string $fieldType): bool
                         {
-                            return $fieldType === 'color';
+                            return $fieldType === 'hex_color';
                         }
 
                         public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string

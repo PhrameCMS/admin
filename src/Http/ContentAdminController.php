@@ -307,7 +307,14 @@ final readonly class ContentAdminController
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
-        $filterState = $this->listFilterResolver->resolve($bundleSchema, $descriptors, $returnQuery, $context, $resolver);
+        $filterState = $this->listFilterResolver->resolve(
+            bundleSchema: $bundleSchema,
+            descriptors: $descriptors,
+            query: $returnQuery,
+            context: $context,
+            referenceOptionResolver: $resolver,
+            resolveReferenceOptions: false,
+        );
 
         $rawState = is_string($returnQuery['state'] ?? null) ? trim($returnQuery['state']) : '';
         $stateFilter = $rawState !== '' ? WorkflowState::tryFrom($rawState) : null;

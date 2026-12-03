@@ -31,6 +31,7 @@ final readonly class ContentListFilterResolver
         array $query,
         ExecutionContext $context,
         EntityReferenceOptionResolver $referenceOptionResolver,
+        bool $resolveReferenceOptions = true,
     ): ContentListFilterState {
         $searchDescriptor = self::resolvePrimarySearchDescriptor($bundleSchema, $descriptors);
 
@@ -72,7 +73,7 @@ final readonly class ContentListFilterResolver
             }
         }
 
-        $resolvedReferences = $referenceDescriptors !== []
+        $resolvedReferences = $resolveReferenceOptions && $referenceDescriptors !== []
             ? $referenceOptionResolver->resolveForDescriptors($referenceDescriptors, $context)
             : [];
 

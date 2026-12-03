@@ -697,6 +697,162 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         self::assertStringContainsString('Denied transition for protected entity.', $partialHtml);
     }
 
+    public function testBulkRedirectSkipsEntityReferenceOptionResolutionWhilePreservingAllFilters(): void
+    {
+        $spyRegistry = new OperationRegistry();
+        $spyRegistry->register(new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata('entity.schema', 'Stub schema', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: [
+                    'schema' => [
+                        'title' => 'Article',
+                        'type' => 'object',
+                        'properties' => [
+                            'title' => ['type' => 'string', 'title' => 'Title', 'maxLength' => 255],
+                            'breed_size' => ['type' => 'string', 'title' => 'Breed Size', 'enum' => ['small', 'medium', 'large']],
+                            'category' => [
+                                'type' => 'string',
+                                'title' => 'Category',
+                                'x-target-entity-type' => 'taxonomy',
+                                'x-target-bundles' => ['category'],
+                            ],
+                            'featured' => ['type' => 'boolean', 'title' => 'Featured'],
+                        ],
+                    ],
+                ]);
+            }
+        });
+
+        $spyListOp = new class implements OperationInterface {
+            /** @var list<array<string, mixed>> */
+            private array $recordedInputs = [];
+
+            /**
+             * @return list<array<string, mixed>>
+             */
+            public function consumeRecordedInputs(): array
+            {
+                $inputs = $this->recordedInputs;
+                $this->recordedInputs = [];
+
+                return $inputs;
+            }
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata('entity.list', 'Spy list', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                $this->recordedInputs[] = $input;
+
+                return new OperationResult(data: [
+                    'items' => [],
+                    'total' => 0,
+                    'limit' => 20,
+                    'offset' => 0,
+                ]);
+            }
+        };
+        $spyRegistry->register($spyListOp);
+
+        $spyRegistry->register(new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata('entity.get', 'Stub get', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                $id = is_string($input['id'] ?? null) ? $input['id'] : '';
+
+                return new OperationResult(data: [
+                    'entity' => [
+                        'id' => $id,
+                        'entityType' => 'content',
+                        'bundle' => 'article',
+                        'state' => 'draft',
+                        'displayLabel' => 'Draft Article',
+                        'fields' => ['title' => 'Draft Article'],
+                    ],
+                ]);
+            }
+        });
+
+        $spyRegistry->register(new class implements OperationInterface {
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata('entity.transition', 'Stub transition', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: ['entity' => ['id' => $input['id'] ?? '']]);
+            }
+        });
+
+        $responder = $this->kernel->container()->get(AdminResponder::class);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+
+        $spyController = new ContentAdminController(
+            operationBus: new OperationBus($spyRegistry, new AllowAllPolicyEnforcer(), new JsonSchemaValidator(), new NullAuditLogger()),
+            schemaFormMapper: new SchemaFormMapper(),
+            responder: $responder,
+        );
+
+        $actor = new AuthenticatedActor('user_admin', ActorType::Human, roleIds: ['role_admin']);
+
+        $bulkReq = $this->psr17
+            ->createServerRequest('POST', 'http://localhost/admin/content/content/article/bulk')
+            ->withParsedBody([
+                'action' => 'transition:published',
+                'ids' => ['ent_article_1'],
+                'return_state' => 'draft',
+                'return_q' => 'Retriever',
+                'return_filter' => [
+                    'breed_size' => 'large',
+                    'category' => 'cat_breeds',
+                    'featured' => '1',
+                ],
+                'return_limit' => '15',
+            ])
+            ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['entity_type' => 'content', 'bundle' => 'article'])
+            ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $actor);
+
+        $bulkResp = $spyController->bulk($bulkReq);
+
+        self::assertSame(302, $bulkResp->getStatusCode());
+        $bulkListInputs = $spyListOp->consumeRecordedInputs();
+        self::assertSame([], $bulkListInputs);
+
+        $location = $bulkResp->getHeaderLine('Location');
+        self::assertSame(
+            '/admin/content/content/article?state=draft&q=Retriever&filter%5Bbreed_size%5D=large&filter%5Bcategory%5D=cat_breeds&filter%5Bfeatured%5D=1&limit=15&status=bulk_transitioned&bulk_state=published&bulk_ok=1&bulk_skipped=0',
+            $location,
+        );
+
+        // Sanity check: list() on the same bundle still resolves taxonomy.category options via entity.list
+        $listReq = $this->psr17
+            ->createServerRequest('GET', 'http://localhost/admin/content/content/article')
+            ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['entity_type' => 'content', 'bundle' => 'article'])
+            ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $actor);
+
+        $listResp = $spyController->list($listReq);
+        self::assertSame(200, $listResp->getStatusCode());
+        $listInputs = $spyListOp->consumeRecordedInputs();
+        self::assertCount(2, $listInputs);
+        self::assertSame('taxonomy', $listInputs[0]['entity_type'] ?? null);
+        self::assertSame('category', $listInputs[0]['bundle'] ?? null);
+        self::assertSame('content', $listInputs[1]['entity_type'] ?? null);
+        self::assertSame('article', $listInputs[1]['bundle'] ?? null);
+    }
+
     /**
      * @return array{0: string, 1: string}
      */
