@@ -94,15 +94,75 @@
         });
     }
 
+    function initBulkSelection() {
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') {
+                return;
+            }
+
+            var selectAllFormId = target.getAttribute('data-bulk-select-all');
+            if (selectAllFormId) {
+                var items = document.querySelectorAll('input[data-bulk-item="' + selectAllFormId + '"]');
+                for (var i = 0; i < items.length; i++) {
+                    if (items[i] instanceof HTMLInputElement) {
+                        items[i].checked = target.checked;
+                    }
+                }
+                return;
+            }
+
+            var itemFormId = target.getAttribute('data-bulk-item');
+            if (itemFormId) {
+                var master = document.querySelector('input[data-bulk-select-all="' + itemFormId + '"]');
+                if (!(master instanceof HTMLInputElement)) {
+                    return;
+                }
+
+                var checkboxes = document.querySelectorAll('input[data-bulk-item="' + itemFormId + '"]');
+                var checkedCount = 0;
+                for (var j = 0; j < checkboxes.length; j++) {
+                    if (checkboxes[j] instanceof HTMLInputElement && checkboxes[j].checked) {
+                        checkedCount++;
+                    }
+                }
+
+                master.checked = checkboxes.length > 0 && checkedCount === checkboxes.length;
+                master.indeterminate = checkedCount > 0 && checkedCount < checkboxes.length;
+            }
+        });
+
+        document.addEventListener('submit', function (event) {
+            var form = event.target;
+            if (!(form instanceof HTMLFormElement)) {
+                return;
+            }
+
+            var deletePrompt = form.getAttribute('data-bulk-confirm-delete');
+            if (!deletePrompt) {
+                return;
+            }
+
+            var actionField = form.querySelector('select[name="action"]');
+            if (actionField instanceof HTMLSelectElement && actionField.value === 'delete') {
+                if (!window.confirm(deletePrompt)) {
+                    event.preventDefault();
+                }
+            }
+        });
+    }
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function () {
             initCopyButtons();
             initRepeaters();
             initConfirmPrompts();
+            initBulkSelection();
         });
     } else {
         initCopyButtons();
         initRepeaters();
         initConfirmPrompts();
+        initBulkSelection();
     }
 })();

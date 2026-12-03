@@ -11,6 +11,17 @@
         <div class="alert alert-success" role="status">{{ status_notice }}</div>
     {% endif %}
 
+    {% if bulk_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Bulk action reported {{ bulk_errors|length }} error(s):</strong>
+            <ul class="bulk-error-list">
+                {% for error in bulk_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
     <section class="card">
         <div class="card-header">
             <h2 class="card-title">{{ bundle_title }} ({{ total }})</h2>
@@ -21,15 +32,11 @@
 
         <div class="filter-bar">
             <div class="filter-tabs" role="navigation" aria-label="Workflow state filter">
-                <a
-                    class="filter-tab{% if state_filter is null %} is-active{% endif %}"
-                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?limit={{ limit }}"
-                >All</a>
-                {% for wf_state in workflow_states %}
+                {% for tab in state_tabs %}
                     <a
-                        class="filter-tab{% if state_filter == wf_state %} is-active{% endif %}"
-                        href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?state={{ wf_state|url_encode }}&amp;limit={{ limit }}"
-                    >{{ wf_state }}</a>
+                        class="filter-tab{% if tab.active %} is-active{% endif %}"
+                        href="{{ tab.url }}"
+                    >{{ tab.label }}</a>
                 {% endfor %}
             </div>
             <span class="muted-text">
@@ -41,13 +48,142 @@
             </span>
         </div>
 
+        {% if has_filter_controls or has_active_filters %}
+            <form
+                class="content-filter-form"
+                method="get"
+                action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}"
+                aria-label="Filter content items"
+            >
+                {% if state_filter is not null %}
+                    <input type="hidden" name="state" value="{{ state_filter }}">
+                {% endif %}
+                <input type="hidden" name="limit" value="{{ limit }}">
+
+                <div class="filter-grid">
+                    {% if search_field is not null %}
+                        <div class="form-field">
+                            <label class="form-label" for="content_filter_q">Search {{ search_field.label }}</label>
+                            <input
+                                class="form-input"
+                                id="content_filter_q"
+                                type="search"
+                                name="q"
+                                value="{{ search_query }}"
+                                placeholder="Filter by {{ search_field.label|lower }}..."
+                            >
+                        </div>
+                    {% endif %}
+
+                    {% for field_filter in field_filters %}
+                        <div class="form-field">
+                            <label class="form-label" for="content_filter_{{ field_filter.name }}">{{ field_filter.label }}</label>
+                            {% if field_filter.mode == 'select' %}
+                                <select
+                                    class="form-select"
+                                    id="content_filter_{{ field_filter.name }}"
+                                    name="filter[{{ field_filter.name }}]"
+                                >
+                                    <option value=""{% if field_filter.value == '' %} selected{% endif %}>All</option>
+                                    {% for option in field_filter.options %}
+                                        <option value="{{ option.value }}"{% if field_filter.value == option.value %} selected{% endif %}>{{ option.label }}</option>
+                                    {% endfor %}
+                                </select>
+                            {% elseif field_filter.mode == 'datalist' %}
+                                <input
+                                    class="form-input"
+                                    id="content_filter_{{ field_filter.name }}"
+                                    type="text"
+                                    name="filter[{{ field_filter.name }}]"
+                                    list="content_filter_{{ field_filter.name }}_options"
+                                    value="{{ field_filter.value }}"
+                                    placeholder="Enter {{ field_filter.label|lower }} ID..."
+                                >
+                                <datalist id="content_filter_{{ field_filter.name }}_options">
+                                    {% for option in field_filter.options %}
+                                        <option value="{{ option.value }}">{{ option.label }}</option>
+                                    {% endfor %}
+                                </datalist>
+                            {% else %}
+                                <input
+                                    class="form-input"
+                                    id="content_filter_{{ field_filter.name }}"
+                                    type="text"
+                                    name="filter[{{ field_filter.name }}]"
+                                    value="{{ field_filter.value }}"
+                                    placeholder="Enter {{ field_filter.label|lower }} ID..."
+                                >
+                            {% endif %}
+                            {% if field_filter.help_text is not null %}
+                                <div class="form-help">{{ field_filter.help_text }}</div>
+                            {% endif %}
+                        </div>
+                    {% endfor %}
+                </div>
+
+                <div class="form-actions">
+                    {% if has_filter_controls %}
+                        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                    {% endif %}
+                    {% if has_active_filters %}
+                        <a class="btn btn-secondary btn-sm" href="{{ clear_filters_url }}">Clear filters</a>
+                    {% endif %}
+                </div>
+            </form>
+        {% endif %}
+
         {% if items is empty %}
             <p class="muted-text">No content items match the current filter.</p>
         {% else %}
+            <form
+                id="content-bulk-form"
+                class="bulk-action-bar"
+                method="post"
+                action="{{ bulk_action_url }}"
+                data-bulk-confirm-delete="Delete selected content items permanently? Referenced items will be skipped with an error."
+            >
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                {% if state_filter is not null %}
+                    <input type="hidden" name="return_state" value="{{ state_filter }}">
+                {% endif %}
+                {% if search_query != '' %}
+                    <input type="hidden" name="return_q" value="{{ search_query }}">
+                {% endif %}
+                {% for filter_name, filter_value in active_query_filters %}
+                    <input type="hidden" name="return_filter[{{ filter_name }}]" value="{{ filter_value }}">
+                {% endfor %}
+                <input type="hidden" name="return_limit" value="{{ limit }}">
+                {% if offset > 0 %}
+                    <input type="hidden" name="return_offset" value="{{ offset }}">
+                {% endif %}
+
+                <label class="form-label" for="content_bulk_action">Bulk action</label>
+                <select class="form-select bulk-action-select" id="content_bulk_action" name="action">
+                    <option value="">— Select bulk action —</option>
+                    <optgroup label="Workflow transition">
+                        {% for wf_state in workflow_states %}
+                            <option value="transition:{{ wf_state }}">Transition to: {{ wf_state }}</option>
+                        {% endfor %}
+                    </optgroup>
+                    <optgroup label="Destructive">
+                        <option value="delete">Delete selected</option>
+                    </optgroup>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+                <span class="form-help">Up to {{ max_bulk_ids }} items per action.</span>
+            </form>
+
             <div class="table-wrap">
                 <table class="admin-table">
                     <thead>
                         <tr>
+                            <th class="bulk-checkbox-col">
+                                <input
+                                    type="checkbox"
+                                    aria-label="Select all items on this page"
+                                    data-bulk-select-all="content-bulk-form"
+                                >
+                            </th>
                             <th>Title</th>
                             <th>State</th>
                             <th>Updated</th>
@@ -58,6 +194,16 @@
                     <tbody>
                         {% for item in items %}
                             <tr>
+                                <td class="bulk-checkbox-col">
+                                    <input
+                                        type="checkbox"
+                                        name="ids[]"
+                                        value="{{ item.id }}"
+                                        form="content-bulk-form"
+                                        aria-label="Select {{ item.title }}"
+                                        data-bulk-item="content-bulk-form"
+                                    >
+                                </td>
                                 <td>
                                     <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/edit">
                                         <strong>{{ item.title }}</strong>
@@ -109,7 +255,7 @@
                     {% if pagination.has_prev %}
                         <a
                             class="btn btn-secondary btn-sm"
-                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?{% if state_filter is not null %}state={{ state_filter|url_encode }}&amp;{% endif %}limit={{ limit }}&amp;offset={{ pagination.prev_offset }}"
+                            href="{{ pagination.prev_url }}"
                         >Previous</a>
                     {% endif %}
                 </div>
@@ -117,7 +263,7 @@
                     {% if pagination.has_next %}
                         <a
                             class="btn btn-secondary btn-sm"
-                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}?{% if state_filter is not null %}state={{ state_filter|url_encode }}&amp;{% endif %}limit={{ limit }}&amp;offset={{ pagination.next_offset }}"
+                            href="{{ pagination.next_url }}"
                         >Next</a>
                     {% endif %}
                 </div>

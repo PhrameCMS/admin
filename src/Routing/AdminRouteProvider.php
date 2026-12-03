@@ -109,6 +109,15 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
         ));
 
         $routes->add(new Route(
+            name: 'admin.content.bulk',
+            methods: ['POST'],
+            path: '/admin/content/{entity_type}/{bundle}/bulk',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->bulk($request),
+            middlewares: [$this->sessionAuthMiddlewareId],
+            meta: ['auth' => 'session'],
+        ));
+
+        $routes->add(new Route(
             name: 'admin.content.create.form',
             methods: ['GET'],
             path: '/admin/content/{entity_type}/{bundle}/create',

@@ -19,6 +19,7 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Entity\Contract\EntitySchemaRegistryInterface;
 use PhrameCms\Entity\Exception\EntityException;
 use PhrameCms\Entity\Exception\EntityNotFoundException;
+use PhrameCms\Entity\Exception\EntityReferencedException;
 use PhrameCms\Entity\Exception\InvalidWorkflowTransitionException;
 use PhrameCms\Entity\Workflow\WorkflowState;
 use PhrameCms\Routing\HttpKernel;
@@ -30,6 +31,7 @@ final readonly class ContentAdminController
 {
     public const int DEFAULT_LIST_LIMIT = 20;
     public const int MAX_LIST_LIMIT = 500;
+    public const int MAX_BULK_IDS = 100;
 
     /** @var array<string, string> */
     private const array STATUS_NOTICES = [
@@ -47,6 +49,7 @@ final readonly class ContentAdminController
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?EntitySchemaRegistryInterface $schemaRegistry = null,
         private ?EntityReferenceOptionResolver $referenceOptionResolver = null,
+        private ContentListFilterResolver $listFilterResolver = new ContentListFilterResolver(),
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -124,93 +127,214 @@ final readonly class ContentAdminController
         }
 
         $query = $request->getQueryParams();
-        $rawState = is_string($query['state'] ?? null) ? trim($query['state']) : '';
-        $stateFilter = $rawState !== '' ? WorkflowState::tryFrom($rawState) : null;
 
-        $limit = self::parsePositiveInt($query['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
-        $offset = self::parseNonNegativeInt($query['offset'] ?? null, 0);
+        return $this->renderListPage(
+            request: $request,
+            context: $context,
+            entityType: $entityType,
+            bundle: $bundle,
+            bundleSchema: $bundleSchema,
+            query: $query,
+            statusNotice: self::resolveStatusNotice($query),
+        );
+    }
 
-        $listInput = [
-            'entity_type' => $entityType,
-            'bundle' => $bundle,
-            'sort' => [
-                ['field' => 'updated_at', 'direction' => 'desc'],
-            ],
-            'limit' => $limit,
-            'offset' => $offset,
-        ];
-        if ($stateFilter !== null) {
-            $listInput['state'] = $stateFilter->value;
+    public function bulk(ServerRequestInterface $request): ResponseInterface
+    {
+        $entityType = self::routeParam($request, 'entity_type');
+        $bundle = self::routeParam($request, 'bundle');
+        $context = $this->createExecutionContext($request, 'admin-content-bulk');
+
+        $bundleSchema = $this->loadBundleSchema($request, $context, $entityType, $bundle);
+        if ($bundleSchema instanceof ResponseInterface) {
+            return $bundleSchema;
         }
 
-        try {
-            $result = $this->operationBus->execute(new OperationRequest(
-                operation: 'entity.list',
-                input: $listInput,
+        $form = self::extractFormData($request);
+        $returnQuery = self::extractBulkReturnQuery($form);
+        $parsedAction = self::parseBulkAction($form['action'] ?? null);
+
+        if ($parsedAction === null) {
+            return $this->renderListPage(
+                request: $request,
                 context: $context,
-            ));
-        } catch (AuthorizationException $exception) {
-            return $this->renderForbidden($request, $exception->getMessage());
-        } catch (EntityNotFoundException $exception) {
-            return $this->responder->error($request, 404, 'Not Found', $exception->getMessage());
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                query: $returnQuery,
+                bulkErrors: ['Please select a valid bulk action.'],
+                status: 422,
+            );
         }
 
-        $total = is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
-        $rawItems = is_array($result->data['items'] ?? null) ? $result->data['items'] : [];
+        $ids = self::extractBulkIds($form['ids'] ?? null);
+        if ($ids === []) {
+            return $this->renderListPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                query: $returnQuery,
+                bulkErrors: ['Select at least one content item to perform a bulk action.'],
+                status: 422,
+            );
+        }
 
-        $items = [];
-        foreach ($rawItems as $rawItem) {
-            if (!is_array($rawItem)) {
+        if (count($ids) > self::MAX_BULK_IDS) {
+            return $this->renderListPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                query: $returnQuery,
+                bulkErrors: [sprintf(
+                    'Bulk actions are limited to at most %d items per request (received %d).',
+                    self::MAX_BULK_IDS,
+                    count($ids),
+                )],
+                status: 422,
+            );
+        }
+
+        $succeededCount = 0;
+        $skippedCount = 0;
+        $deniedCount = 0;
+        $firstAuthError = null;
+        /** @var list<string> $errors */
+        $errors = [];
+
+        foreach ($ids as $id) {
+            try {
+                $entityResult = $this->operationBus->execute(new OperationRequest(
+                    operation: 'entity.get',
+                    input: ['id' => $id],
+                    context: $context,
+                ));
+            } catch (AuthorizationException $exception) {
+                $deniedCount++;
+                $firstAuthError ??= $exception->getMessage();
+                $errors[] = sprintf('%s: %s', $id, $exception->getMessage());
+                continue;
+            } catch (EntityNotFoundException|ValidationException|EntityException $exception) {
+                $errors[] = sprintf('%s: %s', $id, $exception->getMessage());
                 continue;
             }
 
-            $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
-            $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
-            $stateValue = is_string($rawItem['state'] ?? null) ? $rawItem['state'] : WorkflowState::Draft->value;
-            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
+            $rawEntity = is_array($entityResult->data['entity'] ?? null) ? $entityResult->data['entity'] : null;
+            if ($rawEntity === null) {
+                $errors[] = sprintf('%s: Entity was not found.', $id);
+                continue;
+            }
 
-            $items[] = [
-                'id' => $id,
-                'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
-                'state' => $stateValue,
-                'revision_id' => is_string($rawItem['revisionId'] ?? null) ? $rawItem['revisionId'] : '',
-                'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
-                'updated_by' => $updatedBy,
-                'updated_by_label' => $this->resolveActorLabel($updatedBy),
-                'allowed_transitions' => self::allowedTransitionsFor($stateValue),
-            ];
+            $actualEntityType = is_string($rawEntity['entityType'] ?? null) ? $rawEntity['entityType'] : '';
+            $actualBundle = is_string($rawEntity['bundle'] ?? null) ? $rawEntity['bundle'] : '';
+            if ($actualEntityType !== $entityType || $actualBundle !== $bundle) {
+                $errors[] = sprintf('%s: Entity does not belong to bundle "%s.%s".', $id, $entityType, $bundle);
+                continue;
+            }
+
+            $rawFields = is_array($rawEntity['fields'] ?? null) ? $rawEntity['fields'] : [];
+            $itemLabel = self::resolveEntityDisplayLabel($rawEntity, $rawFields, $id);
+            $currentState = is_string($rawEntity['state'] ?? null) ? $rawEntity['state'] : '';
+
+            if ($parsedAction['type'] === 'transition') {
+                $targetState = $parsedAction['state'];
+                if ($currentState === $targetState->value) {
+                    $skippedCount++;
+                    continue;
+                }
+
+                try {
+                    $this->operationBus->execute(new OperationRequest(
+                        operation: 'entity.transition',
+                        input: [
+                            'id' => $id,
+                            'state' => $targetState->value,
+                        ],
+                        context: $context,
+                    ));
+                    $succeededCount++;
+                } catch (AuthorizationException $exception) {
+                    $deniedCount++;
+                    $firstAuthError ??= $exception->getMessage();
+                    $errors[] = sprintf('%s (%s): %s', $itemLabel, $id, $exception->getMessage());
+                } catch (InvalidWorkflowTransitionException|ValidationException|EntityNotFoundException|EntityException $exception) {
+                    $errors[] = sprintf('%s (%s): %s', $itemLabel, $id, $exception->getMessage());
+                }
+                continue;
+            }
+
+            try {
+                $this->operationBus->execute(new OperationRequest(
+                    operation: 'entity.delete',
+                    input: ['id' => $id],
+                    context: $context,
+                ));
+                $succeededCount++;
+            } catch (AuthorizationException $exception) {
+                $deniedCount++;
+                $firstAuthError ??= $exception->getMessage();
+                $errors[] = sprintf('%s (%s): %s', $itemLabel, $id, $exception->getMessage());
+            } catch (EntityReferencedException|ValidationException|EntityNotFoundException|EntityException $exception) {
+                $errors[] = sprintf('%s (%s): %s', $itemLabel, $id, $exception->getMessage());
+            }
         }
 
-        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
-        $hasPrev = $offset > 0;
-        $prevOffset = max(0, $offset - $limit);
-        $hasNext = ($offset + count($items)) < $total;
-        $nextOffset = $offset + $limit;
+        if ($succeededCount === 0 && $deniedCount > 0) {
+            return $this->renderForbidden(
+                $request,
+                $firstAuthError ?? 'You do not have permission to perform this bulk action.',
+            );
+        }
 
-        return $this->responder->renderPage(
-            request: $request,
-            template: 'content/list.html.twig',
-            pageTitle: $bundleTitle,
-            context: [
-                'entity_type' => $entityType,
-                'bundle' => $bundle,
-                'bundle_title' => $bundleTitle,
-                'items' => $items,
-                'total' => $total,
-                'limit' => $limit,
-                'offset' => $offset,
-                'state_filter' => $stateFilter?->value,
-                'workflow_states' => WorkflowState::values(),
-                'status_notice' => self::resolveStatusNotice($query),
-                'pagination' => [
-                    'has_prev' => $hasPrev,
-                    'prev_offset' => $prevOffset,
-                    'has_next' => $hasNext,
-                    'next_offset' => $nextOffset,
-                    'showing_from' => $items === [] ? 0 : $offset + 1,
-                    'showing_to' => $offset + count($items),
-                ],
-            ],
+        if ($errors !== []) {
+            $summaryNotice = self::formatBulkSummary($parsedAction, $succeededCount, $skippedCount);
+
+            return $this->renderListPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                query: $returnQuery,
+                statusNotice: $summaryNotice,
+                bulkErrors: $errors,
+                status: ($succeededCount > 0 || $skippedCount > 0) ? 200 : 422,
+            );
+        }
+
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
+        $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
+        $filterState = $this->listFilterResolver->resolve($bundleSchema, $descriptors, $returnQuery, $context, $resolver);
+
+        $rawState = is_string($returnQuery['state'] ?? null) ? trim($returnQuery['state']) : '';
+        $stateFilter = $rawState !== '' ? WorkflowState::tryFrom($rawState) : null;
+        $limit = self::parsePositiveInt($returnQuery['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
+
+        /** @var array<string, string|int> $statusParams */
+        $statusParams = $parsedAction['type'] === 'transition'
+            ? [
+                'status' => 'bulk_transitioned',
+                'bulk_state' => $parsedAction['state']->value,
+                'bulk_ok' => $succeededCount,
+                'bulk_skipped' => $skippedCount,
+            ]
+            : [
+                'status' => 'bulk_deleted',
+                'bulk_ok' => $succeededCount,
+            ];
+
+        $basePath = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
+
+        return $this->responder->redirect(
+            $filterState->buildListUrl(
+                basePath: $basePath,
+                state: $stateFilter?->value,
+                limit: $limit,
+                extraParams: $statusParams,
+            ),
         );
     }
 
@@ -1321,6 +1445,155 @@ final readonly class ContentAdminController
     }
 
     /**
+     * @param array<string, mixed> $bundleSchema
+     * @param array<array-key, mixed> $query
+     * @param list<string> $bulkErrors
+     */
+    private function renderListPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        array $bundleSchema,
+        array $query,
+        ?string $statusNotice = null,
+        array $bulkErrors = [],
+        int $status = 200,
+    ): ResponseInterface {
+        $rawState = is_string($query['state'] ?? null) ? trim($query['state']) : '';
+        $stateFilter = $rawState !== '' ? WorkflowState::tryFrom($rawState) : null;
+
+        $limit = self::parsePositiveInt($query['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
+        $offset = self::parseNonNegativeInt($query['offset'] ?? null, 0);
+
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
+        $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
+        $filterState = $this->listFilterResolver->resolve($bundleSchema, $descriptors, $query, $context, $resolver);
+
+        $listInput = [
+            'entity_type' => $entityType,
+            'bundle' => $bundle,
+            'sort' => [
+                ['field' => 'updated_at', 'direction' => 'desc'],
+            ],
+            'limit' => $limit,
+            'offset' => $offset,
+        ];
+        if ($stateFilter !== null) {
+            $listInput['state'] = $stateFilter->value;
+        }
+        if ($filterState->entityListFilters !== []) {
+            $listInput['filters'] = $filterState->entityListFilters;
+        }
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.list',
+                input: $listInput,
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (EntityNotFoundException $exception) {
+            return $this->responder->error($request, 404, 'Not Found', $exception->getMessage());
+        }
+
+        $total = is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+        $rawItems = is_array($result->data['items'] ?? null) ? $result->data['items'] : [];
+
+        $items = [];
+        foreach ($rawItems as $rawItem) {
+            if (!is_array($rawItem)) {
+                continue;
+            }
+
+            $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
+            $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
+            $stateValue = is_string($rawItem['state'] ?? null) ? $rawItem['state'] : WorkflowState::Draft->value;
+            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
+
+            $items[] = [
+                'id' => $id,
+                'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
+                'state' => $stateValue,
+                'revision_id' => is_string($rawItem['revisionId'] ?? null) ? $rawItem['revisionId'] : '',
+                'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
+                'updated_by' => $updatedBy,
+                'updated_by_label' => $this->resolveActorLabel($updatedBy),
+                'allowed_transitions' => self::allowedTransitionsFor($stateValue),
+            ];
+        }
+
+        $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
+        $basePath = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
+
+        $stateTabs = [
+            [
+                'label' => 'All',
+                'active' => $stateFilter === null,
+                'url' => $filterState->buildListUrl($basePath, null, $limit),
+            ],
+        ];
+        foreach (WorkflowState::values() as $wfState) {
+            $stateTabs[] = [
+                'label' => $wfState,
+                'active' => $stateFilter?->value === $wfState,
+                'url' => $filterState->buildListUrl($basePath, $wfState, $limit),
+            ];
+        }
+
+        $hasPrev = $offset > 0;
+        $prevOffset = max(0, $offset - $limit);
+        $hasNext = ($offset + count($items)) < $total;
+        $nextOffset = $offset + $limit;
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'content/list.html.twig',
+            pageTitle: $bundleTitle,
+            context: [
+                'entity_type' => $entityType,
+                'bundle' => $bundle,
+                'bundle_title' => $bundleTitle,
+                'items' => $items,
+                'total' => $total,
+                'limit' => $limit,
+                'offset' => $offset,
+                'state_filter' => $stateFilter?->value,
+                'state_tabs' => $stateTabs,
+                'workflow_states' => WorkflowState::values(),
+                'search_field' => $filterState->searchFieldName !== null && $filterState->searchFieldLabel !== null
+                    ? [
+                        'name' => $filterState->searchFieldName,
+                        'label' => $filterState->searchFieldLabel,
+                    ]
+                    : null,
+                'search_query' => $filterState->searchQuery,
+                'field_filters' => $filterState->fieldFilters,
+                'active_query_filters' => $filterState->activeQueryFilters,
+                'has_filter_controls' => $filterState->hasFilterControls(),
+                'has_active_filters' => $filterState->hasActiveFilters($stateFilter),
+                'clear_filters_url' => $basePath,
+                'bulk_action_url' => $basePath . '/bulk',
+                'max_bulk_ids' => self::MAX_BULK_IDS,
+                'status_notice' => $statusNotice,
+                'bulk_errors' => $bulkErrors,
+                'pagination' => [
+                    'has_prev' => $hasPrev,
+                    'prev_offset' => $prevOffset,
+                    'prev_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $prevOffset),
+                    'has_next' => $hasNext,
+                    'next_offset' => $nextOffset,
+                    'next_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $nextOffset),
+                    'showing_from' => $items === [] ? 0 : $offset + 1,
+                    'showing_to' => $offset + count($items),
+                ],
+            ],
+            status: $status,
+        );
+    }
+
+    /**
      * @param array<array-key, mixed> $query
      */
     private static function resolveStatusNotice(array $query): ?string
@@ -1330,7 +1603,139 @@ final readonly class ContentAdminController
             return null;
         }
 
+        if ($status === 'bulk_transitioned') {
+            $rawState = $query['bulk_state'] ?? null;
+            $targetState = is_string($rawState) ? WorkflowState::tryFrom($rawState) : null;
+            if ($targetState === null) {
+                return null;
+            }
+
+            $ok = self::parseNonNegativeInt($query['bulk_ok'] ?? null, 0);
+            $skipped = self::parseNonNegativeInt($query['bulk_skipped'] ?? null, 0);
+
+            return self::formatBulkSummary(['type' => 'transition', 'state' => $targetState], $ok, $skipped);
+        }
+
+        if ($status === 'bulk_deleted') {
+            $ok = self::parseNonNegativeInt($query['bulk_ok'] ?? null, 0);
+
+            return self::formatBulkSummary(['type' => 'delete'], $ok, 0);
+        }
+
         return self::STATUS_NOTICES[$status] ?? null;
+    }
+
+    /**
+     * @return array{type: 'delete'}|array{type: 'transition', state: WorkflowState}|null
+     */
+    private static function parseBulkAction(mixed $rawAction): ?array
+    {
+        if (!is_string($rawAction)) {
+            return null;
+        }
+
+        $action = trim($rawAction);
+        if ($action === 'delete') {
+            return ['type' => 'delete'];
+        }
+
+        if (str_starts_with($action, 'transition:')) {
+            $targetState = WorkflowState::tryFrom(substr($action, strlen('transition:')));
+            if ($targetState !== null) {
+                return ['type' => 'transition', 'state' => $targetState];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function extractBulkIds(mixed $rawIds): array
+    {
+        if (!is_array($rawIds)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($rawIds as $rawId) {
+            if (!is_string($rawId)) {
+                continue;
+            }
+
+            $trimmed = trim($rawId);
+            if ($trimmed !== '' && !in_array($trimmed, $ids, true)) {
+                $ids[] = $trimmed;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param array<array-key, mixed> $form
+     *
+     * @return array<string, mixed>
+     */
+    private static function extractBulkReturnQuery(array $form): array
+    {
+        $query = [];
+
+        if (is_string($form['return_state'] ?? null) && trim($form['return_state']) !== '') {
+            $query['state'] = trim($form['return_state']);
+        }
+
+        if (is_string($form['return_q'] ?? null) && trim($form['return_q']) !== '') {
+            $query['q'] = trim($form['return_q']);
+        }
+
+        if (is_array($form['return_filter'] ?? null)) {
+            $query['filter'] = $form['return_filter'];
+        }
+
+        if (isset($form['return_limit'])) {
+            $query['limit'] = $form['return_limit'];
+        }
+
+        if (isset($form['return_offset'])) {
+            $query['offset'] = $form['return_offset'];
+        }
+
+        return $query;
+    }
+
+    /**
+     * @param array{type: 'delete'}|array{type: 'transition', state: WorkflowState} $action
+     */
+    private static function formatBulkSummary(array $action, int $succeededCount, int $skippedCount): ?string
+    {
+        if ($action['type'] === 'delete') {
+            return $succeededCount > 0
+                ? sprintf('Deleted %d item(s) permanently.', $succeededCount)
+                : null;
+        }
+
+        $stateLabel = $action['state']->value;
+        if ($succeededCount > 0 && $skippedCount > 0) {
+            return sprintf(
+                'Transitioned %d item(s) to %s (%d already in %s, skipped).',
+                $succeededCount,
+                $stateLabel,
+                $skippedCount,
+                $stateLabel,
+            );
+        }
+
+        if ($succeededCount > 0) {
+            return sprintf('Transitioned %d item(s) to %s.', $succeededCount, $stateLabel);
+        }
+
+        if ($skippedCount > 0) {
+            return sprintf('All %d selected item(s) were already in %s (0 changed).', $skippedCount, $stateLabel);
+        }
+
+        return null;
     }
 
     private static function parsePositiveInt(mixed $value, int $default, int $min, int $max): int

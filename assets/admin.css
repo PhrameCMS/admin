@@ -908,6 +908,46 @@ pre {
     align-items: end;
 }
 
+.content-filter-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius-sm);
+    background-color: var(--admin-surface-subtle);
+}
+
+.bulk-action-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 0.85rem;
+    margin-bottom: 0.85rem;
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius-sm);
+    background-color: var(--admin-surface-subtle);
+}
+
+.bulk-action-select {
+    width: auto;
+    min-width: 220px;
+    padding: 0.4rem 0.65rem;
+    font-size: 0.85rem;
+}
+
+.bulk-checkbox-col {
+    width: 2.25rem;
+    text-align: center;
+}
+
+.bulk-error-list {
+    margin: 0.4rem 0 0;
+    padding-left: 1.25rem;
+}
+
 .audit-row-denied {
     background-color: var(--admin-danger-bg);
 }
