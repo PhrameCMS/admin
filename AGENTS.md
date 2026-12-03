@@ -19,8 +19,8 @@
   - Public frontend site theming/rendering (PhrameCMS remains headless for public sites)
   - Node.js / npm build steps or external CDN assets
 
-## Dependencies (Early `0.x` Forgejo VCS)
-- `phramecms/core`, `phramecms/routing`, `phramecms/user`, `phramecms/entity`, `phramecms/config` via `https://git.itsup.dk/PhrameCMS/*.git`
+## Dependencies (Early `0.x` GitHub VCS)
+- `phramecms/core`, `phramecms/routing`, `phramecms/user`, `phramecms/entity`, `phramecms/config` via `https://github.com/PhrameCMS/*.git`
 - `twig/twig` (`^3.30`, internal template engine behind `TemplateRendererInterface`)
 
 ## Coding Standards
@@ -29,7 +29,7 @@
 - All HTTP & rendering tests MUST run in-process via `HttpKernel` + `InMemoryConnection` (zero external DB or live web server required).
 
 ## Workflow & Verification
-1. Pick issues with `status/ready` + zero open Forgejo dependencies.
+1. Pick issues with `status/ready` + zero open GitHub issue blockers.
 2. Flip to `status/in-progress`, branch `feat/issue-<id>-<slug>` (or `chore/...`), implement + tests.
 3. Run `composer check` before pushing.
 4. Open PR with `Closes #<id>`, flip issue to `status/in-review`. Human merge by default unless `agent/auto-merge` is set and CI is green.
