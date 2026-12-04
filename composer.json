@@ -3,41 +3,13 @@
     "description": "Server-rendered Twig Admin UI module for PhrameCMS.",
     "type": "library",
     "license": "MIT",
-    "minimum-stability": "dev",
-    "prefer-stable": true,
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/core.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/database.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/config.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/routing.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/user.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/PhrameCMS/entity.git"
-        }
-    ],
     "require": {
         "php": "^8.5",
-        "phramecms/config": "dev-main",
-        "phramecms/core": "dev-main",
-        "phramecms/entity": "dev-main",
-        "phramecms/routing": "dev-main",
-        "phramecms/user": "dev-main",
+        "phramecms/config": "^0.1",
+        "phramecms/core": "^0.1",
+        "phramecms/entity": "^0.1",
+        "phramecms/routing": "^0.1",
+        "phramecms/user": "^0.1",
         "twig/twig": "^3.30"
     },
     "require-dev": {
@@ -55,6 +27,11 @@
     "autoload-dev": {
         "psr-4": {
             "PhrameCms\\Admin\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "0.1.x-dev"
         }
     },
     "config": {
