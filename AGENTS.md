@@ -19,8 +19,8 @@
   - Public frontend site theming/rendering (PhrameCMS remains headless for public sites)
   - Node.js / npm build steps or external CDN assets
 
-## Dependencies (Early `0.x` GitHub VCS)
-- `phramecms/core`, `phramecms/routing`, `phramecms/user`, `phramecms/entity`, `phramecms/config` via `https://github.com/PhrameCMS/*.git`
+## Dependencies
+- `phramecms/core`, `phramecms/routing`, `phramecms/user`, `phramecms/entity`, `phramecms/config` (`^0.1` via Packagist)
 - `twig/twig` (`^3.30`, internal template engine behind `TemplateRendererInterface`)
 
 ## Coding Standards
