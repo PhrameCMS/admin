@@ -54,6 +54,14 @@ final readonly class DefaultAdminTheme implements AdminThemeInterface
                 'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'admin.js',
                 'contentType' => 'application/javascript; charset=utf-8',
             ],
+            'logo.svg' => [
+                'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'logo.svg',
+                'contentType' => 'image/svg+xml',
+            ],
+            'favicon.svg' => [
+                'path' => $this->assetsDir . DIRECTORY_SEPARATOR . 'favicon.svg',
+                'contentType' => 'image/svg+xml',
+            ],
         ];
     }
 

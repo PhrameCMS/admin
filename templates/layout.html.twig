@@ -7,6 +7,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}{{ page_title }} — {{ theme_brand_name }} Admin{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg">
     {% for stylesheet in theme_stylesheets %}
         <link rel="stylesheet" href="{{ stylesheet }}">
     {% endfor %}
@@ -20,7 +21,10 @@
         <aside class="admin-sidebar" aria-label="Admin navigation">
             <div class="admin-brand">
                 {% block brand %}
-                    <a class="admin-brand-link" href="/admin">{{ theme_brand_name }}</a>
+                    <a class="admin-brand-link" href="/admin">
+                        <img class="admin-brand-logo" src="/admin/assets/logo.svg" alt="" width="24" height="24">
+                        <span>{{ theme_brand_name }}</span>
+                    </a>
                 {% endblock %}
             </div>
             <nav class="admin-nav">

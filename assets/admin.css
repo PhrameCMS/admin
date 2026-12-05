@@ -92,10 +92,18 @@ pre {
 }
 
 .admin-brand-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
     color: #ffffff;
     font-weight: 700;
     font-size: 1.05rem;
     letter-spacing: -0.01em;
+}
+
+.admin-brand-logo {
+    display: block;
+    flex-shrink: 0;
 }
 
 .admin-brand-link:hover {
@@ -712,6 +720,11 @@ pre {
 
 .auth-header {
     margin-bottom: 1.25rem;
+}
+
+.auth-brand-logo {
+    display: block;
+    margin-bottom: 0.75rem;
 }
 
 .auth-title {

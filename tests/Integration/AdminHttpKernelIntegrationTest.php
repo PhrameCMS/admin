@@ -420,6 +420,26 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('data-confirm', $js);
         self::assertStringNotContainsString('eval(', $js);
 
+        // logo.svg
+        $logoResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/logo.svg'),
+        );
+        self::assertSame(200, $logoResponse->getStatusCode());
+        self::assertSame('image/svg+xml', $logoResponse->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $logoResponse->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($logoResponse);
+        self::assertStringContainsString('phrame-admin-stem', (string) $logoResponse->getBody());
+
+        // favicon.svg
+        $faviconResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/favicon.svg'),
+        );
+        self::assertSame(200, $faviconResponse->getStatusCode());
+        self::assertSame('image/svg+xml', $faviconResponse->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $faviconResponse->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($faviconResponse);
+        self::assertStringContainsString('phrame-badge-bg', (string) $faviconResponse->getBody());
+
         // Raw path traversal -> 404
         $traversalRaw = $this->httpKernel->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/../composer.json'),

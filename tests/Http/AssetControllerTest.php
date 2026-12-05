@@ -74,10 +74,20 @@ final class AssetControllerTest extends TestCase
         self::assertSame('application/javascript; charset=utf-8', $themeJs->getHeaderLine('Content-Type'));
         self::assertSame('console.info("theme");', (string) $themeJs->getBody());
 
-        // Built-in default asset still available
+        // Built-in default assets still available
         $defaultCss = $controller->serve($this->assetRequest('admin.css'));
         self::assertSame(200, $defaultCss->getStatusCode());
         self::assertStringContainsString('--admin-primary', (string) $defaultCss->getBody());
+
+        $defaultLogo = $controller->serve($this->assetRequest('logo.svg'));
+        self::assertSame(200, $defaultLogo->getStatusCode());
+        self::assertSame('image/svg+xml', $defaultLogo->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('phrame-admin-stem', (string) $defaultLogo->getBody());
+
+        $defaultFavicon = $controller->serve($this->assetRequest('favicon.svg'));
+        self::assertSame(200, $defaultFavicon->getStatusCode());
+        self::assertSame('image/svg+xml', $defaultFavicon->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('phrame-badge-bg', (string) $defaultFavicon->getBody());
 
         // Non-allowlisted and traversal keys rejected with 404
         foreach (['secret.env', '../escape.css', '../composer.json', 'sub/theme.css', 'a..b.css', '.hidden.css', ''] as $badKey) {
@@ -99,7 +109,8 @@ final class AssetControllerTest extends TestCase
         file_put_contents($overrideDir . '/theme.css', '/* project override theme */');
         file_put_contents($overrideDir . '/admin.css', '/* project override admin */');
         file_put_contents($overrideDir . '/custom.css', '/* project custom css */');
-        file_put_contents($overrideDir . '/logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+        file_put_contents($overrideDir . '/logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"><!-- custom project logo --></svg>');
+        file_put_contents($overrideDir . '/favicon.svg', '<svg xmlns="http://www.w3.org/2000/svg"><!-- custom project favicon --></svg>');
         file_put_contents($overrideDir . '/secret.env', 'APP_ENV=testing');
         file_put_contents($overrideDir . '/backdoor.php', '<?php echo 1;');
 
@@ -143,6 +154,12 @@ final class AssetControllerTest extends TestCase
         $logoSvg = $controller->serve($this->assetRequest('logo.svg'));
         self::assertSame(200, $logoSvg->getStatusCode());
         self::assertSame('image/svg+xml', $logoSvg->getHeaderLine('Content-Type'));
+        self::assertSame('<svg xmlns="http://www.w3.org/2000/svg"><!-- custom project logo --></svg>', (string) $logoSvg->getBody());
+
+        $faviconSvg = $controller->serve($this->assetRequest('favicon.svg'));
+        self::assertSame(200, $faviconSvg->getStatusCode());
+        self::assertSame('image/svg+xml', $faviconSvg->getHeaderLine('Content-Type'));
+        self::assertSame('<svg xmlns="http://www.w3.org/2000/svg"><!-- custom project favicon --></svg>', (string) $faviconSvg->getBody());
 
         // Default admin.js still falls back cleanly when not overridden
         $adminJs = $controller->serve($this->assetRequest('admin.js'));

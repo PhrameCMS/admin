@@ -28,10 +28,16 @@ final class AdminThemeRegistryTest extends TestCase
         $assets = $theme->assets();
         self::assertArrayHasKey('admin.css', $assets);
         self::assertArrayHasKey('admin.js', $assets);
+        self::assertArrayHasKey('logo.svg', $assets);
+        self::assertArrayHasKey('favicon.svg', $assets);
         self::assertSame($repoRoot . '/assets' . DIRECTORY_SEPARATOR . 'admin.css', $assets['admin.css']['path']);
         self::assertSame('text/css; charset=utf-8', $assets['admin.css']['contentType']);
         self::assertSame($repoRoot . '/assets' . DIRECTORY_SEPARATOR . 'admin.js', $assets['admin.js']['path']);
         self::assertSame('application/javascript; charset=utf-8', $assets['admin.js']['contentType']);
+        self::assertSame($repoRoot . '/assets' . DIRECTORY_SEPARATOR . 'logo.svg', $assets['logo.svg']['path']);
+        self::assertSame('image/svg+xml', $assets['logo.svg']['contentType']);
+        self::assertSame($repoRoot . '/assets' . DIRECTORY_SEPARATOR . 'favicon.svg', $assets['favicon.svg']['path']);
+        self::assertSame('image/svg+xml', $assets['favicon.svg']['contentType']);
     }
 
     public function testDefaultAdminThemeSupportsCustomDirectories(): void
@@ -44,6 +50,8 @@ final class AdminThemeRegistryTest extends TestCase
         self::assertSame(['/custom/templates'], $theme->templatePaths());
         self::assertSame('/custom/assets' . DIRECTORY_SEPARATOR . 'admin.css', $theme->assets()['admin.css']['path']);
         self::assertSame('/custom/assets' . DIRECTORY_SEPARATOR . 'admin.js', $theme->assets()['admin.js']['path']);
+        self::assertSame('/custom/assets' . DIRECTORY_SEPARATOR . 'logo.svg', $theme->assets()['logo.svg']['path']);
+        self::assertSame('/custom/assets' . DIRECTORY_SEPARATOR . 'favicon.svg', $theme->assets()['favicon.svg']['path']);
     }
 
     public function testEmptyRegistryAlwaysIncludesDefaultTheme(): void

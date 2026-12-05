@@ -7,6 +7,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}{{ page_title }} — {{ theme_brand_name }} Admin{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg">
     {% for stylesheet in theme_stylesheets %}
         <link rel="stylesheet" href="{{ stylesheet }}">
     {% endfor %}
@@ -19,6 +20,7 @@
     <main class="auth-page">
         <section class="card auth-card" aria-labelledby="login-heading">
             <div class="auth-header">
+                <img class="auth-brand-logo" src="/admin/assets/logo.svg" alt="" width="36" height="36">
                 <h1 id="login-heading" class="auth-title">{{ theme_brand_name }} Admin</h1>
                 <p class="auth-subtitle">Sign in with your administrator account.</p>
             </div>
