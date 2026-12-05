@@ -26,6 +26,14 @@ final readonly class AssetController
             'file' => 'admin.js',
             'contentType' => 'application/javascript; charset=utf-8',
         ],
+        'logo.svg' => [
+            'file' => 'logo.svg',
+            'contentType' => 'image/svg+xml',
+        ],
+        'favicon.svg' => [
+            'file' => 'favicon.svg',
+            'contentType' => 'image/svg+xml',
+        ],
     ];
 
     /** @var array<string, string> */

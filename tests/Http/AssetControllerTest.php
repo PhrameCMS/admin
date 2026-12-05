@@ -74,10 +74,20 @@ final class AssetControllerTest extends TestCase
         self::assertSame('application/javascript; charset=utf-8', $themeJs->getHeaderLine('Content-Type'));
         self::assertSame('console.info("theme");', (string) $themeJs->getBody());
 
-        // Built-in default asset still available
+        // Built-in default assets still available
         $defaultCss = $controller->serve($this->assetRequest('admin.css'));
         self::assertSame(200, $defaultCss->getStatusCode());
         self::assertStringContainsString('--admin-primary', (string) $defaultCss->getBody());
+
+        $defaultLogo = $controller->serve($this->assetRequest('logo.svg'));
+        self::assertSame(200, $defaultLogo->getStatusCode());
+        self::assertSame('image/svg+xml', $defaultLogo->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('phrame-admin-stem', (string) $defaultLogo->getBody());
+
+        $defaultFavicon = $controller->serve($this->assetRequest('favicon.svg'));
+        self::assertSame(200, $defaultFavicon->getStatusCode());
+        self::assertSame('image/svg+xml', $defaultFavicon->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('phrame-badge-bg', (string) $defaultFavicon->getBody());
 
         // Non-allowlisted and traversal keys rejected with 404
         foreach (['secret.env', '../escape.css', '../composer.json', 'sub/theme.css', 'a..b.css', '.hidden.css', ''] as $badKey) {
