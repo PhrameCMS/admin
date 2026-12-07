@@ -184,6 +184,11 @@ final class ContentListFilterResolverTest extends TestCase
         self::assertSame('enum', $state->fieldFilters[0]['kind']);
         self::assertSame(EntityReferenceOptions::MODE_SELECT, $state->fieldFilters[0]['mode']);
         self::assertSame('large', $state->fieldFilters[0]['value']);
+        self::assertSame([
+            ['value' => 'small', 'label' => 'Small'],
+            ['value' => 'medium', 'label' => 'Medium'],
+            ['value' => 'large', 'label' => 'Large'],
+        ], $state->fieldFilters[0]['options']);
 
         self::assertSame('category', $state->fieldFilters[1]['name']);
         self::assertSame('entity_reference', $state->fieldFilters[1]['kind']);
@@ -310,6 +315,15 @@ final class ContentListFilterResolverTest extends TestCase
         self::assertSame(
             '/admin/content/content/article?q=Golden%20Retriever&filter%5Bcategory%5D=cat_123&limit=10&status=bulk_deleted&bulk_ok=2',
             $filterState->buildListUrl('/admin/content/content/article', null, 10, null, ['status' => 'bulk_deleted', 'bulk_ok' => 2]),
+        );
+        self::assertSame(
+            '/admin/content/content/article?state=published&q=Golden%20Retriever&filter%5Bcategory%5D=cat_123&sort=title&dir=asc&limit=20&offset=40',
+            $filterState->buildListUrl('/admin/content/content/article', 'published', 20, 40, [], 'title', 'asc'),
+        );
+        // Default sort (updated desc) is omitted to keep URLs clean
+        self::assertSame(
+            '/admin/content/content/article?state=published&q=Golden%20Retriever&filter%5Bcategory%5D=cat_123&limit=20',
+            $filterState->buildListUrl('/admin/content/content/article', 'published', 20, null, [], 'updated', 'desc'),
         );
     }
 

@@ -9,9 +9,11 @@ use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
+use PhrameCms\Admin\View\AdminPresenter;
 use Twig\Environment;
 use Twig\Error\Error as TwigError;
 use Twig\Loader\FilesystemLoader;
+use Twig\TwigFilter;
 
 /**
  * Internal Twig Anti-Corruption Layer implementing {@see TemplateRendererInterface}.
@@ -273,12 +275,20 @@ final class TwigTemplateRenderer implements ThemeAwareTemplateRendererInterface
             );
         }
 
-        return new Environment($loader, [
+        $environment = new Environment($loader, [
             'autoescape' => 'html',
             'strict_variables' => true,
             'debug' => $debug,
             'cache' => $cacheDir ?? false,
         ]);
+
+        $environment->addFilter(new TwigFilter('admin_state', [AdminPresenter::class, 'workflowStateLabel']));
+        $environment->addFilter(new TwigFilter('admin_transition_verb', [AdminPresenter::class, 'workflowTransitionVerb']));
+        $environment->addFilter(new TwigFilter('admin_enum_label', [AdminPresenter::class, 'humanizeEnumValue']));
+        $environment->addFilter(new TwigFilter('admin_time_text', [AdminPresenter::class, 'formatTimestamp']));
+        $environment->addFilter(new TwigFilter('admin_time', [AdminPresenter::class, 'formatTimestampHtml'], ['is_safe' => ['html']]));
+
+        return $environment;
     }
 
     /**

@@ -842,6 +842,41 @@ final class TwigTemplateRendererTest extends TestCase
         };
     }
 
+    public function testRegistersInternalAdminPresenterFiltersWithoutLeakingTwigOrDisablingAutoEscape(): void
+    {
+        $tempDir = $this->createTempDir();
+        file_put_contents(
+            $tempDir . '/presenter.html.twig',
+            <<<'TWIG'
+            state={{ state|admin_state }}
+            verb={{ state|admin_transition_verb }}
+            enum={{ enum_val|admin_enum_label }}
+            time_text={{ ts|admin_time_text }}
+            time_html={{ ts|admin_time }}
+            xss={{ xss_ts|admin_time }}
+            TWIG,
+        );
+
+        $renderer = new TwigTemplateRenderer(templatePaths: [$tempDir]);
+        $html = $renderer->render('presenter.html.twig', [
+            'state' => 'in_review',
+            'enum_val' => 'extra_large',
+            'ts' => '2026-11-28T06:25:42+00:00',
+            'xss_ts' => '"><script>alert(1)</script>',
+        ]);
+
+        self::assertStringContainsString('state=In Review', $html);
+        self::assertStringContainsString('verb=Submit for Review', $html);
+        self::assertStringContainsString('enum=Extra Large', $html);
+        self::assertStringContainsString('time_text=Nov 28, 2026 · 06:25', $html);
+        self::assertStringContainsString(
+            'time_html=<time datetime="2026-11-28T06:25:42+00:00" title="2026-11-28 06:25:42 UTC" class="admin-time">Nov 28, 2026 · 06:25</time>',
+            $html,
+        );
+        self::assertStringNotContainsString('<script>alert(1)</script>', $html);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $html);
+    }
+
     /**
      * @param array<string, string> $namespaces
      */

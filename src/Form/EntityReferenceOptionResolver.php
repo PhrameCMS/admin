@@ -156,10 +156,7 @@ final readonly class EntityReferenceOptionResolver
                 }
 
                 $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
-                $displayLabel = self::resolveDisplayLabel($rawItem, $fields, $id);
-                $optionsById[$id] = $displayLabel === $id
-                    ? $id
-                    : sprintf('%s (%s)', $displayLabel, $id);
+                $optionsById[$id] = self::resolveDisplayLabel($rawItem, $fields, $id);
 
                 $remaining--;
                 if ($remaining <= 0) {
@@ -168,8 +165,20 @@ final readonly class EntityReferenceOptionResolver
             }
         }
 
+        /** @var array<string, int> $labelCounts */
+        $labelCounts = [];
+        foreach ($optionsById as $displayLabel) {
+            $normalizedLabel = mb_strtolower(trim($displayLabel), 'UTF-8');
+            $labelCounts[$normalizedLabel] = ($labelCounts[$normalizedLabel] ?? 0) + 1;
+        }
+
         $options = [];
-        foreach ($optionsById as $id => $label) {
+        foreach ($optionsById as $id => $displayLabel) {
+            $normalizedLabel = mb_strtolower(trim($displayLabel), 'UTF-8');
+            $label = ($displayLabel !== $id && ($labelCounts[$normalizedLabel] ?? 0) > 1)
+                ? sprintf('%s (%s)', $displayLabel, $id)
+                : $displayLabel;
+
             $options[] = [
                 'value' => $id,
                 'label' => $label,

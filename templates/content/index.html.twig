@@ -26,6 +26,7 @@
                                 <tr>
                                     <th>Bundle</th>
                                     <th>Machine Name</th>
+                                    <th>Items</th>
                                     <th>Fields</th>
                                     <th>Actions</th>
                                 </tr>
@@ -42,6 +43,7 @@
                                             {% endif %}
                                         </td>
                                         <td><code>{{ bundle.entity_type }}.{{ bundle.bundle }}</code></td>
+                                        <td>{{ bundle.item_count is defined and bundle.item_count is not null ? bundle.item_count : '—' }}</td>
                                         <td>{{ bundle.field_count }}</td>
                                         <td>
                                             <div class="inline-actions">

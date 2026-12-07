@@ -1734,6 +1734,115 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertFieldOrderInFormHtml($editHtml, ['title', 'summary', 'tags', 'body']);
     }
 
+    public function testContentHubAndListHumanizeStatesTimestampsBreadcrumbsRowActionMenusAndEnumLabels(): void
+    {
+        $this->seedFullNineFieldBundleAndAuthor();
+        $ctx = $this->adminContext();
+
+        // Create two rich_article items: one in_review and one published
+        $inReviewRes = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'rich_article',
+            'state' => 'in_review',
+            'fields' => [
+                'title' => 'Review Ready Post',
+                'slug' => 'review-ready-post',
+                'category' => 'tutorial',
+            ],
+        ], $ctx));
+        $inReviewEntity = $inReviewRes->data['entity'] ?? null;
+        self::assertIsArray($inReviewEntity);
+        $inReviewId = is_string($inReviewEntity['id'] ?? null) ? $inReviewEntity['id'] : '';
+        self::assertNotSame('', $inReviewId);
+
+        $publishedRes = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'rich_article',
+            'state' => 'published',
+            'fields' => [
+                'title' => 'Live Published Post',
+                'slug' => 'live-published-post',
+                'category' => 'release',
+            ],
+        ], $ctx));
+        $publishedEntity = $publishedRes->data['entity'] ?? null;
+        self::assertIsArray($publishedEntity);
+        $publishedId = is_string($publishedEntity['id'] ?? null) ? $publishedEntity['id'] : '';
+        self::assertNotSame('', $publishedId);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Content Hub (/admin/content) shows per-bundle item counts
+        $hubResp = $this->get('/admin/content', $cookie);
+        self::assertSame(200, $hubResp->getStatusCode());
+        $hubHtml = (string) $hubResp->getBody();
+        self::assertStringContainsString('<th>Items</th>', $hubHtml);
+        self::assertMatchesRegularExpression('/rich_article<\/code><\/td>\s*<td>2<\/td>/', $hubHtml);
+        self::assertMatchesRegularExpression('/author<\/code><\/td>\s*<td>1<\/td>/', $hubHtml);
+
+        // 2. Content List uses human bundle title in breadcrumbs (never content.rich_article),
+        // humanized states, <time class="admin-time">, and safe single-line <details class="row-actions-menu">
+        $listResp = $this->get('/admin/content/content/rich_article', $cookie);
+        self::assertSame(200, $listResp->getStatusCode());
+        $listHtml = (string) $listResp->getBody();
+
+        self::assertStringContainsString('<span aria-current="page">Rich Article</span>', $listHtml);
+        self::assertStringNotContainsString('<code>content.rich_article</code>', $listHtml);
+
+        // Humanized workflow states (zero raw snake_case visible text)
+        self::assertStringContainsString('<span class="badge badge-in_review">In Review</span>', $listHtml);
+        self::assertStringContainsString('<span class="badge badge-published">Published</span>', $listHtml);
+        self::assertStringNotContainsString('>in_review<', $listHtml);
+        self::assertStringNotContainsString('>draft<', $listHtml);
+        self::assertStringNotContainsString('>archived<', $listHtml);
+
+        // Non-wrapping <time> element with UTC title tooltip
+        self::assertMatchesRegularExpression(
+            '/<time datetime="[^"]+" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC" class="admin-time">[A-Z][a-z]{2} \d{1,2}, \d{4} · \d{2}:\d{2}<\/time>/',
+            $listHtml,
+        );
+
+        // Single-line primary Edit + <details class="row-actions-menu"> with verb-labeled transitions
+        self::assertStringContainsString('<details class="row-actions-menu" data-row-actions-menu>', $listHtml);
+        self::assertStringContainsString('>Edit</a>', $listHtml);
+        self::assertStringContainsString('>Revisions</a>', $listHtml);
+        self::assertStringContainsString('>Publish</button>', $listHtml);
+        self::assertStringContainsString('>Move to Draft</button>', $listHtml);
+        self::assertStringContainsString('>Archive</button>', $listHtml);
+        // Published item unpublish transitions require confirmation prompt
+        self::assertStringContainsString('data-confirm="Move &quot;Live Published Post&quot; out of Published state', $listHtml);
+
+        // 3. Form enum options humanize labels while preserving exact machine values
+        $createResp = $this->get('/admin/content/content/rich_article/create', $cookie);
+        self::assertSame(200, $createResp->getStatusCode());
+        $createHtml = (string) $createResp->getBody();
+        self::assertStringContainsString('<option value="news">News</option>', $createHtml);
+        self::assertStringContainsString('<option value="tutorial">Tutorial</option>', $createHtml);
+        self::assertStringContainsString('<option value="release">Release</option>', $createHtml);
+
+        // 4. Transition from list preserves return_* query parameters (state, sort, dir, limit)
+        $transitionResp = $this->post("/admin/content/content/rich_article/{$inReviewId}/transition", $cookie, [
+            '_csrf' => $csrf,
+            'state' => 'published',
+            'return_to' => 'list',
+            'return_state' => 'in_review',
+            'return_sort' => 'title',
+            'return_dir' => 'asc',
+            'return_limit' => '50',
+        ]);
+        self::assertSame(302, $transitionResp->getStatusCode());
+        self::assertSame(
+            '/admin/content/content/rich_article?state=in_review&sort=title&dir=asc&limit=50&status=transitioned',
+            $transitionResp->getHeaderLine('Location'),
+        );
+
+        // 5. Actor with schema.read but without entity read permission sees graceful '—' on /admin/content
+        [$viewerCookie] = $this->login('schema_viewer', 'viewer-password');
+        $viewerHub = $this->get('/admin/content', $viewerCookie);
+        self::assertSame(200, $viewerHub->getStatusCode());
+        self::assertStringContainsString('<td>—</td>', (string) $viewerHub->getBody());
+    }
+
     /**
      * @param list<string> $expectedFields
      */

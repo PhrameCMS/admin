@@ -4,7 +4,7 @@
     <nav class="breadcrumbs" aria-label="Breadcrumb">
         <a href="/admin/content">Content</a>
         <span>/</span>
-        <span><code>{{ entity_type }}.{{ bundle }}</code></span>
+        <span aria-current="page">{{ bundle_title }}</span>
     </nav>
 
     {% if status_notice is not null %}
@@ -57,6 +57,10 @@
             >
                 {% if state_filter is not null %}
                     <input type="hidden" name="state" value="{{ state_filter }}">
+                {% endif %}
+                {% if not (sort == 'updated' and sort_dir == 'desc') %}
+                    <input type="hidden" name="sort" value="{{ sort }}">
+                    <input type="hidden" name="dir" value="{{ sort_dir }}">
                 {% endif %}
                 <input type="hidden" name="limit" value="{{ limit }}">
 
@@ -140,6 +144,7 @@
                 class="bulk-action-bar"
                 method="post"
                 action="{{ bulk_action_url }}"
+                data-bulk-form
                 data-bulk-confirm-delete="Delete selected content items permanently? Referenced items will be skipped with an error."
             >
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -152,28 +157,46 @@
                 {% for filter_name, filter_value in active_query_filters %}
                     <input type="hidden" name="return_filter[{{ filter_name }}]" value="{{ filter_value }}">
                 {% endfor %}
+                {% if not (sort == 'updated' and sort_dir == 'desc') %}
+                    <input type="hidden" name="return_sort" value="{{ sort }}">
+                    <input type="hidden" name="return_dir" value="{{ sort_dir }}">
+                {% endif %}
                 <input type="hidden" name="return_limit" value="{{ limit }}">
                 {% if offset > 0 %}
                     <input type="hidden" name="return_offset" value="{{ offset }}">
                 {% endif %}
 
+                <span
+                    class="badge badge-neutral bulk-selection-count"
+                    data-bulk-count="content-bulk-form"
+                    aria-live="polite"
+                >0 selected</span>
                 <label class="form-label" for="content_bulk_action">Bulk action</label>
-                <select class="form-select bulk-action-select" id="content_bulk_action" name="action">
+                <select
+                    class="form-select bulk-action-select"
+                    id="content_bulk_action"
+                    name="action"
+                    data-bulk-action="content-bulk-form"
+                >
                     <option value="">— Select bulk action —</option>
                     <optgroup label="Workflow transition">
                         {% for wf_state in workflow_states %}
-                            <option value="transition:{{ wf_state }}">Transition to: {{ wf_state }}</option>
+                            <option value="transition:{{ wf_state }}">Move to: {{ wf_state|admin_state }}</option>
                         {% endfor %}
                     </optgroup>
                     <optgroup label="Destructive">
                         <option value="delete">Delete selected</option>
                     </optgroup>
                 </select>
-                <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+                <button
+                    type="submit"
+                    class="btn btn-primary btn-sm"
+                    data-bulk-submit="content-bulk-form"
+                >Apply</button>
                 <span class="form-help">Up to {{ max_bulk_ids }} items per action.</span>
             </form>
 
-            <div class="table-wrap">
+            <div class="table-wrap table-wrap-popover">
                 <table class="admin-table">
                     <thead>
                         <tr>
@@ -184,11 +207,32 @@
                                     data-bulk-select-all="content-bulk-form"
                                 >
                             </th>
-                            <th>Title</th>
-                            <th>State</th>
-                            <th>Updated</th>
+                            <th aria-sort="{{ sort_columns.title.aria_sort }}">
+                                <a class="table-sort-link{% if sort_columns.title.active %} is-active{% endif %}" href="{{ sort_columns.title.url }}">
+                                    <span>Title</span>
+                                    {% if sort_columns.title.active %}
+                                        <span class="table-sort-indicator" aria-hidden="true">{{ sort_columns.title.direction == 'asc' ? '▲' : '▼' }}</span>
+                                    {% endif %}
+                                </a>
+                            </th>
+                            <th aria-sort="{{ sort_columns.state.aria_sort }}">
+                                <a class="table-sort-link{% if sort_columns.state.active %} is-active{% endif %}" href="{{ sort_columns.state.url }}">
+                                    <span>State</span>
+                                    {% if sort_columns.state.active %}
+                                        <span class="table-sort-indicator" aria-hidden="true">{{ sort_columns.state.direction == 'asc' ? '▲' : '▼' }}</span>
+                                    {% endif %}
+                                </a>
+                            </th>
+                            <th aria-sort="{{ sort_columns.updated.aria_sort }}">
+                                <a class="table-sort-link{% if sort_columns.updated.active %} is-active{% endif %}" href="{{ sort_columns.updated.url }}">
+                                    <span>Updated</span>
+                                    {% if sort_columns.updated.active %}
+                                        <span class="table-sort-indicator" aria-hidden="true">{{ sort_columns.updated.direction == 'asc' ? '▲' : '▼' }}</span>
+                                    {% endif %}
+                                </a>
+                            </th>
                             <th>Updated By</th>
-                            <th>Actions</th>
+                            <th class="row-actions-col">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -211,43 +255,79 @@
                                     <div class="form-help"><code>{{ item.id }}</code></div>
                                 </td>
                                 <td>
-                                    <span class="badge badge-{{ item.state }}">{{ item.state }}</span>
+                                    <span class="badge badge-{{ item.state }}">{{ item.state|admin_state }}</span>
                                 </td>
-                                <td>{{ item.updated_at }}</td>
+                                <td class="admin-time-cell">{{ item.updated_at|admin_time }}</td>
                                 <td><span title="{{ item.updated_by }}">{{ item.updated_by_label|default(item.updated_by) }}</span></td>
-                                <td>
-                                    <div class="inline-actions">
+                                <td class="row-actions-col">
+                                    <div class="row-actions">
                                         <a
                                             class="btn btn-secondary btn-sm"
                                             href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/edit"
                                         >Edit</a>
-                                        <a
-                                            class="btn btn-secondary btn-sm"
-                                            href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/revisions"
-                                        >Revisions</a>
-                                        {% if item.preview_url is defined and item.preview_url is not null %}
-                                            <a
-                                                class="btn btn-secondary btn-sm"
-                                                href="{{ item.preview_url }}"
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                            >View on site <span aria-hidden="true">&#8599;</span></a>
-                                        {% endif %}
-                                        {% for target_state in item.allowed_transitions %}
-                                            <form
-                                                class="inline-form"
-                                                method="post"
-                                                action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/transition"
+                                        <details class="row-actions-menu" data-row-actions-menu>
+                                            <summary
+                                                class="btn btn-secondary btn-sm row-actions-trigger"
+                                                aria-label="More actions for {{ item.title }}"
                                             >
-                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                                                <input type="hidden" name="state" value="{{ target_state }}">
-                                                <input type="hidden" name="return_to" value="list">
-                                                <button
-                                                    type="submit"
-                                                    class="btn {{ target_state == 'published' ? 'btn-primary' : 'btn-secondary' }} btn-sm"
-                                                >{{ target_state }}</button>
-                                            </form>
-                                        {% endfor %}
+                                                <span>More</span>
+                                                <span class="row-actions-caret" aria-hidden="true">&#9662;</span>
+                                            </summary>
+                                            <div class="row-actions-popover">
+                                                <a
+                                                    class="row-actions-item"
+                                                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/revisions"
+                                                >Revisions</a>
+                                                {% if item.preview_url is defined and item.preview_url is not null %}
+                                                    <a
+                                                        class="row-actions-item"
+                                                        href="{{ item.preview_url }}"
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >View on site <span aria-hidden="true">&#8599;</span></a>
+                                                {% endif %}
+                                                {% if item.allowed_transitions is not empty %}
+                                                    <div class="row-actions-divider" role="separator"></div>
+                                                    {% for target_state in item.allowed_transitions %}
+                                                        <form
+                                                            class="row-actions-form"
+                                                            method="post"
+                                                            action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ item.id|url_encode }}/transition"
+                                                            {% if item.state == 'published' and target_state != 'published' %}
+                                                                data-confirm="Move &quot;{{ item.title }}&quot; out of Published state ({{ target_state|admin_transition_verb }})?"
+                                                                data-confirm-title="Confirm Workflow Transition"
+                                                                data-confirm-label="{{ target_state|admin_transition_verb }}"
+                                                            {% endif %}
+                                                        >
+                                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                            <input type="hidden" name="state" value="{{ target_state }}">
+                                                            <input type="hidden" name="return_to" value="list">
+                                                            {% if state_filter is not null %}
+                                                                <input type="hidden" name="return_state" value="{{ state_filter }}">
+                                                            {% endif %}
+                                                            {% if search_query != '' %}
+                                                                <input type="hidden" name="return_q" value="{{ search_query }}">
+                                                            {% endif %}
+                                                            {% for filter_name, filter_value in active_query_filters %}
+                                                                <input type="hidden" name="return_filter[{{ filter_name }}]" value="{{ filter_value }}">
+                                                            {% endfor %}
+                                                            {% if not (sort == 'updated' and sort_dir == 'desc') %}
+                                                                <input type="hidden" name="return_sort" value="{{ sort }}">
+                                                                <input type="hidden" name="return_dir" value="{{ sort_dir }}">
+                                                            {% endif %}
+                                                            <input type="hidden" name="return_limit" value="{{ limit }}">
+                                                            {% if offset > 0 %}
+                                                                <input type="hidden" name="return_offset" value="{{ offset }}">
+                                                            {% endif %}
+                                                            <button
+                                                                type="submit"
+                                                                class="row-actions-item{% if target_state == 'published' %} is-primary{% elseif target_state == 'archived' %} is-danger{% endif %}"
+                                                            >{{ target_state|admin_transition_verb }}</button>
+                                                        </form>
+                                                    {% endfor %}
+                                                {% endif %}
+                                            </div>
+                                        </details>
                                     </div>
                                 </td>
                             </tr>
@@ -257,17 +337,18 @@
             </div>
         {% endif %}
 
-        {% if pagination.has_prev or pagination.has_next %}
+        {% if total > 0 %}
             <div class="pagination" aria-label="Pagination">
-                <div>
+                <div class="pagination-nav">
                     {% if pagination.has_prev %}
                         <a
                             class="btn btn-secondary btn-sm"
                             href="{{ pagination.prev_url }}"
                         >Previous</a>
                     {% endif %}
-                </div>
-                <div>
+                    <span class="pagination-status muted-text">
+                        Page {{ pagination.current_page }} of {{ pagination.total_pages }}
+                    </span>
                     {% if pagination.has_next %}
                         <a
                             class="btn btn-secondary btn-sm"
@@ -275,6 +356,42 @@
                         >Next</a>
                     {% endif %}
                 </div>
+
+                <form
+                    class="per-page-form"
+                    method="get"
+                    action="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}"
+                    aria-label="Items per page"
+                >
+                    {% if state_filter is not null %}
+                        <input type="hidden" name="state" value="{{ state_filter }}">
+                    {% endif %}
+                    {% if search_query != '' %}
+                        <input type="hidden" name="q" value="{{ search_query }}">
+                    {% endif %}
+                    {% for filter_name, filter_value in active_query_filters %}
+                        <input type="hidden" name="filter[{{ filter_name }}]" value="{{ filter_value }}">
+                    {% endfor %}
+                    {% if not (sort == 'updated' and sort_dir == 'desc') %}
+                        <input type="hidden" name="sort" value="{{ sort }}">
+                        <input type="hidden" name="dir" value="{{ sort_dir }}">
+                    {% endif %}
+                    <label class="muted-text per-page-label" for="content_per_page">Per page</label>
+                    <select
+                        class="form-select per-page-select"
+                        id="content_per_page"
+                        name="limit"
+                        data-auto-submit
+                    >
+                        {% if limit not in per_page_options %}
+                            <option value="{{ limit }}" selected>{{ limit }}</option>
+                        {% endif %}
+                        {% for option in per_page_options %}
+                            <option value="{{ option }}"{% if limit == option %} selected{% endif %}>{{ option }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-secondary btn-sm" data-auto-submit-fallback>Go</button>
+                </form>
             </div>
         {% endif %}
     </section>

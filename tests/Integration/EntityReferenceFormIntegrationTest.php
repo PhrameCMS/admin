@@ -82,11 +82,11 @@ final class EntityReferenceFormIntegrationTest extends TestCase
 
         self::assertMatchesRegularExpression('/<select[^>]*id="field_category"[^>]*name="fields\[category\]"[^>]*required/', $createHtml);
         self::assertStringContainsString('<option value="">— Select —</option>', $createHtml);
-        self::assertStringContainsString(sprintf('<option value="%s">Dog Breeds (%s)</option>', $dogBreedsId, $dogBreedsId), $createHtml);
-        self::assertStringContainsString(sprintf('<option value="%s">Dog Care (%s)</option>', $dogCareId, $dogCareId), $createHtml);
+        self::assertStringContainsString(sprintf('<option value="%s">Dog Breeds</option>', $dogBreedsId), $createHtml);
+        self::assertStringContainsString(sprintf('<option value="%s">Dog Care</option>', $dogCareId), $createHtml);
         self::assertStringNotContainsString('<script>alert("cat-xss")</script>', $createHtml);
         self::assertStringContainsString(
-            sprintf('<option value="%s">&lt;script&gt;alert(&quot;cat-xss&quot;)&lt;/script&gt; (%s)</option>', $xssCatId, $xssCatId),
+            sprintf('<option value="%s">&lt;script&gt;alert(&quot;cat-xss&quot;)&lt;/script&gt;</option>', $xssCatId),
             $createHtml,
         );
 
@@ -114,11 +114,11 @@ final class EntityReferenceFormIntegrationTest extends TestCase
         $editHtml = (string) $editFormResp->getBody();
 
         self::assertStringContainsString(
-            sprintf('<option value="%s" selected>Dog Breeds (%s)</option>', $dogBreedsId, $dogBreedsId),
+            sprintf('<option value="%s" selected>Dog Breeds</option>', $dogBreedsId),
             $editHtml,
         );
         self::assertStringContainsString(
-            sprintf('<option value="%s">Dog Care (%s)</option>', $dogCareId, $dogCareId),
+            sprintf('<option value="%s">Dog Care</option>', $dogCareId),
             $editHtml,
         );
         self::assertDoesNotMatchRegularExpression('/<select[^>]*name="fields\[category\]"[^>]*>\s*<option value="">/', $editHtml);
@@ -153,8 +153,8 @@ final class EntityReferenceFormIntegrationTest extends TestCase
         self::assertStringContainsString('data-field-name="related_categories"', $createHtml);
         self::assertMatchesRegularExpression('/<select[^>]*id="field_related_categories_0"[^>]*name="fields\[related_categories\]\[\]"/', $createHtml);
         self::assertStringContainsString('<template data-repeater-template>', $createHtml);
-        self::assertStringContainsString(sprintf('Dog Breeds (%s)', $dogBreedsId), $createHtml);
-        self::assertStringContainsString(sprintf('Dog Care (%s)', $dogCareId), $createHtml);
+        self::assertStringContainsString(sprintf('<option value="%s">Dog Breeds</option>', $dogBreedsId), $createHtml);
+        self::assertStringContainsString(sprintf('<option value="%s">Dog Care</option>', $dogCareId), $createHtml);
 
         // 2. Empty optional multi-value submission omits related_categories cleanly
         $emptySubmitResp = $this->post('/admin/content/content/article/create', $cookie, [
@@ -196,8 +196,8 @@ final class EntityReferenceFormIntegrationTest extends TestCase
         $editResp = $this->get("/admin/content/content/article/{$articleId}/edit", $cookie);
         self::assertSame(200, $editResp->getStatusCode());
         $editHtml = (string) $editResp->getBody();
-        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Breeds (%s)</option>', $dogBreedsId, $dogBreedsId), $editHtml);
-        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Care (%s)</option>', $dogCareId, $dogCareId), $editHtml);
+        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Breeds</option>', $dogBreedsId), $editHtml);
+        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Care</option>', $dogCareId), $editHtml);
 
         // 5. Clearing optional multi-value reference on edit removes stored field cleanly
         $clearResp = $this->post("/admin/content/content/article/{$articleId}/edit", $cookie, [
