@@ -22,7 +22,7 @@
             <div class="auth-header">
                 <img class="auth-brand-logo" src="/admin/assets/logo.svg" alt="" width="36" height="36">
                 <h1 id="login-heading" class="auth-title">{{ theme_brand_name }} Admin</h1>
-                <p class="auth-subtitle">Sign in with your administrator account.</p>
+                <p class="auth-subtitle">Sign in to your account.</p>
             </div>
 
             {% if error is not null %}
@@ -41,24 +41,37 @@
                         type="text"
                         value="{{ username }}"
                         autocomplete="username"
+                        autofocus
                         required
                     >
                 </div>
 
                 <div class="form-field">
                     <label class="form-label" for="login-password">Password</label>
-                    <input
-                        class="form-input"
-                        id="login-password"
-                        name="password"
-                        type="password"
-                        autocomplete="current-password"
-                        required
-                    >
+                    <div class="password-field" data-password-field>
+                        <input
+                            class="form-input"
+                            id="login-password"
+                            name="password"
+                            type="password"
+                            autocomplete="current-password"
+                            required
+                            data-password-input
+                        >
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-sm password-toggle-btn"
+                            data-password-toggle
+                            aria-label="Show password"
+                            aria-pressed="false"
+                            aria-controls="login-password"
+                            hidden
+                        >Show</button>
+                    </div>
                 </div>
 
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Sign in</button>
+                <div class="auth-actions">
+                    <button type="submit" class="btn btn-primary btn-block">Sign in</button>
                 </div>
             </form>
         </section>

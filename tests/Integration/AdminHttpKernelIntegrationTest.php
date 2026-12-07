@@ -118,6 +118,13 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $loginHtml = (string) $getResponse->getBody();
         self::assertStringContainsString('action="/admin/login"', $loginHtml);
         self::assertStringContainsString('name="_csrf"', $loginHtml);
+        self::assertStringContainsString('Sign in to your account.', $loginHtml);
+        self::assertStringNotContainsString('administrator account', $loginHtml);
+        self::assertStringContainsString('autofocus', $loginHtml);
+        self::assertStringContainsString('btn btn-primary btn-block', $loginHtml);
+        self::assertStringContainsString('data-password-toggle', $loginHtml);
+        self::assertStringContainsString('autocomplete="username"', $loginHtml);
+        self::assertStringContainsString('autocomplete="current-password"', $loginHtml);
 
         // GET /admin/login with stale cookie clears it
         $staleResponse = $this->httpKernel->handle(
@@ -409,6 +416,14 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('.admin-sidebar:target', $css);
         self::assertStringContainsString('.admin-account-menu', $css);
         self::assertStringContainsString('.admin-confirm-dialog', $css);
+        self::assertStringContainsString('.btn-secondary.markdown-mode-btn.is-active', $css);
+        self::assertStringContainsString('.btn-secondary.markdown-mode-btn.is-active:hover', $css);
+        self::assertStringContainsString('.btn-secondary.markdown-mode-btn.is-active:focus-visible', $css);
+        self::assertStringContainsString('gap: 0.3rem;', $css);
+        self::assertStringContainsString('.card-intro', $css);
+        self::assertStringContainsString('.btn-danger-outline', $css);
+        self::assertStringContainsString('.filter-actions', $css);
+        self::assertStringContainsString('.filter-inline-form .form-input', $css);
         self::assertStringNotContainsString('https://', $css);
         self::assertStringNotContainsString('http://', $css);
         self::assertStringNotContainsString('@import', $css);
@@ -433,6 +448,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('data-confirm-dialog', $js);
         self::assertStringContainsString('showModal', $js);
         self::assertStringContainsString('data-account-menu', $js);
+        self::assertStringContainsString('data-password-toggle', $js);
         self::assertStringNotContainsString('eval(', $js);
 
         // logo.svg

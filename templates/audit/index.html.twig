@@ -100,13 +100,13 @@
                         value="{{ filters.limit }}"
                     >
                 </div>
-            </div>
 
-            <div class="form-actions">
-                <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
-                {% if has_active_filters %}
-                    <a class="btn btn-secondary btn-sm" href="/admin/audit">Reset Filters</a>
-                {% endif %}
+                <div class="filter-actions">
+                    <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
+                    {% if has_active_filters %}
+                        <a class="btn btn-secondary btn-sm" href="/admin/audit">Reset Filters</a>
+                    {% endif %}
+                </div>
             </div>
         </form>
     </section>

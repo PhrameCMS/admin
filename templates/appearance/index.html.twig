@@ -45,7 +45,7 @@
             {% endif %}
         </div>
 
-        <p class="muted-text">
+        <p class="muted-text card-intro">
             Manage the active admin theme and brand title stored in <code>admin.settings</code>.
             Every live save validates against the JSON Schema, creates an immutable configuration snapshot, and records an audit log entry.
         </p>
@@ -66,7 +66,7 @@
             </div>
 
             <div class="form-field">
-                <label class="form-label" for="appearance-brand-name">Brand Name</label>
+                <label class="form-label" for="appearance-brand-name">Brand Name<span class="form-required" aria-hidden="true">*</span></label>
                 <input
                     class="form-input"
                     id="appearance-brand-name"
@@ -91,8 +91,8 @@
             </div>
 
             <div class="form-actions">
-                <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Changes (Dry Run)</button>
                 <button type="submit" class="btn btn-primary">Save Appearance Settings</button>
+                <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Changes (Dry Run)</button>
             </div>
         </form>
     </section>
