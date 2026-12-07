@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
-use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
-use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -23,7 +22,6 @@ use PhrameCms\Entity\Exception\EntityReferencedException;
 use PhrameCms\Entity\Exception\InvalidWorkflowTransitionException;
 use PhrameCms\Entity\Workflow\WorkflowState;
 use PhrameCms\Routing\HttpKernel;
-use PhrameCms\User\Http\BearerAuthMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -44,7 +42,7 @@ final readonly class ContentAdminController
     public function __construct(
         private OperationBus $operationBus,
         private SchemaFormMapper $schemaFormMapper,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private FormViewBuilder $formViewBuilder = new FormViewBuilder(),
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?EntitySchemaRegistryInterface $schemaRegistry = null,
@@ -1243,30 +1241,12 @@ final readonly class ContentAdminController
 
     private function renderForbidden(ServerRequestInterface $request, string $message): ResponseInterface
     {
-        return $this->responder->error(
-            request: $request,
-            status: 403,
-            title: 'Permission Denied',
-            message: $message !== '' ? $message : 'You do not have permission to perform this action.',
-        );
+        return $this->responder->forbidden($request, $message);
     }
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
-        if (!$actorAttr instanceof ActorInterface) {
-            throw new AdminException('Authenticated actor is required to access content administration.');
-        }
-
-        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
-        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
-            ? $correlationAttr
-            : $defaultCorrelationId;
-
-        return new ExecutionContext(
-            actor: $actorAttr,
-            correlationId: $correlationId,
-        );
+        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     private static function routeParam(ServerRequestInterface $request, string $key): string
@@ -1286,23 +1266,7 @@ final readonly class ContentAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        $parsedBody = $request->getParsedBody();
-        if (is_array($parsedBody) && $parsedBody !== []) {
-            return $parsedBody;
-        }
-
-        $contentType = strtolower($request->getHeaderLine('Content-Type'));
-        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            $rawBody = (string) $request->getBody();
-            if ($rawBody !== '') {
-                $decoded = [];
-                parse_str($rawBody, $decoded);
-
-                return $decoded;
-            }
-        }
-
-        return is_array($parsedBody) ? $parsedBody : [];
+        return AdminRequestHelper::extractFormData($request);
     }
 
     /**

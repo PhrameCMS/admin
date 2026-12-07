@@ -785,6 +785,197 @@ body.admin-drawer-open {
     border-color: var(--admin-border);
 }
 
+.badge-neutral {
+    background-color: var(--admin-surface-subtle);
+    color: #334155;
+    border-color: var(--admin-border);
+}
+
+.badge-primary {
+    background-color: var(--admin-info-bg);
+    color: var(--admin-primary);
+    border-color: var(--admin-info-border);
+}
+
+.badge-info {
+    background-color: var(--admin-info-bg);
+    color: var(--admin-info);
+    border-color: var(--admin-info-border);
+}
+
+.badge-warning {
+    background-color: var(--admin-warning-bg);
+    color: var(--admin-warning);
+    border-color: var(--admin-warning-border);
+}
+
+/* Theme-Agnostic UI Component Macros */
+.ui-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.ui-kpi-icon,
+.ui-badge-icon,
+.ui-btn-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+    flex-shrink: 0;
+}
+
+.kpi-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.kpi-hint {
+    margin: 0.25rem 0 0;
+    font-size: 0.8rem;
+}
+
+.ui-alert-list {
+    margin: 0.4rem 0 0;
+    padding-left: 1.25rem;
+}
+
+.ui-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.4rem;
+    padding: 2rem 1.25rem;
+    border: 1px dashed var(--admin-border);
+    border-radius: var(--admin-radius-sm);
+    background-color: var(--admin-surface-subtle);
+}
+
+.ui-empty-state-icon {
+    color: var(--admin-muted);
+    margin-bottom: 0.15rem;
+}
+
+.ui-empty-icon {
+    width: 2rem;
+    height: 2rem;
+}
+
+.ui-empty-state-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--admin-text);
+}
+
+.ui-empty-state-description {
+    max-width: 34rem;
+    font-size: 0.85rem;
+}
+
+.ui-empty-state-action {
+    margin-top: 0.5rem;
+}
+
+.ui-breadcrumb-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.ui-breadcrumb-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.ui-breadcrumb-sep {
+    color: var(--admin-muted);
+}
+
+.ui-action-menu {
+    position: relative;
+    display: inline-block;
+}
+
+.ui-action-menu-trigger {
+    list-style: none;
+}
+
+.ui-action-menu-trigger::-webkit-details-marker {
+    display: none;
+}
+
+.ui-action-menu-chevron,
+.ui-action-menu-external-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+    flex-shrink: 0;
+}
+
+.ui-action-menu[open] .ui-action-menu-chevron {
+    transform: rotate(180deg);
+}
+
+.ui-action-menu-popover {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.3rem);
+    min-width: 170px;
+    padding: 0.35rem;
+    background-color: var(--admin-surface);
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius-sm);
+    box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.ui-action-menu-form {
+    margin: 0;
+}
+
+.ui-action-menu-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    border: 0;
+    border-radius: var(--admin-radius-sm);
+    background-color: transparent;
+    color: var(--admin-text);
+    font-family: inherit;
+    font-size: 0.825rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.ui-action-menu-item:hover {
+    background-color: var(--admin-surface-subtle);
+    text-decoration: none;
+}
+
+.ui-action-menu-item.is-danger {
+    color: var(--admin-danger);
+}
+
+.ui-action-menu-item.is-danger:hover {
+    background-color: var(--admin-danger-bg);
+}
+
 /* Forms & Buttons */
 .form-stack {
     display: flex;

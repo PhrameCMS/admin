@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Tests\Contract;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
@@ -21,12 +22,15 @@ use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\ActorLabelResolver;
+use PhrameCms\Admin\Http\AdminRequestContext;
+use PhrameCms\Admin\Http\AdminRequestHelper;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
+use PhrameCms\Admin\Routing\AdminRoute;
 use PhrameCms\Admin\Theme\AdminSettings;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
@@ -46,7 +50,7 @@ final class ContractBoundaryTest extends TestCase
         $srcRoot = dirname(__DIR__, 2) . '/src';
         $pathsToCheck = [];
 
-        foreach (['Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Exception'] as $subDir) {
+        foreach (['Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Routing', 'Exception'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             self::assertDirectoryExists($dir);
 
@@ -77,6 +81,7 @@ final class ContractBoundaryTest extends TestCase
             TemplateRendererInterface::class,
             ThemeAwareTemplateRendererInterface::class,
             AdminMenuProviderInterface::class,
+            AdminResponderInterface::class,
             AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,
             FieldFormWidgetInterface::class,
@@ -93,7 +98,10 @@ final class ContractBoundaryTest extends TestCase
             FormViewBuilder::class,
             SchemaFormMapper::class,
             ActorLabelResolver::class,
+            AdminRequestContext::class,
+            AdminRequestHelper::class,
             AdminResponder::class,
+            AdminRoute::class,
             AdminSecurityHeadersMiddleware::class,
             AppearanceAdminController::class,
             AssetController::class,

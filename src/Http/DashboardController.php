@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
-use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -14,8 +13,6 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Entity\Workflow\WorkflowState;
-use PhrameCms\Routing\HttpKernel;
-use PhrameCms\User\Http\BearerAuthMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -28,27 +25,14 @@ final readonly class DashboardController
 
     public function __construct(
         private OperationBus $operationBus,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?OperationRegistry $operationRegistry = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
-        if (!$actorAttr instanceof ActorInterface) {
-            throw new AdminException('Authenticated actor is required to render the admin dashboard.');
-        }
-
-        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
-        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
-            ? $correlationAttr
-            : 'admin-dashboard';
-
-        $context = new ExecutionContext(
-            actor: $actorAttr,
-            correlationId: $correlationId,
-        );
+        $context = AdminRequestContext::fromRequest($request, 'admin-dashboard')->toExecutionContext();
 
         $schemaSummary = $this->loadSchemaSummary($context);
         $queueSummary = $this->loadQueueSummary($context, $schemaSummary);

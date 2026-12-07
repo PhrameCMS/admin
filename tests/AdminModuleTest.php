@@ -6,7 +6,9 @@ namespace PhrameCms\Admin\Tests;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
@@ -102,6 +104,9 @@ final class AdminModuleTest extends TestCase
         $kernel->boot();
 
         $container = $kernel->container();
+        $responder = $container->get(AdminResponderInterface::class);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+
         $operationBus = $container->get(OperationBus::class);
         self::assertInstanceOf(OperationBus::class, $operationBus);
 

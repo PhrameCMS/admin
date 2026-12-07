@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use DateTimeInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
@@ -26,7 +27,7 @@ final readonly class AuthController
 
     public function __construct(
         private SessionAuthenticatorInterface $authenticator,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private int $sessionTtlSeconds = SessionManager::DEFAULT_TTL_SECONDS,
         private string $cookieName = SessionCookie::DEFAULT_NAME,
         private string $cookiePath = self::DEFAULT_COOKIE_PATH,

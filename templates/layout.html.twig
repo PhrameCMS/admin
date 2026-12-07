@@ -117,12 +117,37 @@
                         </a>
                     </noscript>
                     <div class="admin-topbar-heading">
-                        {% block breadcrumbs %}{% endblock %}
+                        {% block breadcrumbs %}
+                            {% if breadcrumbs is defined and breadcrumbs is not empty %}
+                                {% import 'macros/ui.html.twig' as ui %}
+                                {{ ui.breadcrumbs(breadcrumbs) }}
+                            {% endif %}
+                        {% endblock %}
                         <h1 class="admin-page-title">{{ page_title }}</h1>
                     </div>
                 </div>
                 <div class="admin-topbar-actions">
-                    <div class="admin-page-actions">{% block page_actions %}{% endblock %}</div>
+                    <div class="admin-page-actions">
+                        {% block page_actions %}
+                            {% if page_actions is defined and page_actions is not empty %}
+                                {% import 'macros/ui.html.twig' as ui %}
+                                {% for action in page_actions %}
+                                    {% set action_href = action.href|default('') %}
+                                    {% set is_safe_href = action_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+                                    {% if is_safe_href %}
+                                        {% set action_variant = action.variant|default('secondary') %}
+                                        {% set safe_variant = action_variant in ['primary', 'secondary', 'danger', 'danger-outline'] ? action_variant : 'secondary' %}
+                                        <a class="btn btn-{{ safe_variant }} btn-sm" href="{{ action_href }}">
+                                            {% if action.icon is defined and action.icon is not null and action.icon != '' %}
+                                                {{ ui.icon(action.icon, 'ui-btn-icon') }}
+                                            {% endif %}
+                                            <span>{{ action.label }}</span>
+                                        </a>
+                                    {% endif %}
+                                {% endfor %}
+                            {% endif %}
+                        {% endblock %}
+                    </div>
                     {% block topbar_actions %}
                         {% if actor is not null %}
                             {% set actor_label = actor.display_name|default(actor.id) %}

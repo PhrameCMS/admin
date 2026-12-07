@@ -7,6 +7,7 @@ namespace PhrameCms\Admin;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
@@ -297,6 +298,7 @@ final readonly class AdminModule implements ModuleInterface
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
+        $builder->alias(AdminResponderInterface::class, AdminResponder::class);
 
         $builder->singleton(
             AssetController::class,
@@ -314,7 +316,7 @@ final readonly class AdminModule implements ModuleInterface
             AuthController::class,
             static fn(ContainerInterface $container): AuthController => new AuthController(
                 authenticator: self::resolveTyped($container, SessionAuthenticatorInterface::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 sessionTtlSeconds: $sessionTtlSeconds,
                 cookieName: SessionCookie::DEFAULT_NAME,
                 cookiePath: AuthController::DEFAULT_COOKIE_PATH,
@@ -342,7 +344,7 @@ final readonly class AdminModule implements ModuleInterface
             DashboardController::class,
             static fn(ContainerInterface $container): DashboardController => new DashboardController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
                 operationRegistry: $container->has(OperationRegistry::class)
                     ? self::resolveTyped($container, OperationRegistry::class)
@@ -362,7 +364,7 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): ContentAdminController => new ContentAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 schemaFormMapper: self::resolveTyped($container, SchemaFormMapper::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
                 schemaRegistry: $container->has(EntitySchemaRegistryInterface::class)
@@ -376,7 +378,7 @@ final readonly class AdminModule implements ModuleInterface
             SchemaAdminController::class,
             static fn(ContainerInterface $container): SchemaAdminController => new SchemaAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 fieldTypeRegistry: self::resolveTyped($container, FieldTypeRegistryInterface::class),
             ),
@@ -386,7 +388,7 @@ final readonly class AdminModule implements ModuleInterface
             ConfigAdminController::class,
             static fn(ContainerInterface $container): ConfigAdminController => new ConfigAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
@@ -396,7 +398,7 @@ final readonly class AdminModule implements ModuleInterface
             AccessAdminController::class,
             static fn(ContainerInterface $container): AccessAdminController => new AccessAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 clock: $container->has(ClockInterface::class)
                     ? self::resolveTyped($container, ClockInterface::class)
                     : new SystemClock(),
@@ -408,7 +410,7 @@ final readonly class AdminModule implements ModuleInterface
             AuditAdminController::class,
             static fn(ContainerInterface $container): AuditAdminController => new AuditAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
@@ -418,7 +420,7 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): AppearanceAdminController => new AppearanceAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 themeRegistry: self::resolveTyped($container, AdminThemeRegistry::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 defaultTheme: $activeTheme,
                 defaultBrandName: $brandName,
@@ -432,7 +434,7 @@ final readonly class AdminModule implements ModuleInterface
             ProposalAdminController::class,
             static fn(ContainerInterface $container): ProposalAdminController => new ProposalAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                responder: self::resolveTyped($container, AdminResponder::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
                 operationRegistry: $container->has(OperationRegistry::class)

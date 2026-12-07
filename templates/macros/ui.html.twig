@@ -1,0 +1,382 @@
+{#
+ # Theme-agnostic PhrameCMS Admin UI component macros.
+ #
+ # Custom admin themes may override `templates/macros/ui.html.twig` in their
+ # template layer to restyle every component without changing page templates.
+ #
+ # Security invariant: ZERO `|raw` filters anywhere in this file. Plain string
+ # arguments are always HTML-escaped by Twig's `autoescape: 'html'`. Callers
+ # composing rich HTML slots should capture them with `{% set slot %}...{% endset %}`
+ # (Twig Markup), which escapes interpolated values automatically while preserving
+ # trusted template markup.
+ #}
+
+{# Curated inline SVG icon set (strict CSP, zero external requests) #}
+{% macro icon(name, class = 'admin-icon') %}
+    {% set icon_class = class is not null and class != '' ? class : 'admin-icon' %}
+    {% if name == 'dashboard' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+        </svg>
+    {% elseif name == 'content' or name == 'file' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+            <polyline points="10 9 9 9 8 9"></polyline>
+        </svg>
+    {% elseif name == 'proposals' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="18" cy="18" r="3"></circle>
+            <circle cx="6" cy="6" r="3"></circle>
+            <path d="M13 6h3a2 2 0 0 1 2 2v7"></path>
+            <line x1="6" y1="9" x2="6" y2="21"></line>
+        </svg>
+    {% elseif name == 'schema' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+        </svg>
+    {% elseif name == 'config' or name == 'settings' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+        </svg>
+    {% elseif name == 'users' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+        </svg>
+    {% elseif name == 'roles' or name == 'shield' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+    {% elseif name == 'agent_tokens' or name == 'key' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+        </svg>
+    {% elseif name == 'audit' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+            <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+            <line x1="9" y1="12" x2="15" y2="12"></line>
+            <line x1="9" y1="16" x2="13" y2="16"></line>
+        </svg>
+    {% elseif name == 'appearance' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="13.5" cy="6.5" r="1.5"></circle>
+            <circle cx="17.5" cy="10.5" r="1.5"></circle>
+            <circle cx="8.5" cy="7.5" r="1.5"></circle>
+            <circle cx="6.5" cy="12.5" r="1.5"></circle>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+        </svg>
+    {% elseif name == 'plus' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+    {% elseif name == 'edit' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+        </svg>
+    {% elseif name == 'trash' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+        </svg>
+    {% elseif name == 'external' or name == 'link' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <line x1="10" y1="14" x2="21" y2="3"></line>
+        </svg>
+    {% elseif name == 'chevron_down' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+    {% elseif name == 'chevron_right' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+    {% elseif name == 'more' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="1"></circle>
+            <circle cx="19" cy="12" r="1"></circle>
+            <circle cx="5" cy="12" r="1"></circle>
+        </svg>
+    {% elseif name == 'check' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+    {% elseif name == 'alert' or name == 'warning' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+    {% elseif name == 'info' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="16" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+    {% elseif name == 'search' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+    {% elseif name == 'clock' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+    {% elseif name == 'folder' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+        </svg>
+    {% elseif name == 'globe' %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+        </svg>
+    {% else %}
+        <svg class="{{ icon_class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <circle cx="12" cy="12" r="9"></circle>
+        </svg>
+    {% endif %}
+{% endmacro %}
+
+{# Semantic surface container with optional header actions #}
+{% macro card(title, body = '', actions = '', id = null, class = '') %}
+    <section class="card{{ class is not null and class != '' ? ' ' ~ class : '' }}"{% if id is not null and id != '' %} aria-labelledby="{{ id }}"{% endif %}>
+        <div class="card-header">
+            <h2{% if id is not null and id != '' %} id="{{ id }}"{% endif %} class="card-title">{{ title }}</h2>
+            {% if actions is not null and actions != '' %}
+                <div class="ui-card-actions">{{ actions }}</div>
+            {% endif %}
+        </div>
+        {% if body is not null and body != '' %}
+            <div class="ui-card-body">{{ body }}</div>
+        {% endif %}
+    </section>
+{% endmacro %}
+
+{# Metric summary card #}
+{% macro kpi(label, value, link_href = null, link_label = null, hint = null, icon = null) %}
+    {% import _self as ui %}
+    <div class="kpi-card">
+        <p class="kpi-label">
+            {% if icon is not null and icon != '' %}
+                {{ ui.icon(icon, 'ui-kpi-icon') }}
+            {% endif %}
+            <span>{{ label }}</span>
+        </p>
+        <p class="kpi-value">{{ value }}</p>
+        {% if hint is not null and hint != '' %}
+            <p class="kpi-hint muted-text">{{ hint }}</p>
+        {% endif %}
+        {% if link_href is not null and link_label is not null and link_label != '' %}
+            {% set is_safe_href = link_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+            {% if is_safe_href %}
+                <p class="kpi-link"><a href="{{ link_href }}">{{ link_label }}</a></p>
+            {% endif %}
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Status / classification pill #}
+{% macro badge(label, variant = 'neutral', icon = null) %}
+    {% import _self as ui %}
+    {% set allowed_variants = ['neutral', 'primary', 'info', 'success', 'warning', 'danger', 'denied', 'draft', 'in_review', 'published', 'archived', 'actor-human', 'actor-agent', 'actor-system'] %}
+    {% set safe_variant = variant in allowed_variants ? variant : 'neutral' %}
+    <span class="badge badge-{{ safe_variant }}">
+        {% if icon is not null and icon != '' %}
+            {{ ui.icon(icon, 'ui-badge-icon') }}
+        {% endif %}
+        <span>{{ label }}</span>
+    </span>
+{% endmacro %}
+
+{# Status or validation alert banner #}
+{% macro alert(message, variant = 'info', title = null, items = []) %}
+    {% set normalized_variant = variant == 'danger' ? 'error' : variant %}
+    {% set safe_variant = normalized_variant in ['info', 'success', 'warning', 'error'] ? normalized_variant : 'info' %}
+    {% set role = safe_variant in ['error', 'warning'] ? 'alert' : 'status' %}
+    <div class="alert alert-{{ safe_variant }}" role="{{ role }}">
+        {% if title is not null and title != '' %}
+            <strong>{{ title }}</strong>
+            {% if message is not null and message != '' %}
+                <span> {{ message }}</span>
+            {% endif %}
+        {% elseif message is not null and message != '' %}
+            {{ message }}
+        {% endif %}
+        {% if items is not empty %}
+            <ul class="ui-alert-list">
+                {% for item in items %}
+                    <li>{{ item }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Empty list / collection placeholder #}
+{% macro empty_state(title, description = null, action_href = null, action_label = null, icon = null) %}
+    {% import _self as ui %}
+    <div class="ui-empty-state">
+        {% if icon is not null and icon != '' %}
+            <div class="ui-empty-state-icon">{{ ui.icon(icon, 'ui-empty-icon') }}</div>
+        {% endif %}
+        <p class="ui-empty-state-title">{{ title }}</p>
+        {% if description is not null and description != '' %}
+            <p class="ui-empty-state-description muted-text">{{ description }}</p>
+        {% endif %}
+        {% if action_href is not null and action_label is not null and action_label != '' %}
+            {% set is_safe_href = action_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+            {% if is_safe_href %}
+                <div class="ui-empty-state-action">
+                    <a class="btn btn-primary btn-sm" href="{{ action_href }}">{{ action_label }}</a>
+                </div>
+            {% endif %}
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Semantic timestamp element with machine-readable datetime attribute #}
+{% macro time(timestamp, label = null) %}
+    {% if timestamp is not null and timestamp != '' %}
+        <time class="ui-time" datetime="{{ timestamp }}" title="{{ timestamp }}">{{ label is not null and label != '' ? label : timestamp }}</time>
+    {% else %}
+        <span class="muted-text">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Hierarchical breadcrumb trail #}
+{% macro breadcrumbs(items) %}
+    {% if items is not empty %}
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+            <ol class="ui-breadcrumb-list">
+                {% for item in items %}
+                    <li class="ui-breadcrumb-item">
+                        {% set item_href = item.href|default(null) %}
+                        {% set is_safe_href = item_href is not null and item_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+                        {% if not loop.last and is_safe_href %}
+                            <a href="{{ item_href }}">{{ item.label }}</a>
+                        {% elseif loop.last %}
+                            <span aria-current="page">{{ item.label }}</span>
+                        {% else %}
+                            <span>{{ item.label }}</span>
+                        {% endif %}
+                        {% if not loop.last %}
+                            <span class="ui-breadcrumb-sep" aria-hidden="true">/</span>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ol>
+        </nav>
+    {% endif %}
+{% endmacro %}
+
+{# Prev / Next pagination bar #}
+{% macro pagination(pager) %}
+    {% set has_prev = pager.has_prev|default(false) %}
+    {% set has_next = pager.has_next|default(false) %}
+    {% set prev_url = pager.prev_url|default(null) %}
+    {% set next_url = pager.next_url|default(null) %}
+    {% set prev_safe = prev_url is not null and prev_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+    {% set next_safe = next_url is not null and next_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+    {% if (has_prev and prev_safe) or (has_next and next_safe) %}
+        <nav class="pagination" aria-label="Pagination">
+            <div>
+                {% if has_prev and prev_safe %}
+                    <a class="btn btn-secondary btn-sm" href="{{ prev_url }}">Previous</a>
+                {% endif %}
+            </div>
+            {% if pager.showing_from is defined and pager.showing_to is defined and pager.total is defined %}
+                <span class="muted-text">Showing {{ pager.showing_from }}–{{ pager.showing_to }} of {{ pager.total }}</span>
+            {% endif %}
+            <div>
+                {% if has_next and next_safe %}
+                    <a class="btn btn-secondary btn-sm" href="{{ next_url }}">Next</a>
+                {% endif %}
+            </div>
+        </nav>
+    {% endif %}
+{% endmacro %}
+
+{# Progressive-enhancement row/page dropdown action menu (zero JS required) #}
+{% macro action_menu(label, items, csrf_token = '') %}
+    {% import _self as ui %}
+    {% if items is not empty %}
+        <details class="ui-action-menu">
+            <summary class="btn btn-secondary btn-sm ui-action-menu-trigger">
+                <span>{{ label }}</span>
+                {{ ui.icon('chevron_down', 'ui-action-menu-chevron') }}
+            </summary>
+            <div class="ui-action-menu-popover">
+                {% for item in items %}
+                    {% set item_variant = item.variant|default('default') %}
+                    {% set item_danger = item_variant == 'danger' %}
+                    {% if item.action is defined and item.action is not null and item.action != '' %}
+                        {% set action_url = item.action %}
+                        {% set action_safe = action_url matches '/\\A\\/(?![\\/\\\\])[^\\x00-\\x1f\\x7f]*\\z/' %}
+                        {% if action_safe %}
+                            <form
+                                class="ui-action-menu-form"
+                                method="post"
+                                action="{{ action_url }}"
+                                {% if item.confirm is defined and item.confirm is not null and item.confirm != '' %}data-confirm="{{ item.confirm }}"{% endif %}
+                            >
+                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                {% if item.fields is defined and item.fields is iterable %}
+                                    {% for field_name, field_value in item.fields %}
+                                        <input type="hidden" name="{{ field_name }}" value="{{ field_value }}">
+                                    {% endfor %}
+                                {% endif %}
+                                <button type="submit" class="ui-action-menu-item{% if item_danger %} is-danger{% endif %}">
+                                    <span>{{ item.label }}</span>
+                                </button>
+                            </form>
+                        {% endif %}
+                    {% elseif item.href is defined and item.href is not null and item.href != '' %}
+                        {% set link_url = item.href %}
+                        {% set link_safe = link_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+                        {% if link_safe %}
+                            <a
+                                class="ui-action-menu-item{% if item_danger %} is-danger{% endif %}"
+                                href="{{ link_url }}"
+                                {% if item.external|default(false) %}target="_blank" rel="noopener noreferrer"{% endif %}
+                            >
+                                <span>{{ item.label }}</span>
+                                {% if item.external|default(false) %}
+                                    {{ ui.icon('external', 'ui-action-menu-external-icon') }}
+                                {% endif %}
+                            </a>
+                        {% endif %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </details>
+    {% endif %}
+{% endmacro %}
