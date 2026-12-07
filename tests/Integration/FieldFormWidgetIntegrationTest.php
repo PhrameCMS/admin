@@ -1186,7 +1186,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                 //    - primary_tag (single): uses template()
                 $builder->singleton(
                     'test.repeater_widgets.tag_widget',
-                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements ContextAwareFieldFormWidgetInterface,
+                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements
+                        ContextAwareFieldFormWidgetInterface,
                         RepeaterItemFieldFormWidgetInterface {
                         public function supports(string $fieldType): bool
                         {
@@ -1250,7 +1251,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                 // 2. RepeaterItemFieldFormWidgetInterface with template() === null: falls back to itemTemplate() on single-value too
                 $builder->singleton(
                     'test.repeater_widgets.item_only_widget',
-                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements ContextAwareFieldFormWidgetInterface,
+                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements
+                        ContextAwareFieldFormWidgetInterface,
                         RepeaterItemFieldFormWidgetInterface {
                         public function supports(string $fieldType): bool
                         {

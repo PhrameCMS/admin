@@ -245,7 +245,7 @@
                     {% endfor %}
                 </datalist>
             {% endif %}
-        {% elseif field.input_type == 'checkbox' %}
+        {% elseif field.input_type == 'checkbox' and not has_item_template %}
             <input type="hidden" name="fields[{{ field.name }}]" value="0">
             <label class="form-checkbox" for="field_{{ field.name }}">
                 <input
