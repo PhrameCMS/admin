@@ -215,7 +215,7 @@
                     <h2 id="approve-proposal-heading" class="card-title">Approve &amp; Apply</h2>
                     <span class="badge badge-success">Live Execution</span>
                 </div>
-                <p class="muted-text">
+                <p class="muted-text card-intro">
                     Approving executes <code>{{ proposal.operation }}</code> live through <code>OperationBus</code> using your human permissions.
                 </p>
                 <form class="form-stack" method="post" action="/admin/proposals/{{ proposal.id|url_encode }}/approve">
@@ -242,7 +242,7 @@
                     <h2 id="reject-proposal-heading" class="card-title">Reject Proposal</h2>
                     <span class="badge badge-danger">No State Change</span>
                 </div>
-                <p class="muted-text">
+                <p class="muted-text card-intro">
                     Rejecting marks this proposal as <code>rejected</code> and preserves your feedback for the proposing agent or editor.
                 </p>
                 <form class="form-stack" method="post" action="/admin/proposals/{{ proposal.id|url_encode }}/reject">

@@ -52,7 +52,7 @@
             <div class="card-header">
                 <h2 id="export-heading" class="card-title">Export Active Config</h2>
             </div>
-            <p class="muted-text">Export active database configuration deterministically to <code>config/sync/</code>.</p>
+            <p class="muted-text card-intro">Export active database configuration deterministically to <code>config/sync/</code>.</p>
             <form class="form-stack" method="post" action="/admin/config/export">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
@@ -77,8 +77,8 @@
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Export (Dry Run)</button>
                     <button type="submit" class="btn btn-primary">Export to Sync</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Export (Dry Run)</button>
                 </div>
             </form>
         </section>
@@ -87,7 +87,7 @@
             <div class="card-header">
                 <h2 id="import-heading" class="card-title">Import from Sync</h2>
             </div>
-            <p class="muted-text">Validate and atomically import configuration from <code>config/sync/</code> after recording a snapshot.</p>
+            <p class="muted-text card-intro">Validate and atomically import configuration from <code>config/sync/</code> after recording a snapshot.</p>
             <form class="form-stack" method="post" action="/admin/config/import">
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
@@ -123,12 +123,12 @@
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Import (Dry Run)</button>
                     <button
                         type="submit"
                         class="btn btn-primary"
                         data-confirm="Import configuration from sync storage into active database?"
                     >Import Live</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Import (Dry Run)</button>
                 </div>
             </form>
         </section>
@@ -226,7 +226,7 @@
                                             <input type="hidden" name="snapshot_id" value="{{ snap.id }}">
                                             <button
                                                 type="submit"
-                                                class="btn btn-danger btn-sm"
+                                                class="btn btn-danger-outline btn-sm"
                                                 data-confirm="Roll back active configuration to snapshot {{ snap.id }}?"
                                             >Rollback</button>
                                         </form>

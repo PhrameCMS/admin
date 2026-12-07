@@ -26,17 +26,19 @@
             </div>
 
             {% if valid %}
-                <p>This is a single-use login link for <strong>{{ username }}</strong>.</p>
+                <p class="card-intro">This is a single-use login link for <strong>{{ username }}</strong>.</p>
                 {% if expires_at is not null %}
-                    <p class="muted">Expires at {{ expires_at }}.</p>
+                    <p class="muted-text card-intro">
+                        Expires <time datetime="{{ expires_at }}">{{ expires_at|date('Y-m-d H:i \\U\\T\\C', 'UTC') }}</time>.
+                    </p>
                 {% endif %}
 
                 <form class="form-stack" method="post" action="{{ submit_path }}">
                     <input type="hidden" name="token" value="{{ token }}">
 
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">Log in as {{ username }}</button>
-                        <a class="btn btn-secondary" href="{{ login_path }}">Back to Sign In</a>
+                    <div class="auth-actions">
+                        <button type="submit" class="btn btn-primary btn-block" autofocus>Log in as {{ username }}</button>
+                        <a class="btn btn-secondary btn-block" href="{{ login_path }}">Back to Sign In</a>
                     </div>
                 </form>
             {% else %}
@@ -44,8 +46,8 @@
                     <div class="alert alert-error" role="alert">{{ error }}</div>
                 {% endif %}
 
-                <div class="form-actions">
-                    <a class="btn btn-primary" href="{{ login_path }}">Back to Sign In</a>
+                <div class="auth-actions">
+                    <a class="btn btn-primary btn-block" href="{{ login_path }}">Back to Sign In</a>
                 </div>
             {% endif %}
         </section>

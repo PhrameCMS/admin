@@ -146,6 +146,9 @@ final class OneTimeLoginIntegrationTest extends TestCase
         self::assertStringContainsString('action="/admin/login/one-time"', $html);
         self::assertStringContainsString('name="token"', $html);
         self::assertStringContainsString($issued->plaintextToken, $html);
+        self::assertStringContainsString('btn btn-primary btn-block', $html);
+        self::assertStringContainsString('autofocus', $html);
+        self::assertStringContainsString('<time datetime="2026-11-25T12:15:00+00:00">2026-11-25 12:15 UTC</time>', $html);
 
         // 2. Second GET (simulating email scanner / link prefetcher) still returns 200
         $get2 = $this->httpKernel->handle(

@@ -301,6 +301,7 @@ pre {
 .badge {
     display: inline-flex;
     align-items: center;
+    gap: 0.3rem;
     padding: 0.15rem 0.5rem;
     border-radius: 999px;
     font-size: 0.75rem;
@@ -535,10 +536,27 @@ pre {
     cursor: not-allowed;
 }
 
+.btn-secondary.markdown-mode-btn.is-active,
 .markdown-mode-btn.is-active {
     background-color: var(--admin-primary);
     border-color: var(--admin-primary);
     color: #ffffff;
+}
+
+.btn-secondary.markdown-mode-btn.is-active:hover,
+.markdown-mode-btn.is-active:hover {
+    background-color: var(--admin-primary-hover);
+    border-color: var(--admin-primary-hover);
+    color: #ffffff;
+}
+
+.btn-secondary.markdown-mode-btn.is-active:focus-visible,
+.markdown-mode-btn.is-active:focus-visible {
+    background-color: var(--admin-primary);
+    border-color: var(--admin-primary);
+    color: #ffffff;
+    outline: 2px solid var(--admin-primary);
+    outline-offset: 2px;
 }
 
 .markdown-textarea {
@@ -619,6 +637,11 @@ pre {
     text-decoration: none;
 }
 
+.btn:focus-visible {
+    outline: 2px solid var(--admin-primary);
+    outline-offset: 2px;
+}
+
 .btn-primary {
     background-color: var(--admin-primary);
     color: #ffffff;
@@ -643,9 +666,30 @@ pre {
     color: #ffffff;
 }
 
+.btn-danger-outline {
+    background-color: transparent;
+    color: var(--admin-danger);
+    border-color: var(--admin-danger-border);
+}
+
+.btn-danger-outline:hover {
+    background-color: var(--admin-danger-bg);
+    border-color: var(--admin-danger);
+    color: var(--admin-danger);
+}
+
+.btn-danger-outline:focus-visible {
+    outline: 2px solid var(--admin-danger);
+    outline-offset: 2px;
+}
+
 .btn-sm {
     padding: 0.35rem 0.65rem;
     font-size: 0.8rem;
+}
+
+.btn-block {
+    width: 100%;
 }
 
 /* Alerts & Diff Styling */
@@ -742,6 +786,36 @@ pre {
 .muted-text {
     color: var(--admin-muted);
     margin: 0;
+}
+
+.card-intro,
+.card > .muted-text:not(:last-child) {
+    margin-bottom: 1rem;
+}
+
+.password-field {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5rem;
+}
+
+.password-field .form-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.password-toggle-btn {
+    flex-shrink: 0;
+}
+
+.password-toggle-btn[hidden] {
+    display: none;
+}
+
+.auth-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
 }
 
 /* Content CRUD, Filters, Pagination & Revision Timeline */
@@ -999,6 +1073,17 @@ pre {
     flex-wrap: wrap;
 }
 
+.filter-inline-form .form-input,
+.filter-inline-form .form-select {
+    width: auto;
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.filter-inline-form .btn {
+    flex-shrink: 0;
+}
+
 /* Access Control, AI Agent Tokens & Audit Log */
 .checkbox-grid {
     display: grid;
@@ -1074,10 +1159,27 @@ pre {
 }
 
 .filter-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.85rem;
-    align-items: end;
+    align-items: flex-end;
+}
+
+.filter-grid > .form-field {
+    flex: 1 1 150px;
+    min-width: 0;
+}
+
+.filter-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+}
+
+.filter-actions .btn {
+    min-height: 2.45rem;
 }
 
 .content-filter-form {

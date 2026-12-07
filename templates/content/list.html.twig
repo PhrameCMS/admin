@@ -119,15 +119,15 @@
                             {% endif %}
                         </div>
                     {% endfor %}
-                </div>
 
-                <div class="form-actions">
-                    {% if has_filter_controls %}
-                        <button type="submit" class="btn btn-primary btn-sm">Filter</button>
-                    {% endif %}
-                    {% if has_active_filters %}
-                        <a class="btn btn-secondary btn-sm" href="{{ clear_filters_url }}">Clear filters</a>
-                    {% endif %}
+                    <div class="filter-actions">
+                        {% if has_filter_controls %}
+                            <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                        {% endif %}
+                        {% if has_active_filters %}
+                            <a class="btn btn-secondary btn-sm" href="{{ clear_filters_url }}">Clear filters</a>
+                        {% endif %}
+                    </div>
                 </div>
             </form>
         {% endif %}
