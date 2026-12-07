@@ -41,6 +41,7 @@ use PhrameCms\Admin\Theme\AdminSettings;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Admin\View\AdminPresenter;
 use PhrameCms\Core\Exception\CoreException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -56,7 +57,7 @@ final class ContractBoundaryTest extends TestCase
         $srcRoot = dirname(__DIR__, 2) . '/src';
         $pathsToCheck = [];
 
-        foreach (['Asset', 'Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Routing', 'Exception'] as $subDir) {
+        foreach (['Asset', 'Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Routing', 'Exception', 'View'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             self::assertDirectoryExists($dir);
 
@@ -118,6 +119,7 @@ final class ContractBoundaryTest extends TestCase
             AssetController::class,
             ProposalAdminController::class,
             SafeUrlValidator::class,
+            AdminPresenter::class,
             AdminException::class,
             AdminTemplateException::class,
         ];

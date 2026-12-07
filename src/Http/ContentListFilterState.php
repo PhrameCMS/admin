@@ -46,7 +46,7 @@ final readonly class ContentListFilterState
     }
 
     /**
-     * Builds a content list URL preserving active keyword, field filters, state, limit, and optional offset/extra params.
+     * Builds a content list URL preserving active keyword, field filters, state, sort, limit, and optional offset/extra params.
      *
      * @param array<string, string|int> $extraParams
      */
@@ -56,6 +56,8 @@ final readonly class ContentListFilterState
         int $limit,
         ?int $offset = null,
         array $extraParams = [],
+        ?string $sort = null,
+        ?string $dir = null,
     ): string {
         /** @var array<string, mixed> $params */
         $params = [];
@@ -70,6 +72,13 @@ final readonly class ContentListFilterState
 
         if ($this->activeQueryFilters !== []) {
             $params['filter'] = $this->activeQueryFilters;
+        }
+
+        if ($sort !== null && $sort !== '' && $dir !== null && $dir !== '') {
+            if (!($sort === 'updated' && $dir === 'desc')) {
+                $params['sort'] = $sort;
+                $params['dir'] = $dir;
+            }
         }
 
         $params['limit'] = $limit;

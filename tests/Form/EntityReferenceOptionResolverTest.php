@@ -105,14 +105,39 @@ final class EntityReferenceOptionResolverTest extends TestCase
         self::assertSame(EntityReferenceOptions::MODE_SELECT, $primary->mode);
         self::assertNull($primary->helpText);
         self::assertSame([
-            ['value' => 'ent_1', 'label' => 'dog breeds (ent_1)'],
-            ['value' => 'ent_2', 'label' => 'Dog Care (ent_2)'],
+            ['value' => 'ent_1', 'label' => 'dog breeds'],
+            ['value' => 'ent_2', 'label' => 'Dog Care'],
             ['value' => 'ent_3', 'label' => 'ent_3'],
             ['value' => 'ent_6', 'label' => 'ent_6'],
-            ['value' => 'ent_4', 'label' => 'Fallback Name (ent_4)'],
-            ['value' => 'ent_5', 'label' => 'slug-fallback (ent_5)'],
+            ['value' => 'ent_4', 'label' => 'Fallback Name'],
+            ['value' => 'ent_5', 'label' => 'slug-fallback'],
         ], $primary->options);
         self::assertSame($primary, $resolved['secondary_cats']);
+    }
+
+    public function testDisambiguatesDuplicateEntityReferenceLabelsWithEntityIds(): void
+    {
+        $listOp = $this->createStubOperation('entity.list', static fn(array $input): OperationResult => new OperationResult(data: [
+            'items' => [
+                ['id' => 'ent_a', 'displayLabel' => 'Dog Breeds', 'fields' => []],
+                ['id' => 'ent_b', 'displayLabel' => 'dog breeds', 'fields' => []],
+                ['id' => 'ent_c', 'displayLabel' => 'Unique Category', 'fields' => []],
+            ],
+            'total' => 3,
+            'limit' => $input['limit'],
+            'offset' => 0,
+        ]));
+
+        $resolver = new EntityReferenceOptionResolver($this->createBus([$listOp]), maxInlineOptions: 10);
+        $descriptor = new FormFieldDescriptor('category', 'Category', 'entity_reference', 'text', targetEntityType: 'taxonomy', targetBundles: ['category']);
+        $resolved = $resolver->resolveForDescriptors([$descriptor], $this->context())['category'];
+
+        self::assertSame(EntityReferenceOptions::MODE_SELECT, $resolved->mode);
+        self::assertSame([
+            ['value' => 'ent_a', 'label' => 'Dog Breeds (ent_a)'],
+            ['value' => 'ent_b', 'label' => 'dog breeds (ent_b)'],
+            ['value' => 'ent_c', 'label' => 'Unique Category'],
+        ], $resolved->options);
     }
 
     public function testDiscoversBundlesViaEntitySchemaWhenTargetBundlesOmittedAndHandlesErrors(): void
@@ -160,8 +185,8 @@ final class EntityReferenceOptionResolverTest extends TestCase
         self::assertSame(['category', 'tag'], $listCalls);
         self::assertSame(EntityReferenceOptions::MODE_SELECT, $ok->mode);
         self::assertSame([
-            ['value' => 'ent_category', 'label' => 'Category One (ent_category)'],
-            ['value' => 'ent_tag', 'label' => 'Tag One (ent_tag)'],
+            ['value' => 'ent_category', 'label' => 'Category One'],
+            ['value' => 'ent_tag', 'label' => 'Tag One'],
         ], $ok->options);
 
         // 2. Empty bundle list -> text fallback with target help text

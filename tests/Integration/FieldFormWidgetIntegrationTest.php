@@ -377,7 +377,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
         self::assertStringContainsString('data-target-bundles="image"', $createHtml);
         self::assertStringContainsString('name="fields[hero_image]"', $createHtml);
         self::assertMatchesRegularExpression('/<select[^>]*name="fields\[category\]"/', $createHtml);
-        self::assertStringContainsString('Engineering (' . $catId . ')', $createHtml);
+        self::assertStringContainsString(sprintf('<option value="%s">Engineering</option>', $catId), $createHtml);
 
         // 2. POST invalid media ID triggers custom context-aware widget validation (422)
         $invalidResp = $this->post($httpKernel, '/admin/content/content/article/create', $cookie, [
