@@ -41,6 +41,14 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
         ));
 
         $routes->add(new Route(
+            name: 'admin.assets.ext',
+            methods: ['GET'],
+            path: '/admin/assets/ext/{namespace}/{file}',
+            handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AssetController::class)->serveExtension($request),
+            meta: ['public' => true],
+        ));
+
+        $routes->add(new Route(
             name: 'admin.login.form',
             methods: ['GET'],
             path: '/admin/login',

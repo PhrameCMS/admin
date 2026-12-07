@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Form;
 
 use JsonException;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Contract\RepeaterItemFieldFormWidgetInterface;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Entity\Exception\EntityException;
 
@@ -69,6 +70,7 @@ final readonly class FormViewBuilder
      *     field_type: string,
      *     input_type: string,
      *     widget_template: ?string,
+     *     widget_item_template: ?string,
      *     has_custom_widget: bool,
      *     schema_type: ?string,
      *     target_entity_type: ?string,
@@ -151,11 +153,20 @@ final readonly class FormViewBuilder
                 );
             }
 
+            $widgetItemTemplate = null;
+            if ($widget instanceof RepeaterItemFieldFormWidgetInterface) {
+                $candidateItemTemplate = $widget->itemTemplate();
+                if ($candidateItemTemplate !== null && trim($candidateItemTemplate) !== '') {
+                    $widgetItemTemplate = trim($candidateItemTemplate);
+                }
+            }
+
             $slugSourceId = null;
             if (
                 $descriptor->fieldType === 'slug'
                 && !$descriptor->multiple
                 && $descriptor->widgetTemplate === null
+                && $widgetItemTemplate === null
                 && $slugSourceField !== null
                 && ($autoSlug || $singleValue === '')
             ) {
@@ -168,6 +179,7 @@ final readonly class FormViewBuilder
                 'field_type' => $descriptor->fieldType,
                 'input_type' => $descriptor->inputType,
                 'widget_template' => $descriptor->widgetTemplate,
+                'widget_item_template' => $widgetItemTemplate,
                 'has_custom_widget' => $widget !== null,
                 'schema_type' => $descriptor->schemaType,
                 'target_entity_type' => $descriptor->targetEntityType,

@@ -29,7 +29,8 @@
 {% import _self as form_macros %}
 {% for field in fields %}
     <div class="form-field" data-field-name="{{ field.name }}" data-field-type="{{ field.field_type }}">
-        {% if field.widget_template is not null %}
+        {% set has_item_template = field.widget_item_template is defined and field.widget_item_template is not null %}
+        {% if field.widget_template is not null and not (field.multiple and has_item_template) %}
             {% include field.widget_template with { field: field } only %}
         {% elseif field.multiple %}
             <label class="form-label" for="field_{{ field.name }}_0">
@@ -41,7 +42,17 @@
                     {% for item_value in field.values %}
                         {% set item_aria_label = field.label ~ ' item ' ~ loop.index %}
                         <div class="repeater-row" data-repeater-row>
-                            {% if field.enum_options is not empty %}
+                            {% if has_item_template %}
+                                {% include field.widget_item_template with {
+                                    field: field,
+                                    item_value: item_value,
+                                    input_name: 'fields[' ~ field.name ~ '][]',
+                                    input_id: loop.first ? 'field_' ~ field.name ~ '_0' : null,
+                                    aria_label: loop.first ? null : item_aria_label,
+                                    is_template: false,
+                                    index: loop.index0,
+                                } only %}
+                            {% elseif field.enum_options is not empty %}
                                 <select
                                     class="form-select"
                                     {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
@@ -133,7 +144,17 @@
                 </div>
                 <template data-repeater-template>
                     <div class="repeater-row" data-repeater-row>
-                        {% if field.enum_options is not empty %}
+                        {% if has_item_template %}
+                            {% include field.widget_item_template with {
+                                field: field,
+                                item_value: '',
+                                input_name: 'fields[' ~ field.name ~ '][]',
+                                input_id: null,
+                                aria_label: field.label ~ ' item',
+                                is_template: true,
+                                index: null,
+                            } only %}
+                        {% elseif field.enum_options is not empty %}
                             <select class="form-select" name="fields[{{ field.name }}][]" aria-label="{{ field.label }} item">
                                 <option value="">— Select —</option>
                                 {% for option in field.enum_options %}
@@ -245,7 +266,17 @@
                 {% if field.required %}<span class="form-required" aria-hidden="true">*</span>{% endif %}
             </label>
 
-            {% if field.enum_options is not empty %}
+            {% if has_item_template %}
+                {% include field.widget_item_template with {
+                    field: field,
+                    item_value: field.value,
+                    input_name: 'fields[' ~ field.name ~ ']',
+                    input_id: 'field_' ~ field.name,
+                    aria_label: null,
+                    is_template: false,
+                    index: null,
+                } only %}
+            {% elseif field.enum_options is not empty %}
                 <select
                     class="form-select"
                     id="field_{{ field.name }}"
@@ -394,7 +425,7 @@
             <div class="form-help">6-digit hex color (e.g. <code>#2563eb</code>).</div>
         {% elseif field.text_format is defined and field.text_format == 'markdown' %}
             <div class="form-help">Markdown formatting supported.</div>
-        {% elseif field.widget_template is null and (field.field_type == 'json' or field.input_type == 'json') %}
+        {% elseif field.widget_template is null and not has_item_template and (field.field_type == 'json' or field.input_type == 'json') %}
             <div class="form-help">Valid JSON object or array.</div>
         {% elseif field.field_type == 'datetime' %}
             <div class="form-help">UTC date and time.</div>

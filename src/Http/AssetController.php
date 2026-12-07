@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Routing\HttpKernel;
@@ -67,6 +68,7 @@ final readonly class AssetController
         array $themes = [],
         ?string $overrideDirectory = null,
         private ?AdminSettingsResolver $settingsResolver = null,
+        private ?AdminAssetRegistry $assetRegistry = null,
     ) {
         $resolved = [];
         $baseAssetsDirectory = $assetsDirectory ?? dirname(__DIR__, 2) . '/assets';
@@ -130,6 +132,41 @@ final readonly class AssetController
         $entry = $assets[$requestedFile];
         $resolvedPath = $this->resolveAllowlistedPath($entry['path'], $entry['baseDir']);
 
+        if ($resolvedPath === null) {
+            return $this->notFound();
+        }
+
+        return $this->serveFile($resolvedPath, $entry['contentType']);
+    }
+
+    /**
+     * Serves an extension asset allowlisted by an {@see \PhrameCms\Admin\Contract\AdminAssetProviderInterface}
+     * at `/admin/assets/ext/{namespace}/{file}` with strict traversal and symlink-escape protection.
+     */
+    public function serveExtension(ServerRequestInterface $request): ResponseInterface
+    {
+        if ($this->assetRegistry === null) {
+            return $this->notFound();
+        }
+
+        $params = $request->getAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE);
+        $namespace = is_array($params) && is_string($params['namespace'] ?? null)
+            ? $params['namespace']
+            : '';
+        $requestedFile = is_array($params) && is_string($params['file'] ?? null)
+            ? $params['file']
+            : '';
+
+        if (!AdminAssetRegistry::isValidNamespaceSyntax($namespace) || !self::isValidAssetKey($requestedFile)) {
+            return $this->notFound();
+        }
+
+        $entry = $this->assetRegistry->resolveAsset($namespace, $requestedFile);
+        if ($entry === null) {
+            return $this->notFound();
+        }
+
+        $resolvedPath = self::resolveExtensionAssetPath($entry['path']);
         if ($resolvedPath === null) {
             return $this->notFound();
         }
@@ -228,6 +265,35 @@ final readonly class AssetController
 
         $resolvedPath = realpath($path);
         if ($resolvedPath === false || !is_file($resolvedPath)) {
+            return null;
+        }
+
+        return $resolvedPath;
+    }
+
+    /**
+     * Resolves an extension asset path while rejecting `..` segments and symlinks
+     * that escape the file's declared parent directory.
+     */
+    private static function resolveExtensionAssetPath(string $declaredPath): ?string
+    {
+        if (
+            trim($declaredPath) === ''
+            || preg_match('/[\x00-\x1F\x7F]/', $declaredPath) === 1
+            || preg_match('#(?:^|[\\/])\.\.(?:[\\/]|$)#', $declaredPath) === 1
+        ) {
+            return null;
+        }
+
+        $declaredDir = realpath(dirname($declaredPath));
+        $resolvedPath = realpath($declaredPath);
+
+        if (
+            $declaredDir === false
+            || $resolvedPath === false
+            || !is_file($resolvedPath)
+            || !str_starts_with($resolvedPath, $declaredDir . DIRECTORY_SEPARATOR)
+        ) {
             return null;
         }
 
