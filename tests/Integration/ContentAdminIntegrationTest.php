@@ -1866,30 +1866,6 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertLessThan($unchangedDetailsPos, $changedPos);
 
         // 6. Graceful handling when entity.references is denied by RBAC
-        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
-        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
-        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
-        self::assertInstanceOf(UserRepositoryInterface::class, $users);
-
-        $now = new DateTimeImmutable('2026-11-24T12:00:00Z', new DateTimeZone('UTC'));
-        $roles->save(new Role(
-            id: 'role_no_refs',
-            name: 'no_refs',
-            label: 'No References',
-            permissions: ['schema.read', 'entity.content.author.read', 'entity.content.author.update'],
-        ));
-        $users->save(new User(
-            id: 'user_no_refs',
-            username: 'no_refs_editor',
-            email: 'norefs@example.test',
-            active: true,
-            roleIds: ['role_no_refs'],
-            createdAt: $now,
-            updatedAt: $now,
-            passwordHash: password_hash('norefs-password', PASSWORD_ARGON2ID),
-        ));
-
-        // Verify edit page renders cleanly even when entity.references denies via custom PolicyEnforcer
         $spyRegistry = new \PhrameCms\Core\Operation\OperationRegistry();
         $spyRegistry->register(new class implements \PhrameCms\Core\Contract\OperationInterface {
             public function metadata(): \PhrameCms\Core\Operation\OperationMetadata

@@ -1116,7 +1116,8 @@ body.admin-drawer-open {
     margin-bottom: 0.5rem;
 }
 
-.repeater-row .markdown-editor {
+.repeater-row .markdown-editor,
+.repeater-row .json-editor {
     flex: 1;
     min-width: 0;
 }
@@ -1198,6 +1199,7 @@ body.admin-drawer-open {
 }
 
 .markdown-toolbar-group,
+.markdown-toolbar-right,
 .markdown-mode-tabs {
     display: flex;
     align-items: center;

@@ -63,6 +63,7 @@
                 var fragment = template.content.cloneNode(true);
                 var addedRow = fragment.querySelector('[data-repeater-row]');
                 revealMarkdownToolbars(fragment);
+                revealJsonToolbars(fragment);
                 revealColorControls(fragment);
                 list.appendChild(fragment);
                 if (addedRow && typeof window.CustomEvent === 'function') {
@@ -77,8 +78,15 @@
             var removeButton = event.target.closest('[data-repeater-remove]');
             if (removeButton) {
                 var row = removeButton.closest('[data-repeater-row]');
+                var removeContainer = removeButton.closest('[data-repeater]');
                 if (row && row.parentNode) {
                     row.parentNode.removeChild(row);
+                    if (removeContainer && typeof window.CustomEvent === 'function') {
+                        removeContainer.dispatchEvent(new window.CustomEvent('phrame:repeater-row-removed', {
+                            bubbles: true,
+                            detail: { container: removeContainer }
+                        }));
+                    }
                 }
             }
         });
@@ -888,11 +896,15 @@
         }
     }
 
-    function initJsonEditors() {
-        var toolbars = document.querySelectorAll('[data-json-toolbar]');
+    function revealJsonToolbars(root) {
+        var toolbars = root.querySelectorAll('[data-json-toolbar]');
         for (var i = 0; i < toolbars.length; i += 1) {
             toolbars[i].hidden = false;
         }
+    }
+
+    function initJsonEditors() {
+        revealJsonToolbars(document);
 
         var editors = document.querySelectorAll('[data-json-editor]');
         for (var j = 0; j < editors.length; j += 1) {
@@ -973,16 +985,7 @@
         document.addEventListener('input', markDirty);
         document.addEventListener('change', markDirty);
         document.addEventListener('phrame:repeater-row-added', markDirty);
-
-        document.addEventListener('click', function (event) {
-            var removeBtn = event.target.closest('[data-repeater-remove]');
-            if (removeBtn) {
-                var form = findGuardedForm(removeBtn);
-                if (form) {
-                    dirtyForms.add(form);
-                }
-            }
-        });
+        document.addEventListener('phrame:repeater-row-removed', markDirty);
 
         document.addEventListener('submit', function (event) {
             var form = event.target;
@@ -1009,7 +1012,6 @@
             }
 
             event.preventDefault();
-            dirtyForms.delete(form);
 
             var primarySubmit = form.id
                 ? document.querySelector('button[type="submit"][form="' + form.id + '"][data-primary-save]')
@@ -1022,6 +1024,7 @@
                     form.requestSubmit();
                 }
             } else {
+                dirtyForms.delete(form);
                 form.submit();
             }
         });
