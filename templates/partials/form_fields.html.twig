@@ -9,9 +9,12 @@
                 <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="code" aria-label="Code" title="Code">Code</button>
                 <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="list" aria-label="List" title="List">List</button>
             </div>
-            <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
-                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
+            <div class="markdown-toolbar-right">
+                <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
+                    <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
+                    <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm markdown-expand-btn" aria-pressed="false" data-md-expand title="Toggle expanded focus mode">Expand</button>
             </div>
         </div>
         <textarea
@@ -76,9 +79,23 @@
                                 </select>
                             {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
                                 {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', item_value, 4, loop.first ? 'field_' ~ field.name ~ '_0' : null, false, loop.first ? null : item_aria_label) }}
-                            {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
+                            {% elseif field.input_type == 'json' %}
+                                <div class="json-editor" data-json-editor>
+                                    <div class="json-toolbar" data-json-toolbar hidden>
+                                        <span class="json-status muted-text" data-json-status aria-live="polite"></span>
+                                        <button type="button" class="btn btn-secondary btn-sm" data-json-format>Format JSON</button>
+                                    </div>
+                                    <textarea
+                                        class="form-textarea form-textarea-mono"
+                                        {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
+                                        name="fields[{{ field.name }}][]"
+                                        rows="3"
+                                        data-json-input
+                                    >{{ item_value }}</textarea>
+                                </div>
+                            {% elseif field.input_type == 'textarea' %}
                                 <textarea
-                                    class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
+                                    class="form-textarea"
                                     {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     name="fields[{{ field.name }}][]"
                                     rows="3"
@@ -170,9 +187,23 @@
                             </select>
                         {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
                             {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', '', 4, null, false, field.label ~ ' item') }}
-                        {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
+                        {% elseif field.input_type == 'json' %}
+                            <div class="json-editor" data-json-editor>
+                                <div class="json-toolbar" data-json-toolbar hidden>
+                                    <span class="json-status muted-text" data-json-status aria-live="polite"></span>
+                                    <button type="button" class="btn btn-secondary btn-sm" data-json-format>Format JSON</button>
+                                </div>
+                                <textarea
+                                    class="form-textarea form-textarea-mono"
+                                    name="fields[{{ field.name }}][]"
+                                    aria-label="{{ field.label }} item"
+                                    rows="3"
+                                    data-json-input
+                                ></textarea>
+                            </div>
+                        {% elseif field.input_type == 'textarea' %}
                             <textarea
-                                class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
+                                class="form-textarea"
                                 name="fields[{{ field.name }}][]"
                                 aria-label="{{ field.label }} item"
                                 rows="3"
@@ -303,7 +334,7 @@
                     {% endfor %}
                 </select>
             {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 8, 'field_' ~ field.name, field.required) }}
+                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 16, 'field_' ~ field.name, field.required) }}
             {% elseif field.input_type == 'textarea' %}
                 <textarea
                     class="form-textarea"
@@ -313,14 +344,21 @@
                     {% if field.required %}required{% endif %}
                 >{{ field.value }}</textarea>
             {% elseif field.input_type == 'json' %}
-                <textarea
-                    class="form-textarea form-textarea-mono"
-                    id="field_{{ field.name }}"
-                    name="fields[{{ field.name }}]"
-                    rows="5"
-                    placeholder='{"key": "value"}'
-                    {% if field.required %}required{% endif %}
-                >{{ field.value }}</textarea>
+                <div class="json-editor" data-json-editor>
+                    <div class="json-toolbar" data-json-toolbar hidden>
+                        <span class="json-status muted-text" data-json-status aria-live="polite"></span>
+                        <button type="button" class="btn btn-secondary btn-sm" data-json-format>Format JSON</button>
+                    </div>
+                    <textarea
+                        class="form-textarea form-textarea-mono"
+                        id="field_{{ field.name }}"
+                        name="fields[{{ field.name }}]"
+                        rows="6"
+                        placeholder='{"key": "value"}'
+                        data-json-input
+                        {% if field.required %}required{% endif %}
+                    >{{ field.value }}</textarea>
+                </div>
             {% elseif field.field_type == 'color' and not (field.has_custom_widget is defined and field.has_custom_widget) %}
                 {% set color_picker_value = field.value matches '/\\A#[0-9a-fA-F]{6}\\z/' ? field.value|lower : '#000000' %}
                 {% if field.required %}
