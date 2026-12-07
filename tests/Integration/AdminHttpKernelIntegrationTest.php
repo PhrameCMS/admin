@@ -400,6 +400,15 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $css = (string) $cssResponse->getBody();
         self::assertStringContainsString(':root', $css);
         self::assertStringContainsString('--admin-primary', $css);
+        self::assertStringContainsString('--admin-rail-width: 64px;', $css);
+        self::assertStringContainsString('position: sticky;', $css);
+        self::assertStringContainsString('z-index: 30;', $css);
+        self::assertStringContainsString('@media (max-width: 960px)', $css);
+        self::assertStringContainsString('.admin-shell.is-rail-collapsed', $css);
+        self::assertStringContainsString('.admin-shell.is-drawer-open .admin-sidebar', $css);
+        self::assertStringContainsString('.admin-sidebar:target', $css);
+        self::assertStringContainsString('.admin-account-menu', $css);
+        self::assertStringContainsString('.admin-confirm-dialog', $css);
         self::assertStringNotContainsString('https://', $css);
         self::assertStringNotContainsString('http://', $css);
         self::assertStringNotContainsString('@import', $css);
@@ -418,6 +427,12 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('data-copy-target', $js);
         self::assertStringContainsString('data-repeater-add', $js);
         self::assertStringContainsString('data-confirm', $js);
+        self::assertStringContainsString('phrame_admin_rail_collapsed', $js);
+        self::assertStringContainsString('data-sidebar-rail-toggle', $js);
+        self::assertStringContainsString('data-sidebar-drawer-toggle', $js);
+        self::assertStringContainsString('data-confirm-dialog', $js);
+        self::assertStringContainsString('showModal', $js);
+        self::assertStringContainsString('data-account-menu', $js);
         self::assertStringNotContainsString('eval(', $js);
 
         // logo.svg
@@ -1112,6 +1127,114 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         } catch (AuthorizationException) {
             // Expected — recorded by OperationBus
         }
+    }
+
+    public function testGinShellDrawerControlsTopbarBlocksAccountMenuAndConfirmDialog(): void
+    {
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+        $session = $authenticator->loginWithPassword('admin', 'super-secret-password');
+
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSecurityHeadersPresent($response);
+        $html = (string) $response->getBody();
+
+        // Collapsible desktop rail & mobile/tablet drawer controls + no-JS fallback
+        self::assertStringContainsString('class="admin-shell" data-admin-shell', $html);
+        self::assertStringContainsString('id="admin-sidebar" class="admin-sidebar"', $html);
+        self::assertStringContainsString('data-sidebar-drawer-backdrop', $html);
+        self::assertStringContainsString('data-sidebar-drawer-toggle', $html);
+        self::assertStringContainsString('aria-controls="admin-sidebar"', $html);
+        self::assertStringContainsString('aria-expanded="false"', $html);
+        self::assertStringContainsString('data-sidebar-drawer-close', $html);
+        self::assertStringContainsString('<noscript>', $html);
+        self::assertStringContainsString('href="#admin-sidebar"', $html);
+        self::assertStringContainsString('href="#admin-main"', $html);
+        self::assertStringContainsString('data-sidebar-rail-toggle', $html);
+        self::assertStringContainsString('aria-expanded="true"', $html);
+
+        // Curated inline SVG icons + tooltips (no external URLs / no http://)
+        self::assertStringContainsString('class="admin-nav-icon"', $html);
+        self::assertStringContainsString('data-tooltip="Dashboard"', $html);
+        self::assertStringContainsString('data-tooltip="Content"', $html);
+        self::assertStringNotContainsString('http://', $html);
+        self::assertStringNotContainsString('https://', $html);
+
+        // Account menu replaces raw "Human" actor-type badge in topbar
+        self::assertStringContainsString('<details class="admin-account-menu" data-account-menu>', $html);
+        self::assertStringContainsString('class="admin-account-trigger"', $html);
+        self::assertStringContainsString('<span title="user_admin">admin</span>', $html);
+        self::assertStringContainsString('action="/admin/logout"', $html);
+        if (preg_match('/<header class="admin-topbar">[\s\S]*?<\/header>/', $html, $topbarMatch) !== 1) {
+            self::fail('Expected <header class="admin-topbar"> in rendered dashboard.');
+        }
+        self::assertStringNotContainsString('badge-actor-human', $topbarMatch[0]);
+        self::assertStringNotContainsString('>Human<', $topbarMatch[0]);
+
+        // Native <dialog> confirmation modal markup
+        self::assertStringContainsString('<dialog', $html);
+        self::assertStringContainsString('id="admin-confirm-dialog"', $html);
+        self::assertStringContainsString('data-confirm-dialog', $html);
+        self::assertStringContainsString('aria-labelledby="admin-confirm-title"', $html);
+        self::assertStringContainsString('aria-describedby="admin-confirm-message"', $html);
+        self::assertStringContainsString('data-confirm-accept', $html);
+        self::assertStringContainsString('data-confirm-cancel', $html);
+
+        // Verify topbar breadcrumbs, page_actions, and account_menu_items slots render inside sticky topbar
+        $tempDir = sys_get_temp_dir() . '/phrame_admin_shell_blocks_' . bin2hex(random_bytes(8));
+        mkdir($tempDir, 0o777, true);
+        try {
+            file_put_contents(
+                $tempDir . '/child_page.html.twig',
+                <<<'TWIG'
+                {% extends 'layout.html.twig' %}
+                {% block breadcrumbs %}<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/admin/content">Content</a> / <span>Article</span></nav>{% endblock %}
+                {% block page_actions %}<button type="submit" class="btn btn-primary btn-sm">Save Changes</button>{% endblock %}
+                {% block account_menu_items %}<a class="admin-account-menu-item" href="/admin/account" role="menuitem">Account</a>{% endblock %}
+                {% block content %}<p>Body content</p>{% endblock %}
+                TWIG,
+            );
+
+            $renderer = new \PhrameCms\Admin\Bridge\TwigTemplateRenderer([
+                $tempDir,
+                dirname(__DIR__, 2) . '/templates',
+            ]);
+            $childHtml = $renderer->render('child_page.html.twig', [
+                'page_title' => 'Edit Article',
+                'nav_groups' => [],
+                'actor' => [
+                    'id' => 'user_admin',
+                    'type' => 'human',
+                    'display_name' => 'admin',
+                ],
+                'csrf_token' => 'csrf_test_token',
+            ]);
+
+            if (preg_match('/<header class="admin-topbar">[\s\S]*?<\/header>/', $childHtml, $childTopbar) !== 1) {
+                self::fail('Expected <header class="admin-topbar"> in child page HTML.');
+            }
+            self::assertStringContainsString('aria-label="Breadcrumb"', $childTopbar[0]);
+            self::assertStringContainsString('Save Changes', $childTopbar[0]);
+            self::assertStringContainsString('href="/admin/account"', $childTopbar[0]);
+        } finally {
+            @unlink($tempDir . '/child_page.html.twig');
+            @rmdir($tempDir);
+        }
+
+        // Security invariants on nav_icon partial
+        $navIconSource = file_get_contents(dirname(__DIR__, 2) . '/templates/partials/nav_icon.html.twig');
+        self::assertIsString($navIconSource);
+        self::assertStringNotContainsString('|raw', $navIconSource);
+        self::assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)/i', $navIconSource);
+        self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $navIconSource);
+        self::assertStringNotContainsString('https://', $navIconSource);
+        self::assertStringNotContainsString('http://', $navIconSource);
     }
 
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void

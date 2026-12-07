@@ -2114,4 +2114,153 @@ final class SchemaFormMapperTest extends TestCase
             'website' => 'https://example.com',
         ], $coerced);
     }
+
+    public function testTiedWeightZeroOrdersLabelTemplateFieldsFirstInTemplateOrder(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        // Composite label template with non-editorial fields + duplicate placeholder
+        $descriptors = $mapper->mapFields([
+            'type' => 'object',
+            'x-phrame-label-template' => '{last_name}, {first_name} ({last_name})',
+            'properties' => [
+                'zeta' => ['type' => 'string', 'maxLength' => 100],
+                'body' => ['type' => 'string'],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN],
+                'first_name' => ['type' => 'string', 'maxLength' => 100],
+                'author' => ['type' => 'string', 'maxLength' => 100],
+                'last_name' => ['type' => 'string', 'maxLength' => 100],
+                'title' => ['type' => 'string', 'maxLength' => 255],
+            ],
+        ]);
+
+        self::assertSame(
+            ['last_name', 'first_name', 'title', 'slug', 'body', 'author', 'zeta'],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $descriptors),
+        );
+
+        // Template referencing editorial fields in custom order preserves template precedence over canonical list
+        $customEditorialOrder = $mapper->mapFields([
+            'type' => 'object',
+            'x-phrame-label-template' => '{body} — {title}',
+            'properties' => [
+                'title' => ['type' => 'string', 'maxLength' => 255],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN],
+                'body' => ['type' => 'string'],
+                'alpha' => ['type' => 'string', 'maxLength' => 100],
+            ],
+        ]);
+
+        self::assertSame(
+            ['body', 'title', 'slug', 'alpha'],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $customEditorialOrder),
+        );
+
+        // Non-string x-phrame-label-template is safely ignored and falls back to editorial priority
+        $nonStringTemplate = $mapper->mapFields([
+            'type' => 'object',
+            'x-phrame-label-template' => ['invalid'],
+            'properties' => [
+                'body' => ['type' => 'string'],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN],
+                'title' => ['type' => 'string', 'maxLength' => 255],
+            ],
+        ]);
+
+        self::assertSame(
+            ['title', 'slug', 'body'],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $nonStringTemplate),
+        );
+    }
+
+    public function testTiedWeightZeroUsesCanonicalEditorialLeadOrderBeforeAlphabeticalFallback(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        // All canonical editorial fields + non-editorial fields at weight 0 in scrambled order
+        $descriptors = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'zeta' => ['type' => 'string', 'maxLength' => 100],
+                'content' => ['type' => 'string'],
+                'author' => ['type' => 'string', 'maxLength' => 100],
+                'body' => ['type' => 'string'],
+                'description' => ['type' => 'string'],
+                'excerpt' => ['type' => 'string'],
+                'summary' => ['type' => 'string'],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN],
+                'label' => ['type' => 'string', 'maxLength' => 255],
+                'name' => ['type' => 'string', 'maxLength' => 255],
+                'title' => ['type' => 'string', 'maxLength' => 255],
+                'alpha' => ['type' => 'string', 'maxLength' => 100],
+            ],
+        ]);
+
+        self::assertSame(
+            [
+                'title',
+                'name',
+                'label',
+                'slug',
+                'summary',
+                'excerpt',
+                'description',
+                'body',
+                'content',
+                'alpha',
+                'author',
+                'zeta',
+            ],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $descriptors),
+        );
+
+        // Typical Article bundle with weight=0 puts title -> slug -> summary -> body -> remaining alphabetically
+        $articleDescriptors = $mapper->mapFields([
+            'type' => 'object',
+            'properties' => [
+                'body' => ['type' => 'string'],
+                'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'author' => ['type' => 'string', 'maxLength' => 100],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN],
+                'summary' => ['type' => 'string'],
+                'title' => ['type' => 'string', 'maxLength' => 255],
+                'category' => ['type' => 'string', 'maxLength' => 100],
+            ],
+        ]);
+
+        self::assertSame(
+            ['title', 'slug', 'summary', 'body', 'author', 'category', 'tags'],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $articleDescriptors),
+        );
+    }
+
+    public function testExplicitNonZeroWeightsAlwaysOverrideEditorialTieBreakers(): void
+    {
+        $mapper = new SchemaFormMapper();
+
+        $descriptors = $mapper->mapFields([
+            'type' => 'object',
+            'x-phrame-label-template' => '{title}',
+            'properties' => [
+                'title' => ['type' => 'string', 'maxLength' => 255, 'x-phrame-weight' => 10],
+                'slug' => ['type' => 'string', 'pattern' => SlugFieldType::JSON_SCHEMA_PATTERN, 'x-phrame-weight' => 0],
+                'summary' => ['type' => 'string', 'x-phrame-weight' => 0],
+                'body' => ['type' => 'string', 'x-phrame-weight' => -5],
+                'zeta' => ['type' => 'string', 'maxLength' => 100, 'x-phrame-weight' => -10],
+                'alpha' => ['type' => 'string', 'maxLength' => 100, 'x-phrame-weight' => 0],
+                'name' => ['type' => 'string', 'maxLength' => 255, 'x-phrame-weight' => 10],
+            ],
+        ]);
+
+        // Negative weights first (-10, -5), then weight 0 (editorial: slug -> summary -> alpha),
+        // then positive weight 10 (tied weight 10 broken by template/editorial: title -> name).
+        self::assertSame(
+            ['zeta', 'body', 'slug', 'summary', 'alpha', 'title', 'name'],
+            array_map(static fn(FormFieldDescriptor $d): string => $d->name, $descriptors),
+        );
+        self::assertSame(
+            [-10, -5, 0, 0, 0, 10, 10],
+            array_map(static fn(FormFieldDescriptor $d): int => $d->weight, $descriptors),
+        );
+    }
 }

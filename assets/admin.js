@@ -77,29 +77,313 @@
         });
     }
 
+    var RAIL_STORAGE_KEY = 'phrame_admin_rail_collapsed';
+    var confirmBypassTarget = null;
+
+    function readRailCollapsedPreference() {
+        try {
+            return window.localStorage && window.localStorage.getItem(RAIL_STORAGE_KEY) === '1';
+        } catch (err) {
+            return false;
+        }
+    }
+
+    function writeRailCollapsedPreference(collapsed) {
+        try {
+            if (window.localStorage) {
+                window.localStorage.setItem(RAIL_STORAGE_KEY, collapsed ? '1' : '0');
+            }
+        } catch (err) {
+            // Ignore storage errors (private browsing / restricted storage)
+        }
+    }
+
+    function initSidebarShell() {
+        var shell = document.querySelector('[data-admin-shell]');
+        if (!shell) {
+            return;
+        }
+
+        var sidebar = shell.querySelector('[data-admin-sidebar]');
+        var railToggle = shell.querySelector('[data-sidebar-rail-toggle]');
+        var drawerToggle = shell.querySelector('[data-sidebar-drawer-toggle]');
+        var drawerClose = shell.querySelector('[data-sidebar-drawer-close]');
+        var backdrop = shell.querySelector('[data-sidebar-drawer-backdrop]');
+
+        if (railToggle) {
+            railToggle.hidden = false;
+            var setRailCollapsed = function (collapsed) {
+                shell.classList.toggle('is-rail-collapsed', collapsed);
+                railToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                var label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+                railToggle.setAttribute('aria-label', label);
+                railToggle.setAttribute('title', label);
+            };
+
+            setRailCollapsed(readRailCollapsedPreference());
+
+            railToggle.addEventListener('click', function () {
+                var next = !shell.classList.contains('is-rail-collapsed');
+                setRailCollapsed(next);
+                writeRailCollapsedPreference(next);
+            });
+        }
+
+        if (drawerToggle) {
+            drawerToggle.hidden = false;
+        }
+        if (drawerClose) {
+            drawerClose.hidden = false;
+        }
+
+        var closeDrawer = function (returnFocus) {
+            if (!shell.classList.contains('is-drawer-open')) {
+                return;
+            }
+
+            shell.classList.remove('is-drawer-open');
+            document.body.classList.remove('admin-drawer-open');
+            if (drawerToggle) {
+                drawerToggle.setAttribute('aria-expanded', 'false');
+                if (returnFocus && typeof drawerToggle.focus === 'function') {
+                    drawerToggle.focus();
+                }
+            }
+        };
+
+        var openDrawer = function () {
+            shell.classList.add('is-drawer-open');
+            document.body.classList.add('admin-drawer-open');
+            if (drawerToggle) {
+                drawerToggle.setAttribute('aria-expanded', 'true');
+            }
+            if (drawerClose && typeof drawerClose.focus === 'function') {
+                drawerClose.focus();
+            } else if (sidebar) {
+                var firstLink = sidebar.querySelector('a, button');
+                if (firstLink && typeof firstLink.focus === 'function') {
+                    firstLink.focus();
+                }
+            }
+        };
+
+        if (drawerToggle) {
+            drawerToggle.addEventListener('click', function () {
+                if (shell.classList.contains('is-drawer-open')) {
+                    closeDrawer(true);
+                } else {
+                    openDrawer();
+                }
+            });
+        }
+
+        if (drawerClose) {
+            drawerClose.addEventListener('click', function () {
+                closeDrawer(true);
+            });
+        }
+
+        if (backdrop) {
+            backdrop.addEventListener('click', function () {
+                closeDrawer(true);
+            });
+        }
+
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && !document.querySelector('dialog[open]') && shell.classList.contains('is-drawer-open')) {
+                event.preventDefault();
+                closeDrawer(true);
+            }
+        });
+
+        if (typeof window.matchMedia === 'function') {
+            var desktopQuery = window.matchMedia('(min-width: 961px)');
+            var handleBreakpoint = function (e) {
+                if (e.matches) {
+                    closeDrawer(false);
+                }
+            };
+            if (typeof desktopQuery.addEventListener === 'function') {
+                desktopQuery.addEventListener('change', handleBreakpoint);
+            }
+        }
+    }
+
+    function initAccountMenus() {
+        document.addEventListener('click', function (event) {
+            var openMenus = document.querySelectorAll('details[data-account-menu][open]');
+            for (var i = 0; i < openMenus.length; i += 1) {
+                if (!openMenus[i].contains(event.target)) {
+                    openMenus[i].open = false;
+                }
+            }
+        });
+
+        document.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape' || document.querySelector('dialog[open]')) {
+                return;
+            }
+
+            var openMenus = document.querySelectorAll('details[data-account-menu][open]');
+            for (var i = 0; i < openMenus.length; i += 1) {
+                openMenus[i].open = false;
+                var summary = openMenus[i].querySelector('summary');
+                if (summary && typeof summary.focus === 'function') {
+                    summary.focus();
+                }
+            }
+        });
+    }
+
+    function openConfirmDialog(options) {
+        var dialog = document.querySelector('[data-confirm-dialog]');
+        if (!dialog || typeof dialog.showModal !== 'function') {
+            if (window.confirm(options.message)) {
+                options.onConfirm();
+            }
+            return;
+        }
+
+        var titleEl = dialog.querySelector('[data-confirm-title]');
+        var messageEl = dialog.querySelector('[data-confirm-message]');
+        var acceptBtn = dialog.querySelector('[data-confirm-accept]');
+        var cancelBtn = dialog.querySelector('[data-confirm-cancel]');
+
+        if (titleEl) {
+            titleEl.textContent = options.title || 'Confirm Action';
+        }
+        if (messageEl) {
+            messageEl.textContent = options.message;
+        }
+        if (acceptBtn) {
+            acceptBtn.textContent = options.confirmLabel || 'Confirm';
+        }
+
+        var triggerEl = options.trigger || document.activeElement;
+        var handleClose = function () {
+            var accepted = dialog.returnValue === 'confirm';
+            dialog.removeEventListener('close', handleClose);
+            if (accepted) {
+                options.onConfirm();
+            } else if (triggerEl && typeof triggerEl.focus === 'function') {
+                triggerEl.focus();
+            }
+        };
+
+        if (dialog.open) {
+            dialog.close('cancel');
+        }
+
+        dialog.addEventListener('close', handleClose);
+        dialog.returnValue = 'cancel';
+        dialog.showModal();
+
+        if (cancelBtn && typeof cancelBtn.focus === 'function') {
+            cancelBtn.focus();
+        }
+    }
+
+    function submitFormConfirmed(form, submitter) {
+        confirmBypassTarget = form;
+        try {
+            if (typeof form.requestSubmit === 'function') {
+                if (submitter instanceof HTMLElement && form.contains(submitter)) {
+                    form.requestSubmit(submitter);
+                } else {
+                    form.requestSubmit();
+                }
+            } else {
+                form.submit();
+            }
+        } finally {
+            if (confirmBypassTarget === form) {
+                confirmBypassTarget = null;
+            }
+        }
+    }
+
     function initConfirmPrompts() {
+        var dialog = document.querySelector('[data-confirm-dialog]');
+        if (dialog) {
+            var acceptBtn = dialog.querySelector('[data-confirm-accept]');
+            var cancelBtn = dialog.querySelector('[data-confirm-cancel]');
+
+            if (acceptBtn) {
+                acceptBtn.addEventListener('click', function () {
+                    dialog.close('confirm');
+                });
+            }
+
+            if (cancelBtn) {
+                cancelBtn.addEventListener('click', function () {
+                    dialog.close('cancel');
+                });
+            }
+
+            dialog.addEventListener('click', function (event) {
+                if (event.target === dialog) {
+                    dialog.close('cancel');
+                }
+            });
+        }
+
         document.addEventListener('submit', function (event) {
             var form = event.target;
             if (!(form instanceof HTMLFormElement)) {
                 return;
             }
 
-            var message = form.getAttribute('data-confirm');
-            if (message && !window.confirm(message)) {
-                event.preventDefault();
-            }
-        });
-
-        document.addEventListener('click', function (event) {
-            var button = event.target.closest('button[data-confirm], a[data-confirm]');
-            if (!button) {
+            if (confirmBypassTarget === form) {
                 return;
             }
 
-            var message = button.getAttribute('data-confirm');
-            if (message && !window.confirm(message)) {
-                event.preventDefault();
+            var message = form.getAttribute('data-confirm');
+            if (!message) {
+                return;
             }
+
+            event.preventDefault();
+            var submitter = 'submitter' in event ? event.submitter : null;
+            openConfirmDialog({
+                title: form.getAttribute('data-confirm-title') || 'Confirm Action',
+                message: message,
+                confirmLabel: form.getAttribute('data-confirm-label') || 'Confirm',
+                trigger: submitter || form,
+                onConfirm: function () {
+                    submitFormConfirmed(form, submitter);
+                },
+            });
+        });
+
+        document.addEventListener('click', function (event) {
+            var trigger = event.target.closest('button[data-confirm], a[data-confirm]');
+            if (!trigger) {
+                return;
+            }
+
+            var message = trigger.getAttribute('data-confirm');
+            if (!message) {
+                return;
+            }
+
+            event.preventDefault();
+            openConfirmDialog({
+                title: trigger.getAttribute('data-confirm-title') || 'Confirm Action',
+                message: message,
+                confirmLabel: trigger.getAttribute('data-confirm-label') || 'Confirm',
+                trigger: trigger,
+                onConfirm: function () {
+                    if (trigger instanceof HTMLAnchorElement && trigger.href) {
+                        window.location.assign(trigger.href);
+                        return;
+                    }
+
+                    var form = trigger.form || trigger.closest('form');
+                    if (form instanceof HTMLFormElement) {
+                        submitFormConfirmed(form, trigger);
+                    }
+                },
+            });
         });
     }
 
@@ -154,9 +438,22 @@
 
             var actionField = form.querySelector('select[name="action"]');
             if (actionField instanceof HTMLSelectElement && actionField.value === 'delete') {
-                if (!window.confirm(deletePrompt)) {
-                    event.preventDefault();
+                if (confirmBypassTarget === form) {
+                    confirmBypassTarget = null;
+                    return;
                 }
+
+                event.preventDefault();
+                var submitter = 'submitter' in event ? event.submitter : null;
+                openConfirmDialog({
+                    title: 'Confirm Bulk Delete',
+                    message: deletePrompt,
+                    confirmLabel: 'Delete',
+                    trigger: submitter || form,
+                    onConfirm: function () {
+                        submitFormConfirmed(form, submitter);
+                    },
+                });
             }
         });
     }
@@ -669,6 +966,8 @@
     }
 
     function bootAdminUi() {
+        initSidebarShell();
+        initAccountMenus();
         initCopyButtons();
         initRepeaters();
         initConfirmPrompts();

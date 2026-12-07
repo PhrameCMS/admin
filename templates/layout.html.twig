@@ -17,15 +17,36 @@
     {% endfor %}
 </head>
 <body>
-    <div class="admin-shell">
-        <aside class="admin-sidebar" aria-label="Admin navigation">
+    <div class="admin-shell" data-admin-shell>
+        <div class="admin-drawer-backdrop" data-sidebar-drawer-backdrop aria-hidden="true"></div>
+        <aside id="admin-sidebar" class="admin-sidebar" aria-label="Admin navigation" data-admin-sidebar>
             <div class="admin-brand">
                 {% block brand %}
-                    <a class="admin-brand-link" href="/admin">
+                    <a class="admin-brand-link" href="/admin" title="{{ theme_brand_name }}">
                         <img class="admin-brand-logo" src="/admin/assets/logo.svg" alt="" width="24" height="24">
-                        <span>{{ theme_brand_name }}</span>
+                        <span class="admin-brand-text">{{ theme_brand_name }}</span>
                     </a>
                 {% endblock %}
+                <button
+                    type="button"
+                    class="admin-drawer-close"
+                    data-sidebar-drawer-close
+                    aria-label="Close navigation menu"
+                    hidden
+                >
+                    <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+                <noscript>
+                    <a class="admin-drawer-close" href="#admin-main" aria-label="Close navigation menu">
+                        <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="18" y1="6" x2="6" y2="18"></line>
+                            <line x1="6" y1="6" x2="18" y2="18"></line>
+                        </svg>
+                    </a>
+                </noscript>
             </div>
             <nav class="admin-nav">
                 {% for group in nav_groups %}
@@ -37,38 +58,126 @@
                                     <a
                                         class="admin-nav-link{% if item.active %} is-active{% endif %}"
                                         href="{{ item.path }}"
+                                        title="{{ item.label }}"
+                                        data-tooltip="{{ item.label }}"
                                         {% if item.active %}aria-current="page"{% endif %}
-                                    >{{ item.label }}</a>
+                                    >
+                                        {% include 'partials/nav_icon.html.twig' with { icon: item.id } only %}
+                                        <span class="admin-nav-label">{{ item.label }}</span>
+                                    </a>
                                 </li>
                             {% endfor %}
                         </ul>
                     </div>
                 {% endfor %}
             </nav>
+            <div class="admin-sidebar-footer">
+                <button
+                    type="button"
+                    class="admin-rail-toggle"
+                    data-sidebar-rail-toggle
+                    aria-controls="admin-sidebar"
+                    aria-expanded="true"
+                    aria-label="Collapse sidebar"
+                    title="Collapse sidebar"
+                    hidden
+                >
+                    <svg class="admin-nav-icon admin-rail-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="15 18 9 12 15 6"></polyline>
+                    </svg>
+                    <span class="admin-rail-toggle-label">Collapse</span>
+                </button>
+            </div>
         </aside>
         <div class="admin-workspace">
             <header class="admin-topbar">
-                <h1 class="admin-page-title">{{ page_title }}</h1>
+                <div class="admin-topbar-leading">
+                    <button
+                        type="button"
+                        class="admin-drawer-toggle"
+                        data-sidebar-drawer-toggle
+                        aria-controls="admin-sidebar"
+                        aria-expanded="false"
+                        aria-label="Open navigation menu"
+                        hidden
+                    >
+                        <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="3" y1="6" x2="21" y2="6"></line>
+                            <line x1="3" y1="12" x2="21" y2="12"></line>
+                            <line x1="3" y1="18" x2="21" y2="18"></line>
+                        </svg>
+                    </button>
+                    <noscript>
+                        <a class="admin-drawer-toggle" href="#admin-sidebar" aria-label="Open navigation menu">
+                            <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <line x1="3" y1="6" x2="21" y2="6"></line>
+                                <line x1="3" y1="12" x2="21" y2="12"></line>
+                                <line x1="3" y1="18" x2="21" y2="18"></line>
+                            </svg>
+                        </a>
+                    </noscript>
+                    <div class="admin-topbar-heading">
+                        {% block breadcrumbs %}{% endblock %}
+                        <h1 class="admin-page-title">{{ page_title }}</h1>
+                    </div>
+                </div>
                 <div class="admin-topbar-actions">
+                    <div class="admin-page-actions">{% block page_actions %}{% endblock %}</div>
                     {% block topbar_actions %}
                         {% if actor is not null %}
-                            <span class="admin-actor-meta">
-                                <span class="badge badge-actor-{{ actor.type }}">{{ actor.type|capitalize }}</span>
-                                <span title="{{ actor.id }}">{{ actor.display_name|default(actor.id) }}</span>
-                            </span>
-                            <form method="post" action="/admin/logout">
-                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                                <button type="submit" class="btn btn-secondary btn-sm">Sign out</button>
-                            </form>
+                            {% set actor_label = actor.display_name|default(actor.id) %}
+                            <details class="admin-account-menu" data-account-menu>
+                                <summary class="admin-account-trigger" aria-label="Account menu for {{ actor_label }}">
+                                    <span class="admin-account-avatar" aria-hidden="true">{{ actor_label|slice(0, 1)|upper }}</span>
+                                    <span class="admin-account-name"><span title="{{ actor.id }}">{{ actor_label }}</span></span>
+                                    <svg class="admin-account-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <polyline points="6 9 12 15 18 9"></polyline>
+                                    </svg>
+                                </summary>
+                                <div class="admin-account-popover" role="menu">
+                                    <div class="admin-account-header">
+                                        <div class="admin-account-caption">Signed in as</div>
+                                        <div class="admin-account-identity">{{ actor_label }}</div>
+                                    </div>
+                                    {% block account_menu_items %}{% endblock %}
+                                    <form class="admin-account-logout-form" method="post" action="/admin/logout">
+                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                        <button type="submit" class="admin-account-menu-item admin-account-signout" role="menuitem">
+                                            <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                                                <polyline points="16 17 21 12 16 7"></polyline>
+                                                <line x1="21" y1="12" x2="9" y2="12"></line>
+                                            </svg>
+                                            <span>Sign out</span>
+                                        </button>
+                                    </form>
+                                </div>
+                            </details>
                         {% endif %}
                     {% endblock %}
                 </div>
             </header>
-            <main class="admin-main">
+            <main id="admin-main" class="admin-main">
                 {% block content %}{% endblock %}
             </main>
         </div>
     </div>
+    <dialog
+        id="admin-confirm-dialog"
+        class="admin-confirm-dialog"
+        data-confirm-dialog
+        aria-labelledby="admin-confirm-title"
+        aria-describedby="admin-confirm-message"
+    >
+        <div class="admin-confirm-dialog-body">
+            <h2 id="admin-confirm-title" class="admin-confirm-title" data-confirm-title>Confirm Action</h2>
+            <p id="admin-confirm-message" class="admin-confirm-message" data-confirm-message></p>
+            <div class="admin-confirm-actions">
+                <button type="button" class="btn btn-danger" data-confirm-accept>Confirm</button>
+                <button type="button" class="btn btn-secondary" data-confirm-cancel>Cancel</button>
+            </div>
+        </div>
+    </dialog>
     {% block scripts_extra %}{% endblock %}
 </body>
 </html>
