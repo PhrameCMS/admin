@@ -250,20 +250,33 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('href="/admin/audit"', $dashboardHtml);
         self::assertStringContainsString('href="/admin/appearance"', $dashboardHtml);
 
-        // Live OperationBus content model & queue & auto-escaped XSS title
-        self::assertStringContainsString('<p class="kpi-label">Entity Types</p>', $dashboardHtml);
-        self::assertMatchesRegularExpression('/Entity Types<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
-        self::assertMatchesRegularExpression('/Bundles<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
-        self::assertMatchesRegularExpression('/Drafts<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
-        self::assertMatchesRegularExpression('/In Review<\/p>\s*<p class="kpi-value">1<\/p>/', $dashboardHtml);
-        self::assertMatchesRegularExpression('/Recent AI Agent Actions<\/p>\s*<p class="kpi-value">3<\/p>/', $dashboardHtml);
+        // Balanced 4-column clickable KPI strip, live OperationBus content model & queue, and auto-escaped XSS title
+        self::assertStringContainsString('class="kpi-grid kpi-grid-4"', $dashboardHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content/content/article?state=published">', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Published Content<\/p>\s*<p class="kpi-value">0<\/p>/', $dashboardHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content/content/article?state=draft">', $dashboardHtml);
+        self::assertMatchesRegularExpression('/Drafts &amp; In Review<\/p>\s*<p class="kpi-value">2<\/p>/', $dashboardHtml);
+        self::assertStringContainsString('1 Draft · 1 In Review', $dashboardHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/audit?outcome=denied&amp;mutations_only=0">', $dashboardHtml);
         self::assertMatchesRegularExpression('/Denied RBAC Attempts<\/p>\s*<p class="kpi-value">2<\/p>/', $dashboardHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/audit?actor_type=agent&amp;mutations_only=1">', $dashboardHtml);
+        self::assertMatchesRegularExpression('/AI Agent Mutations<\/p>\s*<p class="kpi-value">3<\/p>/', $dashboardHtml);
 
+        // Content Model summary includes item counts and + Create shortcut
+        self::assertStringContainsString('1 type · 1 bundle', $dashboardHtml);
         self::assertStringContainsString('Article', $dashboardHtml);
-        self::assertStringContainsString('content.article', $dashboardHtml);
+        self::assertStringContainsString('href="/admin/content/content/article/create"', $dashboardHtml);
+        self::assertStringContainsString('+ Create', $dashboardHtml);
+        self::assertMatchesRegularExpression('/<td><code>content<\/code><\/td>\s*<td>2<\/td>\s*<td>1<\/td>/', $dashboardHtml);
+
+        // Drafts & In-Review queue links titles directly to /edit with human bundle label, humanized state, and <time>
         self::assertStringContainsString('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', $dashboardHtml);
         self::assertStringNotContainsString('<script>alert("xss")</script>', $dashboardHtml);
         self::assertStringContainsString('Review Ready Post', $dashboardHtml);
+        self::assertMatchesRegularExpression('/href="\/admin\/content\/content\/article\/[^"]+\/edit"/', $dashboardHtml);
+        self::assertStringNotContainsString('<td><code>content.article</code></td>', $dashboardHtml);
+        self::assertStringContainsString('class="badge badge-in_review">In Review</span>', $dashboardHtml);
+        self::assertStringContainsString('class="admin-time"', $dashboardHtml);
 
         // Live AI Agent activity and denied RBAC attempts (both static and bundle-scoped execution-stage denials)
         self::assertStringContainsString('agent_writer', $dashboardHtml);
@@ -866,7 +879,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             self::assertStringContainsString('Acme Portal — Editorial Studio', $dashHtml);
             self::assertStringContainsString('href="/admin/assets/acme.css"', $dashHtml);
             self::assertStringContainsString('src="/admin/assets/acme.js" defer', $dashHtml);
-            self::assertStringContainsString('Entity Types', $dashHtml);
+            self::assertStringContainsString('Published Content', $dashHtml);
 
             // 3. Error page inherits active theme styling + project override head_extra
             $responder = $container->get(AdminResponder::class);
@@ -1143,6 +1156,124 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         } catch (AuthorizationException) {
             // Expected — recorded by OperationBus
         }
+    }
+
+    public function testDashboardKpisItemCountsDenoisedAgentMutationsAndDeniedReadProbes(): void
+    {
+        $this->seedContentAndAuditActivity();
+
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+
+        $adminActor = new AuthenticatedActor(
+            id: 'user_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'seed-dashboard-12');
+
+        // Add a second bundle ("page") with 0 items and publish 1 article so published_count = 1
+        $bus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'page',
+            'label' => 'Page',
+        ], $adminCtx));
+
+        $publishedCreated = $bus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'state' => 'draft',
+            'fields' => ['title' => 'Published Launch Post'],
+        ], $adminCtx));
+        $publishedEntity = $publishedCreated->data['entity'] ?? null;
+        self::assertIsArray($publishedEntity);
+        $publishedId = $publishedEntity['id'] ?? null;
+        self::assertIsString($publishedId);
+
+        $bus->execute(new OperationRequest('entity.transition', [
+            'id' => $publishedId,
+            'state' => 'published',
+        ], $adminCtx));
+
+        // Agent performs a read-only operation (entity.schema) which must NOT count as an AI Agent Mutation
+        $agentActor = new AuthenticatedActor(
+            id: 'agent_writer',
+            type: ActorType::Agent,
+            scopes: ['schema.read', 'entity.content.article.read'],
+            onBehalfOf: 'user_admin',
+        );
+        $bus->execute(new OperationRequest(
+            operation: 'entity.schema',
+            input: [],
+            context: new ExecutionContext(actor: $agentActor, correlationId: 'agent-read-noise'),
+        ));
+
+        // Flood audit log with 35 read-only operations to simulate browsing multiple admin screens
+        for ($i = 0; $i < 35; ++$i) {
+            $bus->execute(new OperationRequest(
+                operation: 'config.get',
+                input: ['name' => 'admin.settings'],
+                context: new ExecutionContext(actor: $adminActor, correlationId: 'admin-browse-' . $i),
+            ));
+        }
+
+        // Limited user attempts a denied READ probe (entity.schema) -> must remain visible in Denied RBAC Attempts
+        $basicActor = new AuthenticatedActor(
+            id: 'user_basic',
+            type: ActorType::Human,
+            roleIds: ['role_basic'],
+        );
+        try {
+            $bus->execute(new OperationRequest(
+                operation: 'entity.schema',
+                input: [],
+                context: new ExecutionContext(actor: $basicActor, correlationId: 'basic-denied-read-probe'),
+            ));
+            self::fail('Expected AuthorizationException for basic_user entity.schema probe.');
+        } catch (AuthorizationException) {
+            // Expected — recorded by OperationBus
+        }
+
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+        $session = $authenticator->loginWithPassword('admin', 'super-secret-password');
+
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+
+        // Multi-bundle KPI strip links cleanly to /admin/content and reports accurate published & queue counts
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content">', $html);
+        self::assertMatchesRegularExpression('/Published Content<\/p>\s*<p class="kpi-value">1<\/p>/', $html);
+        self::assertMatchesRegularExpression('/Drafts &amp; In Review<\/p>\s*<p class="kpi-value">2<\/p>/', $html);
+
+        // Per-bundle item counts (Article: 3 items, Page: 0 items) and + Create buttons
+        self::assertStringContainsString('href="/admin/content/content/article/create"', $html);
+        self::assertStringContainsString('href="/admin/content/content/page/create"', $html);
+        self::assertMatchesRegularExpression('/Article<\/strong>[\s\S]*?<td><code>content<\/code><\/td>\s*<td>3<\/td>/', $html);
+        self::assertMatchesRegularExpression('/Page<\/strong>[\s\S]*?<td><code>content<\/code><\/td>\s*<td>0<\/td>/', $html);
+
+        // Real AI Agent mutations (3 from seed) remain visible despite 35+ read ops; agent entity.schema read is excluded
+        self::assertMatchesRegularExpression('/AI Agent Mutations<\/p>\s*<p class="kpi-value">3<\/p>/', $html);
+        if (preg_match('/<h3 class="card-title">AI Agent Activity<\/h3>[\s\S]*?<h3 class="card-title">Denied RBAC Attempts/', $html, $agentSection) !== 1) {
+            self::fail('Expected AI Agent Activity section before Denied RBAC Attempts.');
+        }
+        self::assertStringContainsString('entity.create', $agentSection[0]);
+        self::assertStringNotContainsString('entity.schema', $agentSection[0]);
+        self::assertStringNotContainsString('config.get', $agentSection[0]);
+
+        // Denied RBAC Attempts STILL includes the denied read probe (entity.schema by basic_user -> count = 3)
+        self::assertMatchesRegularExpression('/Denied RBAC Attempts<\/p>\s*<p class="kpi-value">3<\/p>/', $html);
+        if (preg_match('/<h3 class="card-title">Denied RBAC Attempts \(3\)<\/h3>[\s\S]*?<\/section>/', $html, $deniedSection) !== 1) {
+            self::fail('Expected Denied RBAC Attempts (3) section.');
+        }
+        self::assertStringContainsString('entity.schema', $deniedSection[0]);
+        self::assertStringContainsString('basic_user', $deniedSection[0]);
     }
 
     public function testGinShellDrawerControlsTopbarBlocksAccountMenuAndConfirmDialog(): void

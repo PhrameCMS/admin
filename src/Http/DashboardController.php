@@ -23,7 +23,7 @@ final readonly class DashboardController
 {
     private const int QUEUE_LIMIT_PER_BUNDLE = 5;
     private const int QUEUE_MAX_ITEMS = 10;
-    private const int AUDIT_FETCH_LIMIT = 25;
+    private const int AUDIT_FETCH_LIMIT = 200;
     private const int AUDIT_DISPLAY_LIMIT = 10;
 
     /** @var list<AdminDashboardWidgetInterface> */
@@ -60,11 +60,13 @@ final readonly class DashboardController
         $requestContext = AdminRequestContext::fromRequest($request, 'admin-dashboard');
         $context = $requestContext->toExecutionContext();
 
+        $auditSummary = $this->loadAuditSummary($context);
         $schemaSummary = $this->loadSchemaSummary($context);
         $queueSummary = $this->loadQueueSummary($context, $schemaSummary);
-        $auditSummary = $this->loadAuditSummary($context);
+        $schemaSummary = $this->attachBundleItemCounts($schemaSummary, $queueSummary['bundle_item_counts']);
         $proposalsSummary = $this->loadProposalsSummary($context);
         $customContributions = $this->loadDashboardWidgets($requestContext->actor, $context);
+        $kpiLinks = self::buildKpiLinks($schemaSummary, $queueSummary);
 
         return $this->responder->renderPage(
             request: $request,
@@ -75,6 +77,7 @@ final readonly class DashboardController
                 'queue' => $queueSummary,
                 'audit' => $auditSummary,
                 'proposals' => $proposalsSummary,
+                'kpi_links' => $kpiLinks,
                 'custom_kpis' => $customContributions['kpis'],
                 'custom_widgets' => $customContributions['widgets'],
             ],
@@ -91,6 +94,7 @@ final readonly class DashboardController
      *         bundle: string,
      *         title: string,
      *         field_count: int,
+     *         item_count: ?int,
      *     }>,
      * }
      */
@@ -144,6 +148,7 @@ final readonly class DashboardController
                     'bundle' => $bundleId,
                     'title' => $title,
                     'field_count' => count($properties),
+                    'item_count' => null,
                 ];
             }
         }
@@ -166,18 +171,23 @@ final readonly class DashboardController
      *         bundle: string,
      *         title: string,
      *         field_count: int,
+     *         item_count: ?int,
      *     }>,
      * } $schemaSummary
      *
      * @return array{
      *     permitted: bool,
+     *     published_count: int,
      *     draft_count: int,
      *     in_review_count: int,
      *     skipped_bundles: int,
+     *     bundle_item_counts: array<string, ?int>,
      *     items: list<array{
      *         id: string,
      *         entity_type: string,
      *         bundle: string,
+     *         bundle_title: string,
+     *         edit_url: string,
      *         state: string,
      *         title: string,
      *         updated_at: string,
@@ -191,38 +201,52 @@ final readonly class DashboardController
         if (!$schemaSummary['permitted']) {
             return [
                 'permitted' => false,
+                'published_count' => 0,
                 'draft_count' => 0,
                 'in_review_count' => 0,
                 'skipped_bundles' => 0,
+                'bundle_item_counts' => [],
                 'items' => [],
             ];
         }
 
+        $publishedCount = 0;
         $draftCount = 0;
         $inReviewCount = 0;
         $readableBundles = 0;
         $skippedBundles = 0;
+        /** @var array<string, ?int> $bundleItemCounts */
+        $bundleItemCounts = [];
         $items = [];
 
         foreach ($schemaSummary['bundles'] as $bundleInfo) {
             $entityType = $bundleInfo['entity_type'];
             $bundle = $bundleInfo['bundle'];
+            $bundleTitle = $bundleInfo['title'];
+            $bundleKey = $entityType . '.' . $bundle;
 
-            $draftResult = $this->queryEntitiesByState($context, $entityType, $bundle, WorkflowState::Draft);
+            $draftResult = $this->queryEntitiesByState($context, $entityType, $bundle, $bundleTitle, WorkflowState::Draft);
             if ($draftResult === null) {
+                $bundleItemCounts[$bundleKey] = null;
                 ++$skippedBundles;
                 continue;
             }
 
-            $inReviewResult = $this->queryEntitiesByState($context, $entityType, $bundle, WorkflowState::InReview);
+            $inReviewResult = $this->queryEntitiesByState($context, $entityType, $bundle, $bundleTitle, WorkflowState::InReview);
             if ($inReviewResult === null) {
+                $bundleItemCounts[$bundleKey] = null;
                 ++$skippedBundles;
                 continue;
             }
+
+            $publishedTotal = $this->countBundleEntities($context, $entityType, $bundle, WorkflowState::Published);
+            $bundleTotal = $this->countBundleEntities($context, $entityType, $bundle, null);
 
             ++$readableBundles;
+            $publishedCount += $publishedTotal ?? 0;
             $draftCount += $draftResult['total'];
             $inReviewCount += $inReviewResult['total'];
+            $bundleItemCounts[$bundleKey] = $bundleTotal;
 
             foreach ([...$draftResult['items'], ...$inReviewResult['items']] as $item) {
                 $items[] = $item;
@@ -239,9 +263,11 @@ final readonly class DashboardController
 
         return [
             'permitted' => $permitted,
+            'published_count' => $publishedCount,
             'draft_count' => $draftCount,
             'in_review_count' => $inReviewCount,
             'skipped_bundles' => $skippedBundles,
+            'bundle_item_counts' => $bundleItemCounts,
             'items' => array_slice($items, 0, self::QUEUE_MAX_ITEMS),
         ];
     }
@@ -253,6 +279,8 @@ final readonly class DashboardController
      *         id: string,
      *         entity_type: string,
      *         bundle: string,
+     *         bundle_title: string,
+     *         edit_url: string,
      *         state: string,
      *         title: string,
      *         updated_at: string,
@@ -265,6 +293,7 @@ final readonly class DashboardController
         ExecutionContext $context,
         string $entityType,
         string $bundle,
+        string $bundleTitle,
         WorkflowState $state,
     ): ?array {
         try {
@@ -297,11 +326,20 @@ final readonly class DashboardController
             $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
             $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
             $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
+            $resolvedType = is_string($rawItem['entityType'] ?? null) ? $rawItem['entityType'] : $entityType;
+            $resolvedBundle = is_string($rawItem['bundle'] ?? null) ? $rawItem['bundle'] : $bundle;
 
             $normalized[] = [
                 'id' => $id,
-                'entity_type' => is_string($rawItem['entityType'] ?? null) ? $rawItem['entityType'] : $entityType,
-                'bundle' => is_string($rawItem['bundle'] ?? null) ? $rawItem['bundle'] : $bundle,
+                'entity_type' => $resolvedType,
+                'bundle' => $resolvedBundle,
+                'bundle_title' => $bundleTitle,
+                'edit_url' => sprintf(
+                    '/admin/content/%s/%s/%s/edit',
+                    rawurlencode($resolvedType),
+                    rawurlencode($resolvedBundle),
+                    rawurlencode($id),
+                ),
                 'state' => is_string($rawItem['state'] ?? null) ? $rawItem['state'] : $state->value,
                 'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
                 'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
@@ -313,6 +351,135 @@ final readonly class DashboardController
         return [
             'total' => $total,
             'items' => $normalized,
+        ];
+    }
+
+    private function countBundleEntities(
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        ?WorkflowState $state,
+    ): ?int {
+        $input = [
+            'entity_type' => $entityType,
+            'bundle' => $bundle,
+            'limit' => 1,
+        ];
+        if ($state !== null) {
+            $input['state'] = $state->value;
+        }
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.list',
+                input: $input,
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return null;
+        }
+
+        return is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+    }
+
+    /**
+     * @param array{
+     *     permitted: bool,
+     *     entity_type_count: int,
+     *     bundle_count: int,
+     *     bundles: list<array{
+     *         entity_type: string,
+     *         bundle: string,
+     *         title: string,
+     *         field_count: int,
+     *         item_count: ?int,
+     *     }>,
+     * } $schemaSummary
+     * @param array<string, ?int> $bundleItemCounts
+     *
+     * @return array{
+     *     permitted: bool,
+     *     entity_type_count: int,
+     *     bundle_count: int,
+     *     bundles: list<array{
+     *         entity_type: string,
+     *         bundle: string,
+     *         title: string,
+     *         field_count: int,
+     *         item_count: ?int,
+     *     }>,
+     * }
+     */
+    private function attachBundleItemCounts(array $schemaSummary, array $bundleItemCounts): array
+    {
+        $updatedBundles = [];
+        foreach ($schemaSummary['bundles'] as $bundleInfo) {
+            $bundleKey = $bundleInfo['entity_type'] . '.' . $bundleInfo['bundle'];
+            $bundleInfo['item_count'] = $bundleItemCounts[$bundleKey] ?? null;
+            $updatedBundles[] = $bundleInfo;
+        }
+
+        $schemaSummary['bundles'] = $updatedBundles;
+
+        return $schemaSummary;
+    }
+
+    /**
+     * @param array{
+     *     permitted: bool,
+     *     entity_type_count: int,
+     *     bundle_count: int,
+     *     bundles: list<array{
+     *         entity_type: string,
+     *         bundle: string,
+     *         title: string,
+     *         field_count: int,
+     *         item_count: ?int,
+     *     }>,
+     * } $schemaSummary
+     * @param array{
+     *     permitted: bool,
+     *     published_count: int,
+     *     draft_count: int,
+     *     in_review_count: int,
+     *     skipped_bundles: int,
+     *     bundle_item_counts: array<string, ?int>,
+     *     items: list<mixed>,
+     * } $queueSummary
+     *
+     * @return array{
+     *     published: string,
+     *     queue: string,
+     *     proposals: string,
+     *     agent_mutations: string,
+     *     denied_attempts: string,
+     * }
+     */
+    private static function buildKpiLinks(array $schemaSummary, array $queueSummary): array
+    {
+        $publishedHref = '/admin/content';
+        $queueHref = '/admin/content';
+
+        if (count($schemaSummary['bundles']) === 1) {
+            $only = $schemaSummary['bundles'][0];
+            $base = sprintf(
+                '/admin/content/%s/%s',
+                rawurlencode($only['entity_type']),
+                rawurlencode($only['bundle']),
+            );
+            $publishedHref = $base . '?state=published';
+            $queueState = ($queueSummary['draft_count'] === 0 && $queueSummary['in_review_count'] > 0)
+                ? 'in_review'
+                : 'draft';
+            $queueHref = $base . '?state=' . $queueState;
+        }
+
+        return [
+            'published' => $publishedHref,
+            'queue' => $queueHref,
+            'proposals' => '/admin/proposals?status=pending',
+            'agent_mutations' => '/admin/audit?actor_type=agent&mutations_only=1',
+            'denied_attempts' => '/admin/audit?outcome=denied&mutations_only=0',
         ];
     }
 
@@ -409,7 +576,7 @@ final readonly class DashboardController
                 'error' => $error,
             ];
 
-            if ($entry['actor_type'] === ActorType::Agent->value) {
+            if ($entry['actor_type'] === ActorType::Agent->value && $this->isMutatingOperation($entry['operation'])) {
                 $agentActivity[] = $entry;
             }
 
@@ -517,6 +684,15 @@ final readonly class DashboardController
             'approved_count' => is_int($counts['approved'] ?? null) ? $counts['approved'] : 0,
             'rejected_count' => is_int($counts['rejected'] ?? null) ? $counts['rejected'] : 0,
         ];
+    }
+
+    private function isMutatingOperation(string $operationName): bool
+    {
+        if ($this->operationRegistry !== null && $this->operationRegistry->has($operationName)) {
+            return $this->operationRegistry->get($operationName)->metadata()->mutatesState;
+        }
+
+        return true;
     }
 
     private function resolveActorLabel(string $actorId, ?string $actorType = null): string

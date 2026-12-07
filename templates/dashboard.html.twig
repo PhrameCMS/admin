@@ -1,40 +1,85 @@
 {% extends 'layout.html.twig' %}
 
 {% block content %}
-    <section class="kpi-grid" aria-label="Overview metrics">
-        <div class="kpi-card">
-            <p class="kpi-label">Entity Types</p>
-            <p class="kpi-value">{{ schema.permitted ? schema.entity_type_count : '—' }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Bundles</p>
-            <p class="kpi-value">{{ schema.permitted ? schema.bundle_count : '—' }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Drafts</p>
-            <p class="kpi-value">{{ queue.permitted ? queue.draft_count : '—' }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">In Review</p>
-            <p class="kpi-value">{{ queue.permitted ? queue.in_review_count : '—' }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Recent AI Agent Actions</p>
-            <p class="kpi-value">{{ audit.permitted ? audit.agent_count : '—' }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Denied RBAC Attempts</p>
-            <p class="kpi-value">{{ audit.permitted ? audit.denied_count : '—' }}</p>
-        </div>
-        {% if proposals is defined and proposals.available %}
+    {% set published_href = kpi_links is defined and kpi_links.published is defined ? kpi_links.published : '/admin/content' %}
+    {% set queue_href = kpi_links is defined and kpi_links.queue is defined ? kpi_links.queue : '/admin/content' %}
+    {% set proposals_href = kpi_links is defined and kpi_links.proposals is defined ? kpi_links.proposals : '/admin/proposals?status=pending' %}
+    {% set agent_href = kpi_links is defined and kpi_links.agent_mutations is defined ? kpi_links.agent_mutations : '/admin/audit?actor_type=agent&mutations_only=1' %}
+    {% set denied_href = kpi_links is defined and kpi_links.denied_attempts is defined ? kpi_links.denied_attempts : '/admin/audit?outcome=denied&mutations_only=0' %}
+
+    <section class="kpi-grid kpi-grid-4" aria-label="Overview metrics">
+        {% if queue.permitted %}
+            <a class="kpi-card kpi-card-link" href="{{ published_href }}">
+                <p class="kpi-label">Published Content</p>
+                <p class="kpi-value">{{ queue.published_count|default(0) }}</p>
+                <p class="kpi-hint muted-text">{{ schema.permitted ? schema.bundle_count ~ ' bundle' ~ (schema.bundle_count == 1 ? '' : 's') : 'Browse content' }}</p>
+            </a>
+        {% else %}
             <div class="kpi-card">
-                <p class="kpi-label">Pending Proposals</p>
-                <p class="kpi-value">{{ proposals.permitted ? proposals.pending_count : '—' }}</p>
-                {% if proposals.permitted %}
-                    <p class="kpi-link"><a href="/admin/proposals">Review proposals</a></p>
-                {% endif %}
+                <p class="kpi-label">Published Content</p>
+                <p class="kpi-value">—</p>
+                <p class="kpi-hint muted-text">{{ schema.permitted ? schema.bundle_count ~ ' bundle' ~ (schema.bundle_count == 1 ? '' : 's') : 'Unavailable' }}</p>
             </div>
         {% endif %}
+
+        {% if queue.permitted %}
+            <a class="kpi-card kpi-card-link" href="{{ queue_href }}">
+                <p class="kpi-label">Drafts &amp; In Review</p>
+                <p class="kpi-value">{{ queue.draft_count + queue.in_review_count }}</p>
+                <p class="kpi-hint muted-text">{{ queue.draft_count }} Draft · {{ queue.in_review_count }} In Review</p>
+            </a>
+        {% else %}
+            <div class="kpi-card">
+                <p class="kpi-label">Drafts &amp; In Review</p>
+                <p class="kpi-value">—</p>
+                <p class="kpi-hint muted-text">Editorial queue</p>
+            </div>
+        {% endif %}
+
+        {% if proposals is defined and proposals.available %}
+            {% if proposals.permitted %}
+                <a class="kpi-card kpi-card-link" href="{{ proposals_href }}">
+                    <p class="kpi-label">Pending Proposals</p>
+                    <p class="kpi-value">{{ proposals.pending_count }}</p>
+                    <p class="kpi-hint muted-text">Review AI proposals</p>
+                </a>
+            {% else %}
+                <div class="kpi-card">
+                    <p class="kpi-label">Pending Proposals</p>
+                    <p class="kpi-value">—</p>
+                    <p class="kpi-hint muted-text">Review AI proposals</p>
+                </div>
+            {% endif %}
+        {% else %}
+            {% if audit.permitted %}
+                <a class="kpi-card kpi-card-link" href="{{ denied_href }}">
+                    <p class="kpi-label">Denied RBAC Attempts</p>
+                    <p class="kpi-value">{{ audit.denied_count }}</p>
+                    <p class="kpi-hint muted-text">Inspect denied attempts</p>
+                </a>
+            {% else %}
+                <div class="kpi-card">
+                    <p class="kpi-label">Denied RBAC Attempts</p>
+                    <p class="kpi-value">—</p>
+                    <p class="kpi-hint muted-text">Inspect denied attempts</p>
+                </div>
+            {% endif %}
+        {% endif %}
+
+        {% if audit.permitted %}
+            <a class="kpi-card kpi-card-link" href="{{ agent_href }}">
+                <p class="kpi-label">AI Agent Mutations</p>
+                <p class="kpi-value">{{ audit.agent_count }}</p>
+                <p class="kpi-hint muted-text">View agent audit trail</p>
+            </a>
+        {% else %}
+            <div class="kpi-card">
+                <p class="kpi-label">AI Agent Mutations</p>
+                <p class="kpi-value">—</p>
+                <p class="kpi-hint muted-text">View agent audit trail</p>
+            </div>
+        {% endif %}
+
         {% if custom_kpis is defined and custom_kpis is not empty %}
             {% for kpi in custom_kpis %}
                 <div class="kpi-card" data-custom-kpi>
@@ -52,6 +97,9 @@
         <section class="card" aria-labelledby="content-model-heading">
             <div class="card-header">
                 <h2 id="content-model-heading" class="card-title">Content Model</h2>
+                {% if schema.permitted %}
+                    <span class="muted-text">{{ schema.entity_type_count }} {{ schema.entity_type_count == 1 ? 'type' : 'types' }} · {{ schema.bundle_count }} {{ schema.bundle_count == 1 ? 'bundle' : 'bundles' }}</span>
+                {% endif %}
             </div>
 
             {% if not schema.permitted %}
@@ -65,21 +113,30 @@
                     <table class="admin-table">
                         <thead>
                             <tr>
-                                <th>Entity Type</th>
                                 <th>Bundle</th>
+                                <th>Entity Type</th>
+                                <th>Items</th>
                                 <th>Fields</th>
+                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for bundle in schema.bundles %}
                                 <tr>
-                                    <td><code>{{ bundle.entity_type }}</code></td>
                                     <td>
-                                        <a href="/admin/content/{{ bundle.entity_type }}/{{ bundle.bundle }}">
-                                            {{ bundle.title }}
+                                        <a href="/admin/content/{{ bundle.entity_type|url_encode }}/{{ bundle.bundle|url_encode }}">
+                                            <strong>{{ bundle.title }}</strong>
                                         </a>
                                     </td>
+                                    <td><code>{{ bundle.entity_type }}</code></td>
+                                    <td>{{ bundle.item_count is defined and bundle.item_count is not null ? bundle.item_count : '—' }}</td>
                                     <td>{{ bundle.field_count }}</td>
+                                    <td>
+                                        <a
+                                            class="btn btn-primary btn-sm"
+                                            href="/admin/content/{{ bundle.entity_type|url_encode }}/{{ bundle.bundle|url_encode }}/create"
+                                        >+ Create</a>
+                                    </td>
                                 </tr>
                             {% endfor %}
                         </tbody>
@@ -119,12 +176,16 @@
                             <tbody>
                                 {% for item in queue.items %}
                                     <tr>
-                                        <td>{{ item.title }}</td>
-                                        <td><code>{{ item.entity_type }}.{{ item.bundle }}</code></td>
                                         <td>
-                                            <span class="badge badge-{{ item.state }}">{{ item.state }}</span>
+                                            <a href="{{ item.edit_url|default('/admin/content/' ~ item.entity_type|url_encode ~ '/' ~ item.bundle|url_encode ~ '/' ~ item.id|url_encode ~ '/edit') }}">
+                                                <strong>{{ item.title }}</strong>
+                                            </a>
                                         </td>
-                                        <td>{{ item.updated_at }}</td>
+                                        <td>{{ item.bundle_title|default(item.bundle) }}</td>
+                                        <td>
+                                            <span class="badge badge-{{ item.state }}">{{ item.state|admin_state }}</span>
+                                        </td>
+                                        <td class="admin-time-cell">{{ item.updated_at|admin_time }}</td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
@@ -137,7 +198,10 @@
 
     <section class="card" aria-labelledby="ai-audit-heading">
         <div class="card-header">
-            <h2 id="ai-audit-heading" class="card-title">Recent AI Agent Activity &amp; Denied RBAC Attempts</h2>
+            <h2 id="ai-audit-heading" class="card-title">Recent AI Agent Mutations &amp; Denied RBAC Attempts</h2>
+            {% if audit.permitted %}
+                <a class="btn btn-secondary btn-sm" href="{{ agent_href }}">Open Audit Log</a>
+            {% endif %}
         </div>
 
         {% if not audit.permitted %}
@@ -147,9 +211,12 @@
         {% else %}
             <div class="dashboard-grid">
                 <div>
-                    <h3 class="card-title">AI Agent Activity</h3>
+                    <div class="dashboard-subhead">
+                        <h3 class="card-title">AI Agent Activity</h3>
+                        <a class="form-help" href="{{ agent_href }}">View mutations</a>
+                    </div>
                     {% if audit.agent_activity is empty %}
-                        <p class="muted-text">No recent AI Agent operations recorded.</p>
+                        <p class="muted-text">No recent AI Agent mutations recorded.</p>
                     {% else %}
                         <div class="table-wrap">
                             <table class="admin-table">
@@ -184,7 +251,10 @@
                 </div>
 
                 <div>
-                    <h3 class="card-title">Denied RBAC Attempts</h3>
+                    <div class="dashboard-subhead">
+                        <h3 class="card-title">Denied RBAC Attempts ({{ audit.denied_count }})</h3>
+                        <a class="form-help" href="{{ denied_href }}">View all denied</a>
+                    </div>
                     {% if audit.denied_attempts is empty %}
                         <p class="muted-text">No denied RBAC attempts in recent audit logs.</p>
                     {% else %}

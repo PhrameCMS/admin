@@ -453,6 +453,9 @@ final readonly class AdminModule implements ModuleInterface
                 operationBus: self::resolveTyped($container, OperationBus::class),
                 responder: self::resolveTyped($container, AdminResponderInterface::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
             ),
         );
 

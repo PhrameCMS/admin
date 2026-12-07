@@ -10,6 +10,7 @@ use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use Psr\Http\Message\ResponseInterface;
@@ -37,6 +38,7 @@ final readonly class AuditAdminController
         private OperationBus $operationBus,
         private AdminResponderInterface $responder,
         private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?OperationRegistry $operationRegistry = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -48,9 +50,12 @@ final readonly class AuditAdminController
         $actorFilter = AdminRequestHelper::stringParam($query, 'actor_id');
         $operation = AdminRequestHelper::stringParam($query, 'operation');
         $outcome = self::normalizeEnumQuery($query['outcome'] ?? null, self::ALLOWED_OUTCOMES);
+        $correlationId = AdminRequestHelper::stringParam($query, 'correlation_id');
         $limit = self::normalizeLimit($query['limit'] ?? null);
+        $mutationsOnly = $this->resolveMutationsOnly($query, $operation, $correlationId);
 
         $knownActors = $this->loadKnownActors($context);
+        $operationOptions = $this->loadOperationOptions();
 
         $queryActorId = null;
         /** @var list<string>|null $filterActorIds */
@@ -75,7 +80,11 @@ final readonly class AuditAdminController
             }
         }
 
-        $needsClientFilter = $actorType !== '' || $outcome !== '' || $filterActorIds !== null;
+        $needsClientFilter = $mutationsOnly
+            || $correlationId !== ''
+            || $actorType !== ''
+            || $outcome !== ''
+            || $filterActorIds !== null;
         $input = [
             'limit' => $needsClientFilter ? self::MAX_LIMIT : $limit,
         ];
@@ -120,6 +129,14 @@ final readonly class AuditAdminController
                 }
 
                 $entry = $this->normalizeAuditRecord($rawRecord);
+
+                if ($mutationsOnly && !$this->isMutatingOperation($entry['operation'])) {
+                    continue;
+                }
+
+                if ($correlationId !== '' && $entry['correlation_id'] !== $correlationId) {
+                    continue;
+                }
 
                 if ($filterActorIds !== null && !in_array($entry['actor_id'], $filterActorIds, true)) {
                     continue;
@@ -173,7 +190,23 @@ final readonly class AuditAdminController
             }
         }
 
-        $hasActiveFilters = $actorType !== '' || $actorFilter !== '' || $operation !== '' || $outcome !== '' || $limit !== self::DEFAULT_LIMIT;
+        $hasActiveFilters = $actorType !== ''
+            || $actorFilter !== ''
+            || $operation !== ''
+            || $outcome !== ''
+            || $correlationId !== ''
+            || !$mutationsOnly
+            || $limit !== self::DEFAULT_LIMIT;
+
+        $toggleMutationsUrl = self::buildAuditUrl([
+            'actor_type' => $actorType,
+            'actor_id' => $actorFilter,
+            'operation' => $operation,
+            'outcome' => $outcome,
+            'correlation_id' => $correlationId,
+            'limit' => $limit !== self::DEFAULT_LIMIT ? (string) $limit : '',
+            'mutations_only' => $mutationsOnly ? '0' : '1',
+        ]);
 
         return $this->responder->renderPage(
             request: $request,
@@ -186,9 +219,13 @@ final readonly class AuditAdminController
                     'actor_id' => $actorFilter,
                     'operation' => $operation,
                     'outcome' => $outcome,
+                    'correlation_id' => $correlationId,
+                    'mutations_only' => $mutationsOnly,
                     'limit' => $limit,
                 ],
                 'actor_options' => $knownActors['options'],
+                'operation_options' => $operationOptions,
+                'toggle_mutations_url' => $toggleMutationsUrl,
                 'has_active_filters' => $hasActiveFilters,
                 'records' => $records,
                 'record_count' => count($records),
@@ -443,6 +480,76 @@ final readonly class AuditAdminController
         $normalized = strtolower(trim($value));
 
         return in_array($normalized, $allowed, true) ? $normalized : '';
+    }
+
+    /**
+     * @param array<array-key, mixed> $query
+     */
+    private function resolveMutationsOnly(array $query, string $operation, string $correlationId): bool
+    {
+        if (array_key_exists('mutations_only', $query)) {
+            $raw = $query['mutations_only'];
+
+            return is_string($raw) && in_array(strtolower(trim($raw)), ['1', 'true', 'on', 'yes'], true);
+        }
+
+        if ($correlationId !== '') {
+            return false;
+        }
+
+        if ($operation !== '' && !$this->isMutatingOperation($operation)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function isMutatingOperation(string $operationName): bool
+    {
+        if ($this->operationRegistry !== null && $this->operationRegistry->has($operationName)) {
+            return $this->operationRegistry->get($operationName)->metadata()->mutatesState;
+        }
+
+        return true;
+    }
+
+    /**
+     * @return list<array{value: string, label: string}>
+     */
+    private function loadOperationOptions(): array
+    {
+        if ($this->operationRegistry === null) {
+            return [];
+        }
+
+        $operations = $this->operationRegistry->all();
+        ksort($operations, SORT_STRING);
+
+        $options = [];
+        foreach ($operations as $name => $operation) {
+            $meta = $operation->metadata();
+            $options[] = [
+                'value' => $name,
+                'label' => sprintf('%s (%s)', $name, $meta->mutatesState ? 'mutation' : 'read'),
+            ];
+        }
+
+        return $options;
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    private static function buildAuditUrl(array $params): string
+    {
+        $filtered = [];
+        foreach ($params as $key => $value) {
+            if ($value !== '') {
+                $filtered[$key] = $value;
+            }
+        }
+
+        return '/admin/audit' . ($filtered !== [] ? '?' . http_build_query($filtered, '', '&', PHP_QUERY_RFC3986) : '');
     }
 
     private static function normalizeLimit(mixed $value): int

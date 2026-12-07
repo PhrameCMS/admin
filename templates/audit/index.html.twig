@@ -14,8 +14,9 @@
 
     <section class="kpi-grid" aria-label="Audit log summary">
         <div class="kpi-card">
-            <p class="kpi-label">Matching Records</p>
+            <p class="kpi-label">Shown Records</p>
             <p class="kpi-value">{{ record_count }}</p>
+            <p class="kpi-hint muted-text">Limit {{ filters.limit }}</p>
         </div>
         <div class="kpi-card">
             <p class="kpi-label">AI Agent Actions</p>
@@ -34,7 +35,15 @@
     <section class="card" aria-labelledby="audit-filters-heading">
         <div class="card-header">
             <h2 id="audit-filters-heading" class="card-title">Filter Immutable Audit Trail</h2>
-            <span class="badge badge-draft">Append-Only</span>
+            <div class="inline-actions">
+                <span class="badge badge-info">Append-Only</span>
+                <span class="badge {{ filters.mutations_only ? 'badge-primary' : 'badge-draft' }}">
+                    {{ filters.mutations_only ? 'Mutations only' : 'All operations (incl. reads)' }}
+                </span>
+                <a class="btn btn-secondary btn-sm" href="{{ toggle_mutations_url }}">
+                    {{ filters.mutations_only ? 'Include read operations' : 'Mutations only' }}
+                </a>
+            </div>
         </div>
 
         <form class="form-stack" method="get" action="/admin/audit">
@@ -49,7 +58,7 @@
                     </select>
                 </div>
 
-                <div class="form-field">
+                <div class="form-field filter-field-wide">
                     <label class="form-label" for="audit_actor_id">Actor</label>
                     <input
                         class="form-input"
@@ -58,7 +67,7 @@
                         name="actor_id"
                         list="audit-actors-list"
                         value="{{ filters.actor_id }}"
-                        placeholder="Username, agent name, or ID"
+                        placeholder="Username, agent, or ID"
                     >
                     <datalist id="audit-actors-list">
                         {% for option in actor_options %}
@@ -67,16 +76,22 @@
                     </datalist>
                 </div>
 
-                <div class="form-field">
+                <div class="form-field filter-field-wide">
                     <label class="form-label" for="audit_operation">Operation</label>
                     <input
                         class="form-input"
                         id="audit_operation"
                         type="text"
                         name="operation"
+                        list="audit-operations-list"
                         value="{{ filters.operation }}"
-                        placeholder="e.g. entity.delete"
+                        placeholder="e.g. entity.update"
                     >
+                    <datalist id="audit-operations-list">
+                        {% for option in operation_options %}
+                            <option value="{{ option.value }}">{{ option.label }}</option>
+                        {% endfor %}
+                    </datalist>
                 </div>
 
                 <div class="form-field">
@@ -89,6 +104,18 @@
                 </div>
 
                 <div class="form-field">
+                    <label class="form-label" for="audit_correlation_id">Correlation ID</label>
+                    <input
+                        class="form-input"
+                        id="audit_correlation_id"
+                        type="text"
+                        name="correlation_id"
+                        value="{{ filters.correlation_id }}"
+                        placeholder="Request / batch ID"
+                    >
+                </div>
+
+                <div class="form-field filter-field-narrow">
                     <label class="form-label" for="audit_limit">Limit</label>
                     <input
                         class="form-input"
@@ -100,6 +127,20 @@
                         value="{{ filters.limit }}"
                     >
                 </div>
+            </div>
+
+            <div class="audit-filter-footer">
+                <label class="form-checkbox" for="audit_mutations_only">
+                    <input type="hidden" name="mutations_only" value="0">
+                    <input
+                        id="audit_mutations_only"
+                        type="checkbox"
+                        name="mutations_only"
+                        value="1"
+                        {% if filters.mutations_only %}checked{% endif %}
+                    >
+                    <span>Mutations only (hide read operations)</span>
+                </label>
 
                 <div class="filter-actions">
                     <button type="submit" class="btn btn-primary btn-sm">Apply Filters</button>
@@ -113,11 +154,23 @@
 
     <section class="card" aria-labelledby="audit-table-heading">
         <div class="card-header">
-            <h2 id="audit-table-heading" class="card-title">Audit Records ({{ record_count }})</h2>
+            <h2 id="audit-table-heading" class="card-title">
+                Showing {{ record_count }} {{ record_count == 1 ? 'record' : 'records' }} (limit {{ filters.limit }})
+            </h2>
+            {% if filters.correlation_id != '' %}
+                <span class="badge badge-info">
+                    Correlation: <code>{{ filters.correlation_id }}</code>
+                </span>
+            {% endif %}
         </div>
 
         {% if records is empty %}
-            <p class="muted-text">No audit records match the current filters.</p>
+            <p class="muted-text">
+                No audit records match the current filters.
+                {% if filters.mutations_only %}
+                    Read operations are hidden — <a href="{{ toggle_mutations_url }}">include read operations</a>.
+                {% endif %}
+            </p>
         {% else %}
             <div class="table-wrap">
                 <table class="admin-table">
@@ -133,8 +186,8 @@
                     <tbody>
                         {% for record in records %}
                             <tr class="{% if not record.success %}audit-row-denied{% endif %}">
-                                <td>
-                                    <code>{{ record.occurred_at }}</code>
+                                <td class="admin-time-cell">
+                                    {{ record.occurred_at|admin_time }}
                                     <div class="audit-submeta"><code>{{ record.id }}</code></div>
                                 </td>
                                 <td>
@@ -195,7 +248,15 @@
                                     {% endif %}
                                 </td>
                                 <td>
-                                    <code>{{ record.correlation_id }}</code>
+                                    {% if record.correlation_id != '' %}
+                                        <a
+                                            class="audit-correlation-link"
+                                            href="/admin/audit?correlation_id={{ record.correlation_id|url_encode }}&amp;mutations_only=0"
+                                            title="Filter all operations sharing this correlation ID"
+                                        ><code>{{ record.correlation_id }}</code></a>
+                                    {% else %}
+                                        <span class="muted-text">—</span>
+                                    {% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
