@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin;
 
+use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
+use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
@@ -286,6 +288,30 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            AdminAssetRegistry::class,
+            static function (ContainerInterface $container): AdminAssetRegistry {
+                $providers = [];
+
+                if ($container instanceof TaggedContainerInterface) {
+                    foreach ($container->tagged(AdminAssetProviderInterface::SERVICE_TAG) as $provider) {
+                        if (!$provider instanceof AdminAssetProviderInterface) {
+                            throw new AdminException(sprintf(
+                                'Service tagged "%s" must implement %s, got %s.',
+                                AdminAssetProviderInterface::SERVICE_TAG,
+                                AdminAssetProviderInterface::class,
+                                get_debug_type($provider),
+                            ));
+                        }
+
+                        $providers[] = $provider;
+                    }
+                }
+
+                return new AdminAssetRegistry($providers);
+            },
+        );
+
+        $builder->singleton(
             AdminResponder::class,
             static fn(ContainerInterface $container): AdminResponder => new AdminResponder(
                 renderer: self::resolveTyped($container, TemplateRendererInterface::class),
@@ -296,6 +322,7 @@ final readonly class AdminModule implements ModuleInterface
                 brandName: $brandName,
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                assetRegistry: self::resolveTyped($container, AdminAssetRegistry::class),
             ),
         );
         $builder->alias(AdminResponderInterface::class, AdminResponder::class);
@@ -309,6 +336,7 @@ final readonly class AdminModule implements ModuleInterface
                 themes: [self::resolveTyped($container, DefaultAdminTheme::class)],
                 overrideDirectory: $assetsOverrideDir,
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+                assetRegistry: self::resolveTyped($container, AdminAssetRegistry::class),
             ),
         );
 

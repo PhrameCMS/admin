@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Contract;
 
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
+use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Contract\RepeaterItemFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
@@ -50,7 +53,7 @@ final class ContractBoundaryTest extends TestCase
         $srcRoot = dirname(__DIR__, 2) . '/src';
         $pathsToCheck = [];
 
-        foreach (['Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Routing', 'Exception'] as $subDir) {
+        foreach (['Asset', 'Config', 'Contract', 'Theme', 'Navigation', 'Form', 'Http', 'Routing', 'Exception'] as $subDir) {
             $dir = $srcRoot . '/' . $subDir;
             self::assertDirectoryExists($dir);
 
@@ -80,11 +83,14 @@ final class ContractBoundaryTest extends TestCase
         $classes = [
             TemplateRendererInterface::class,
             ThemeAwareTemplateRendererInterface::class,
+            AdminAssetProviderInterface::class,
+            AdminAssetRegistry::class,
             AdminMenuProviderInterface::class,
             AdminResponderInterface::class,
             AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,
             FieldFormWidgetInterface::class,
+            RepeaterItemFieldFormWidgetInterface::class,
             DefaultAdminTheme::class,
             AdminThemeRegistry::class,
             AdminSettings::class,
@@ -130,6 +136,7 @@ final class ContractBoundaryTest extends TestCase
 
     public function testServiceTagsAndExceptionHierarchy(): void
     {
+        self::assertSame('phrame.admin_asset_provider', AdminAssetProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_menu', AdminMenuProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_template_namespace', AdminTemplateNamespaceProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_theme', AdminThemeInterface::SERVICE_TAG);

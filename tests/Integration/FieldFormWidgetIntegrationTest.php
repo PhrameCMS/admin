@@ -12,6 +12,7 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\ContextAwareFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
+use PhrameCms\Admin\Contract\RepeaterItemFieldFormWidgetInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Form\FieldCoercionResult;
 use PhrameCms\Admin\Form\FieldWidgetContext;
@@ -1103,6 +1104,346 @@ final class FieldFormWidgetIntegrationTest extends TestCase
         self::assertSame('https://phrame.example.com', $cardEntity['fields']['website']);
         self::assertSame('hello@phrame.example.com', $cardEntity['fields']['contact']);
         self::assertSame('#ff5500', $cardEntity['fields']['tint']);
+    }
+
+    public function testRepeaterItemFieldFormWidgetIntegratesWithBuiltInRepeaterAndPreservesFullControlTemplate(): void
+    {
+        $widgetTemplatesDir = $this->createTempDir();
+        mkdir($widgetTemplatesDir . '/widgets', 0o777, true);
+
+        // Item partial used inside built-in [data-repeater] rows and <template data-repeater-template>
+        file_put_contents(
+            $widgetTemplatesDir . '/widgets/tag_item.html.twig',
+            <<<'TWIG'
+            <div class="acme-tag-item" data-acme-tag-item data-is-template="{{ is_template ? '1' : '0' }}">
+                <input
+                    class="form-input"
+                    type="text"
+                    {% if input_id is not null %}id="{{ input_id }}"{% endif %}
+                    {% if aria_label is not null %}aria-label="{{ aria_label }}"{% endif %}
+                    name="{{ input_name }}"
+                    value="{{ item_value }}"
+                    placeholder="tag-slug"
+                >
+            </div>
+            TWIG,
+        );
+
+        // Full-control template for single-value mode of the same widget (verifies template() still runs for single-value)
+        file_put_contents(
+            $widgetTemplatesDir . '/widgets/tag_single.html.twig',
+            <<<'TWIG'
+            <div class="acme-tag-single" data-acme-tag-single="1">
+                <label class="form-label" for="field_{{ field.name }}">{{ field.label }}</label>
+                <input id="field_{{ field.name }}" class="form-input" type="text" name="fields[{{ field.name }}]" value="{{ field.value }}">
+            </div>
+            TWIG,
+        );
+
+        // Full-control multi-value widget (does NOT implement RepeaterItemFieldFormWidgetInterface)
+        file_put_contents(
+            $widgetTemplatesDir . '/widgets/full_multi.html.twig',
+            <<<'TWIG'
+            <div class="acme-full-multi" data-acme-full-multi="1">
+                <label class="form-label" for="field_{{ field.name }}">{{ field.label }}</label>
+                <input id="field_{{ field.name }}" class="form-input" type="text" name="fields[{{ field.name }}][]" value="{{ field.values|first|default('') }}">
+            </div>
+            TWIG,
+        );
+
+        $repeaterModule = new class ($widgetTemplatesDir) implements ModuleInterface {
+            public function __construct(private readonly string $templatesDir) {}
+
+            public function name(): string
+            {
+                return 'test.repeater_widgets';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $dir = $this->templatesDir;
+
+                $builder->singleton(
+                    'test.repeater_widgets.ns',
+                    static fn(): AdminTemplateNamespaceProviderInterface => new class ($dir) implements AdminTemplateNamespaceProviderInterface {
+                        public function __construct(private readonly string $dir) {}
+
+                        public function namespaces(): array
+                        {
+                            return ['acme_repeater' => $this->dir];
+                        }
+                    },
+                    [AdminTemplateNamespaceProviderInterface::SERVICE_TAG],
+                );
+
+                // 1. RepeaterItemFieldFormWidgetInterface for "string" field with name-scoped context:
+                //    - tags (multiple, cardinality 3): uses itemTemplate() inside built-in [data-repeater]
+                //    - primary_tag (single): uses template()
+                $builder->singleton(
+                    'test.repeater_widgets.tag_widget',
+                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements
+                        ContextAwareFieldFormWidgetInterface,
+                        RepeaterItemFieldFormWidgetInterface {
+                        public function supports(string $fieldType): bool
+                        {
+                            return false;
+                        }
+
+                        public function supportsContext(FieldWidgetContext $context): bool
+                        {
+                            return in_array($context->fieldName, ['tags', 'primary_tag'], true);
+                        }
+
+                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        {
+                            return 'text';
+                        }
+
+                        public function template(): string
+                        {
+                            return '@acme_repeater/widgets/tag_single.html.twig';
+                        }
+
+                        public function itemTemplate(): string
+                        {
+                            return '@acme_repeater/widgets/tag_item.html.twig';
+                        }
+
+                        public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                        {
+                            if ($rawValue === null) {
+                                return FieldCoercionResult::empty();
+                            }
+
+                            if (!is_string($rawValue)) {
+                                return FieldCoercionResult::errors([
+                                    new ValidationError($path, 'Tag must be a string.', 'type'),
+                                ]);
+                            }
+
+                            $normalized = strtolower(trim($rawValue));
+                            if ($normalized === '') {
+                                return FieldCoercionResult::empty();
+                            }
+
+                            if (preg_match('/\A[a-z0-9-]+\z/', $normalized) !== 1) {
+                                return FieldCoercionResult::errors([
+                                    new ValidationError($path, 'Tag must contain only lowercase letters, numbers, and hyphens.', 'pattern'),
+                                ]);
+                            }
+
+                            return FieldCoercionResult::value($normalized);
+                        }
+
+                        public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                        {
+                            return is_string($value) ? $value : '';
+                        }
+                    },
+                    [FieldFormWidgetInterface::SERVICE_TAG],
+                );
+
+                // 2. RepeaterItemFieldFormWidgetInterface with template() === null: falls back to itemTemplate() on single-value too
+                $builder->singleton(
+                    'test.repeater_widgets.item_only_widget',
+                    static fn(): RepeaterItemFieldFormWidgetInterface => new class implements
+                        ContextAwareFieldFormWidgetInterface,
+                        RepeaterItemFieldFormWidgetInterface {
+                        public function supports(string $fieldType): bool
+                        {
+                            return false;
+                        }
+
+                        public function supportsContext(FieldWidgetContext $context): bool
+                        {
+                            return $context->fieldName === 'solo_tag';
+                        }
+
+                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        {
+                            return 'text';
+                        }
+
+                        public function template(): ?string
+                        {
+                            return null;
+                        }
+
+                        public function itemTemplate(): string
+                        {
+                            return '@acme_repeater/widgets/tag_item.html.twig';
+                        }
+
+                        public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                        {
+                            $trimmed = is_string($rawValue) ? strtolower(trim($rawValue)) : '';
+
+                            return $trimmed === '' ? FieldCoercionResult::empty() : FieldCoercionResult::value($trimmed);
+                        }
+
+                        public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                        {
+                            return is_string($value) ? $value : '';
+                        }
+                    },
+                    [FieldFormWidgetInterface::SERVICE_TAG],
+                );
+
+                // 3. Classic full-control widget (does NOT implement RepeaterItemFieldFormWidgetInterface) on multi-value field
+                $builder->singleton(
+                    'test.repeater_widgets.full_multi_widget',
+                    static fn(): FieldFormWidgetInterface => new class implements ContextAwareFieldFormWidgetInterface {
+                        public function supports(string $fieldType): bool
+                        {
+                            return false;
+                        }
+
+                        public function supportsContext(FieldWidgetContext $context): bool
+                        {
+                            return $context->fieldName === 'custom_list';
+                        }
+
+                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        {
+                            return 'text';
+                        }
+
+                        public function template(): string
+                        {
+                            return '@acme_repeater/widgets/full_multi.html.twig';
+                        }
+
+                        public function coerce(mixed $rawValue, FormFieldDescriptor $descriptor, string $path): FieldCoercionResult
+                        {
+                            $trimmed = is_string($rawValue) ? trim($rawValue) : '';
+
+                            return $trimmed === '' ? FieldCoercionResult::empty() : FieldCoercionResult::value($trimmed);
+                        }
+
+                        public function formatForForm(mixed $value, FormFieldDescriptor $descriptor): string
+                        {
+                            return is_string($value) ? $value : '';
+                        }
+                    },
+                    [FieldFormWidgetInterface::SERVICE_TAG],
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            $repeaterModule,
+        ]);
+        $kernel->boot();
+
+        [$cookie, $csrf] = $this->seedAdminAndLogin($kernel);
+        $bus = $kernel->container()->get(OperationBus::class);
+        $http = $kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        self::assertInstanceOf(HttpKernel::class, $http);
+        $ctx = $this->adminContext();
+
+        $bus->execute(new OperationRequest('entity_type.create', ['id' => 'content', 'label' => 'Content'], $ctx));
+        $bus->execute(new OperationRequest('bundle.create', ['entity_type' => 'content', 'id' => 'post', 'label' => 'Post'], $ctx));
+
+        foreach ([
+            ['name' => 'tags', 'label' => 'Tags', 'cardinality' => 3],
+            ['name' => 'primary_tag', 'label' => 'Primary Tag', 'cardinality' => 1],
+            ['name' => 'solo_tag', 'label' => 'Solo Tag', 'cardinality' => 1],
+            ['name' => 'custom_list', 'label' => 'Custom List', 'cardinality' => -1],
+        ] as $def) {
+            $bus->execute(new OperationRequest('field_storage.create', [
+                'entity_type' => 'content',
+                'name' => $def['name'],
+                'type' => 'string',
+                'cardinality' => $def['cardinality'],
+            ], $ctx));
+            $bus->execute(new OperationRequest('field_instance.attach', [
+                'entity_type' => 'content',
+                'bundle' => 'post',
+                'field_name' => $def['name'],
+                'label' => $def['label'],
+                'required' => false,
+            ], $ctx));
+        }
+
+        // 1. GET create form verifies:
+        //    - tags uses built-in [data-repeater data-repeater-max="3"] with item partial in both row and <template>
+        //    - primary_tag uses full single-value template()
+        //    - solo_tag uses itemTemplate() fallback on single-value field
+        //    - custom_list preserves full-control template() (no [data-repeater] wrapper inside custom_list)
+        $createResp = $this->get($http, '/admin/content/content/post/create', $cookie);
+        self::assertSame(200, $createResp->getStatusCode());
+        $createHtml = (string) $createResp->getBody();
+
+        self::assertStringContainsString('data-repeater data-repeater-max="3"', $createHtml);
+        self::assertStringContainsString('data-acme-tag-item data-is-template="0"', $createHtml);
+        self::assertStringContainsString('data-acme-tag-item data-is-template="1"', $createHtml);
+        self::assertStringContainsString('name="fields[tags][]"', $createHtml);
+        self::assertStringContainsString('data-repeater-add', $createHtml);
+        self::assertStringContainsString('data-repeater-remove', $createHtml);
+        self::assertStringContainsString('data-acme-tag-single="1"', $createHtml);
+        self::assertStringContainsString('name="fields[solo_tag]"', $createHtml);
+        self::assertStringContainsString('data-acme-full-multi="1"', $createHtml);
+
+        // 2. POST invalid multi-value custom widget item -> 422 with per-field validation error & XSS escaping
+        $invalidPost = $this->post($http, '/admin/content/content/post/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'tags' => ['valid-tag', '<script>alert(1)</script>'],
+            ],
+        ]);
+        self::assertSame(422, $invalidPost->getStatusCode());
+        $invalidHtml = (string) $invalidPost->getBody();
+        self::assertStringContainsString('Tag must contain only lowercase letters, numbers, and hyphens.', $invalidHtml);
+        self::assertStringNotContainsString('<script>alert(1)</script>', $invalidHtml);
+        self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $invalidHtml);
+
+        // 3. POST valid multi-value submission -> coerces each repeater item via custom widget & persists
+        $validPost = $this->post($http, '/admin/content/content/post/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'tags' => [' PHP ', 'Twig-3', ''],
+                'primary_tag' => ' CMS ',
+                'solo_tag' => ' SOLO ',
+                'custom_list' => ['Alpha'],
+            ],
+        ]);
+        self::assertSame(302, $validPost->getStatusCode());
+        $loc = $validPost->getHeaderLine('Location');
+        if (preg_match('#/post/(ent_[a-f0-9]+)/edit#', $loc, $match) !== 1) {
+            self::fail('Expected created post ID in Location header, got: ' . $loc);
+        }
+
+        $saved = $bus->execute(new OperationRequest('entity.get', ['id' => $match[1]], $ctx));
+        $savedEntity = $saved->data['entity'] ?? null;
+        self::assertIsArray($savedEntity);
+        self::assertIsArray($savedEntity['fields'] ?? null);
+        self::assertSame(['php', 'twig-3'], $savedEntity['fields']['tags']);
+        self::assertSame('cms', $savedEntity['fields']['primary_tag']);
+        self::assertSame('solo', $savedEntity['fields']['solo_tag']);
+        self::assertSame(['Alpha'], $savedEntity['fields']['custom_list']);
+
+        // 4. GET edit form renders both persisted repeater items inside [data-repeater] rows
+        $editResp = $this->get($http, "/admin/content/content/post/{$match[1]}/edit", $cookie);
+        self::assertSame(200, $editResp->getStatusCode());
+        $editHtml = (string) $editResp->getBody();
+        self::assertStringContainsString('value="php"', $editHtml);
+        self::assertStringContainsString('value="twig-3"', $editHtml);
+        self::assertStringContainsString('value="cms"', $editHtml);
+        self::assertStringContainsString('value="solo"', $editHtml);
     }
 
     private function createTempDir(): string

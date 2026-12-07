@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
@@ -38,6 +39,7 @@ final readonly class AdminResponder implements AdminResponderInterface
         string $brandName = self::DEFAULT_BRAND_NAME,
         private ?AdminSettingsResolver $settingsResolver = null,
         private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?AdminAssetRegistry $assetRegistry = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);
@@ -49,17 +51,7 @@ final readonly class AdminResponder implements AdminResponderInterface
      */
     public function html(string $template, array $context = [], int $status = 200): ResponseInterface
     {
-        [$themeContext, $activeThemePaths] = $this->resolveThemePresentation();
-        $mergedContext = array_merge(['theme' => $themeContext], $context);
-
-        $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
-            ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
-            : $this->renderer->render($template, $mergedContext);
-
-        return $this->responseFactory
-            ->createResponse($status)
-            ->withHeader('Content-Type', self::HTML_CONTENT_TYPE)
-            ->withBody($this->streamFactory->createStream($body));
+        return $this->renderHtmlResponse($template, $context, $status, currentPath: null);
     }
 
     /**
@@ -102,7 +94,7 @@ final readonly class AdminResponder implements AdminResponderInterface
             'page_actions' => $pageActions,
         ];
 
-        return $this->html($template, array_merge($shared, $context), $status);
+        return $this->renderHtmlResponse($template, array_merge($shared, $context), $status, currentPath: $currentPath);
     }
 
     public function error(
@@ -157,6 +149,28 @@ final readonly class AdminResponder implements AdminResponderInterface
     }
 
     /**
+     * @param array<string, mixed> $context
+     */
+    private function renderHtmlResponse(
+        string $template,
+        array $context,
+        int $status,
+        ?string $currentPath,
+    ): ResponseInterface {
+        [$themeContext, $activeThemePaths] = $this->resolveThemePresentation($currentPath);
+        $mergedContext = array_merge(['theme' => $themeContext], $context);
+
+        $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
+            ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
+            : $this->renderer->render($template, $mergedContext);
+
+        return $this->responseFactory
+            ->createResponse($status)
+            ->withHeader('Content-Type', self::HTML_CONTENT_TYPE)
+            ->withBody($this->streamFactory->createStream($body));
+    }
+
+    /**
      * @return array{
      *     0: array{
      *         id: string,
@@ -169,7 +183,7 @@ final readonly class AdminResponder implements AdminResponderInterface
      *     1: list<string>|null,
      * }
      */
-    private function resolveThemePresentation(): array
+    private function resolveThemePresentation(?string $currentPath = null): array
     {
         if ($this->settingsResolver !== null) {
             $settings = $this->settingsResolver->settings();
@@ -182,13 +196,30 @@ final readonly class AdminResponder implements AdminResponderInterface
             $activeThemePaths = null;
         }
 
+        $stylesheets = $theme->stylesheets();
+        $scripts = $theme->scripts();
+
+        if ($this->assetRegistry !== null && $currentPath !== null) {
+            foreach ($this->assetRegistry->stylesheetsForPath($currentPath) as $url) {
+                if (!in_array($url, $stylesheets, true)) {
+                    $stylesheets[] = $url;
+                }
+            }
+
+            foreach ($this->assetRegistry->scriptsForPath($currentPath) as $url) {
+                if (!in_array($url, $scripts, true)) {
+                    $scripts[] = $url;
+                }
+            }
+        }
+
         return [
             [
                 'id' => $theme->id(),
                 'label' => $theme->label(),
                 'brand_name' => $brandName,
-                'stylesheets' => $theme->stylesheets(),
-                'scripts' => $theme->scripts(),
+                'stylesheets' => $stylesheets,
+                'scripts' => $scripts,
                 'variables' => $theme->variables(),
             ],
             $activeThemePaths,

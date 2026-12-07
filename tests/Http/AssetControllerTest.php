@@ -6,6 +6,8 @@ namespace PhrameCms\Admin\Tests\Http;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
+use PhrameCms\Admin\Asset\AdminAssetRegistry;
+use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
@@ -232,6 +234,106 @@ final class AssetControllerTest extends TestCase
         self::assertSame(200, $extraResp->getStatusCode());
         self::assertSame('/* extra */', (string) $extraResp->getBody());
         self::assertSame(404, $customController->serve($this->assetRequest('../bad.css'))->getStatusCode());
+    }
+
+    public function testServeExtensionServesAllowlistedAssetsAndRejectsTraversalAndSymlinkEscapes(): void
+    {
+        $extDir = $this->createTempDir();
+        $outsideDir = $this->createTempDir();
+
+        file_put_contents($extDir . '/widget.css', '.widget { display: block; }');
+        file_put_contents($extDir . '/widget.js', 'window.AcmeWidget = true;');
+        file_put_contents($outsideDir . '/secret.js', '/* outside */');
+        symlink($outsideDir . '/secret.js', $extDir . '/escaped_link.js');
+
+        $provider = new class ($extDir) implements AdminAssetProviderInterface {
+            public function __construct(private readonly string $dir) {}
+
+            public function namespace(): string
+            {
+                return 'acme_picker';
+            }
+
+            public function assets(): array
+            {
+                return [
+                    'widget.css' => ['path' => $this->dir . '/widget.css', 'contentType' => 'text/css; charset=utf-8'],
+                    'widget.js' => ['path' => $this->dir . '/widget.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                    'missing.js' => ['path' => $this->dir . '/does_not_exist.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                    'escaped_link.js' => ['path' => $this->dir . '/escaped_link.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                    'dotdot.js' => ['path' => $this->dir . '/../secret.js', 'contentType' => 'application/javascript; charset=utf-8'],
+                ];
+            }
+
+            public function stylesheets(): array
+            {
+                return ['/admin/assets/ext/acme_picker/widget.css'];
+            }
+
+            public function scripts(): array
+            {
+                return ['/admin/assets/ext/acme_picker/widget.js'];
+            }
+
+            public function pathPrefixes(): array
+            {
+                return [];
+            }
+        };
+
+        $registry = new AdminAssetRegistry([$provider]);
+        $controller = new AssetController(
+            responseFactory: $this->psr17,
+            streamFactory: $this->psr17,
+            assetRegistry: $registry,
+        );
+
+        // Happy path: CSS & JS served with strict headers
+        $cssResp = $controller->serveExtension($this->extensionAssetRequest('acme_picker', 'widget.css'));
+        self::assertSame(200, $cssResp->getStatusCode());
+        self::assertSame('text/css; charset=utf-8', $cssResp->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $cssResp->getHeaderLine('Cache-Control'));
+        self::assertSame('.widget { display: block; }', (string) $cssResp->getBody());
+
+        $jsResp = $controller->serveExtension($this->extensionAssetRequest('acme_picker', 'widget.js'));
+        self::assertSame(200, $jsResp->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $jsResp->getHeaderLine('Content-Type'));
+        self::assertSame('window.AcmeWidget = true;', (string) $jsResp->getBody());
+
+        // Symlink escape, .. path segment, missing file, unregistered namespace/key, invalid syntax all return 404
+        foreach ([
+            ['acme_picker', 'escaped_link.js'],
+            ['acme_picker', 'dotdot.js'],
+            ['acme_picker', 'missing.js'],
+            ['acme_picker', 'unknown.js'],
+            ['acme_picker', '../widget.js'],
+            ['acme_picker', 'sub/widget.js'],
+            ['unknown_ns', 'widget.js'],
+            ['../bad', 'widget.js'],
+            ['', 'widget.js'],
+            ['acme_picker', ''],
+        ] as [$ns, $file]) {
+            $resp = $controller->serveExtension($this->extensionAssetRequest($ns, $file));
+            self::assertSame(404, $resp->getStatusCode(), sprintf('Expected 404 for extension asset "%s/%s".', $ns, $file));
+            self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $resp->getHeaderLine('Cache-Control'));
+        }
+
+        // Controller without registry returns 404 safely
+        $noRegistryController = new AssetController(
+            responseFactory: $this->psr17,
+            streamFactory: $this->psr17,
+        );
+        self::assertSame(
+            404,
+            $noRegistryController->serveExtension($this->extensionAssetRequest('acme_picker', 'widget.css'))->getStatusCode(),
+        );
+    }
+
+    private function extensionAssetRequest(string $namespace, string $file): \Psr\Http\Message\ServerRequestInterface
+    {
+        return $this->psr17
+            ->createServerRequest('GET', 'http://localhost/admin/assets/ext/' . $namespace . '/' . $file)
+            ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['namespace' => $namespace, 'file' => $file]);
     }
 
     private function assetRequest(string $file): \Psr\Http\Message\ServerRequestInterface

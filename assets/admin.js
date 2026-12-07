@@ -61,9 +61,16 @@
                 }
 
                 var fragment = template.content.cloneNode(true);
+                var addedRow = fragment.querySelector('[data-repeater-row]');
                 revealMarkdownToolbars(fragment);
                 revealColorControls(fragment);
                 list.appendChild(fragment);
+                if (addedRow && typeof window.CustomEvent === 'function') {
+                    addedRow.dispatchEvent(new window.CustomEvent('phrame:repeater-row-added', {
+                        bubbles: true,
+                        detail: { container: container, row: addedRow }
+                    }));
+                }
                 return;
             }
 
