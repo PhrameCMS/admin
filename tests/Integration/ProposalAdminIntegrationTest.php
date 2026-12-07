@@ -82,10 +82,13 @@ final class ProposalAdminIntegrationTest extends TestCase
         $pendingHtml = (string) $pendingResp->getBody();
 
         self::assertStringContainsString('href="/admin/proposals"', $pendingHtml);
-        self::assertStringContainsString('Pending Review', $pendingHtml);
-        self::assertMatchesRegularExpression('/Pending Review<\/p>\s*<p class="kpi-value">2<\/p>/', $pendingHtml);
-        self::assertMatchesRegularExpression('/Approved<\/p>\s*<p class="kpi-value">1<\/p>/', $pendingHtml);
-        self::assertMatchesRegularExpression('/Rejected<\/p>\s*<p class="kpi-value">1<\/p>/', $pendingHtml);
+        // Redundant top KPI cards are removed; status filter tabs carry counts directly
+        self::assertStringNotContainsString('class="kpi-card"', $pendingHtml);
+        self::assertStringNotContainsString('Pending Review', $pendingHtml);
+        self::assertStringContainsString('Pending (2)', $pendingHtml);
+        self::assertStringContainsString('Approved (1)', $pendingHtml);
+        self::assertStringContainsString('Rejected (1)', $pendingHtml);
+        self::assertStringContainsString('Cancelled (0)', $pendingHtml);
 
         // Pending items rendered with resolved AI Agent display name & on_behalf_of human username
         self::assertStringContainsString('prop_cfg_1', $pendingHtml);
@@ -134,6 +137,15 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertSame(200, $fallbackResp->getStatusCode());
         self::assertStringContainsString('prop_cfg_1', (string) $fallbackResp->getBody());
         self::assertStringNotContainsString('prop_rej_3', (string) $fallbackResp->getBody());
+
+        // Empty status tab (`cancelled` has 0 items) renders onboarding empty state with /admin/agent-tokens link
+        $emptyResp = $this->get($httpKernel, '/admin/proposals?status=cancelled', $adminCookie);
+        self::assertSame(200, $emptyResp->getStatusCode());
+        $emptyHtml = (string) $emptyResp->getBody();
+        self::assertStringContainsString('class="ui-empty-state"', $emptyHtml);
+        self::assertStringContainsString('human-in-the-loop', $emptyHtml);
+        self::assertStringContainsString('href="/admin/agent-tokens"', $emptyHtml);
+        self::assertStringContainsString('Manage AI Agent Tokens', $emptyHtml);
     }
 
     public function testViewProposalDetailShowsCanonicalDiffsAndRespectsReviewPermissions(): void

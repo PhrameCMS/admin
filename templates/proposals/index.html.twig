@@ -1,25 +1,6 @@
 {% extends 'layout.html.twig' %}
 
 {% block content %}
-    <section class="kpi-grid" aria-label="Proposals summary">
-        <div class="kpi-card">
-            <p class="kpi-label">Pending Review</p>
-            <p class="kpi-value">{{ counts.pending }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Approved</p>
-            <p class="kpi-value">{{ counts.approved }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Rejected</p>
-            <p class="kpi-value">{{ counts.rejected }}</p>
-        </div>
-        <div class="kpi-card">
-            <p class="kpi-label">Cancelled</p>
-            <p class="kpi-value">{{ counts.cancelled }}</p>
-        </div>
-    </section>
-
     <section class="card" aria-labelledby="proposals-queue-heading">
         <div class="card-header">
             <h2 id="proposals-queue-heading" class="card-title">Proposals Review Queue ({{ total }})</h2>
@@ -45,7 +26,15 @@
         </div>
 
         {% if items is empty %}
-            <p class="muted-text">No proposals match the current filter.</p>
+            <div class="ui-empty-state">
+                <p class="ui-empty-state-title">No {{ active_tab == 'all' ? '' : active_tab ~ ' ' }}proposals yet</p>
+                <p class="ui-empty-state-description muted-text">
+                    AI agents using scoped tokens submit proposed content, schema, or configuration mutations here for human-in-the-loop diff review before anything is applied live.
+                </p>
+                <div class="ui-empty-state-action">
+                    <a class="btn btn-primary btn-sm" href="/admin/agent-tokens">Manage AI Agent Tokens</a>
+                </div>
+            </div>
         {% else %}
             <div class="table-wrap">
                 <table class="admin-table">
@@ -96,8 +85,8 @@
                                 <td>
                                     <span class="badge badge-proposal-{{ item.status }}">{{ item.status|capitalize }}</span>
                                 </td>
-                                <td>
-                                    <code>{{ item.created_at }}</code>
+                                <td class="admin-time-cell">
+                                    {{ item.created_at|admin_time }}
                                 </td>
                                 <td>
                                     <a class="btn btn-secondary btn-sm" href="/admin/proposals/{{ item.id|url_encode }}">
