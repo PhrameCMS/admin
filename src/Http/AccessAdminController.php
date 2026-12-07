@@ -14,6 +14,7 @@ use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\User\Exception\UserException;
@@ -26,16 +27,27 @@ final readonly class AccessAdminController
 {
     private const int LIST_LIMIT = 200;
     private const int MAX_TTL_HOURS = 87600;
+    private const string DEFAULT_TTL_HOURS = '720';
 
     /** @var array<string, string> */
     private const array USER_STATUS_NOTICES = [
         'user_created' => 'User account created successfully.',
+        'user_updated' => 'User account updated successfully.',
         'role_assigned' => 'Role assigned to user successfully.',
+        'role_revoked' => 'Role revoked from user successfully.',
+        'password_updated' => 'User password updated successfully.',
+    ];
+
+    /** @var array<string, string> */
+    private const array ACCOUNT_STATUS_NOTICES = [
+        'password_updated' => 'Your password has been updated successfully.',
     ];
 
     /** @var array<string, string> */
     private const array ROLE_STATUS_NOTICES = [
         'role_created' => 'Role created successfully.',
+        'role_updated' => 'Role updated successfully.',
+        'role_deleted' => 'Role deleted successfully.',
     ];
 
     /** @var array<string, string> */
@@ -84,6 +96,8 @@ final readonly class AccessAdminController
         private AdminResponderInterface $responder,
         private ClockInterface $clock = new SystemClock(),
         private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?OperationRegistry $operationRegistry = null,
+        private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
     ) {}
 
     public function users(ServerRequestInterface $request): ResponseInterface
@@ -194,16 +208,298 @@ final readonly class AccessAdminController
         return $this->responder->redirect('/admin/users?status=role_assigned');
     }
 
+    public function setUserPassword(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-set-password');
+        $form = self::extractFormData($request);
+
+        $userId = self::stringParam($form, 'user_id');
+        $password = is_string($form['password'] ?? null) ? $form['password'] : '';
+        $revokeSessions = array_key_exists('revoke_sessions', $form)
+            ? self::isTruthyFlag($form['revoke_sessions'])
+            : true;
+
+        if (array_key_exists('password_confirm', $form)) {
+            $passwordConfirm = is_string($form['password_confirm']) ? $form['password_confirm'] : '';
+            if ($password !== $passwordConfirm) {
+                return $this->renderUsersPage(
+                    request: $request,
+                    context: $context,
+                    formErrors: ['New password and confirmation do not match.'],
+                    status: 422,
+                );
+            }
+        }
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'user.set_password',
+                input: [
+                    'user_id' => $userId,
+                    'password' => $password,
+                    'revoke_sessions' => $revokeSessions,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/users?status=password_updated');
+    }
+
+    public function updateUser(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-update');
+        $form = self::extractFormData($request);
+        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+
+        $userId = self::stringParam($form, 'user_id');
+        $email = self::stringParam($form, 'email');
+        $hasActive = array_key_exists('active', $form);
+        $active = $hasActive ? self::isTruthyFlag($form['active']) : true;
+
+        $input = ['user_id' => $userId];
+        $confirmFields = [['name' => 'user_id', 'value' => $userId]];
+        if ($email !== '') {
+            $input['email'] = $email;
+            $confirmFields[] = ['name' => 'email', 'value' => $email];
+        }
+        if ($hasActive) {
+            $input['active'] = $active;
+            $confirmFields[] = ['name' => 'active', 'value' => $active ? '1' : '0'];
+        }
+
+        $executionContext = new ExecutionContext(
+            actor: $context->actor,
+            dryRun: $dryRun,
+            correlationId: $context->correlationId,
+        );
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.update',
+                input: $input,
+                context: $executionContext,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (OperationNotFoundException) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: ['Operation "user.update" is not available in the installed phramecms/user version.'],
+                status: 422,
+            );
+        } catch (ValidationException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        if ($dryRun) {
+            $diff = self::extractObjectDiffArrays($result->diff);
+            $preview = $this->diffViewBuilder->buildObjectDiff(
+                title: 'Dry-Run Preview — Update User Account',
+                target: $result->target ?? ('user:' . $userId),
+                before: $diff['before'],
+                after: $diff['after'],
+                changed: $diff['before'] !== $diff['after'],
+                confirmAction: '/admin/users/update',
+                confirmLabel: 'Apply User Update Live',
+                confirmFields: $confirmFields,
+            );
+
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                dryRunPreview: $preview,
+                status: 200,
+            );
+        }
+
+        return $this->responder->redirect('/admin/users?status=user_updated');
+    }
+
+    public function revokeRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-users-revoke-role');
+        $form = self::extractFormData($request);
+        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+
+        $userId = self::stringParam($form, 'user_id');
+        $roleId = self::stringParam($form, 'role_id');
+
+        $executionContext = new ExecutionContext(
+            actor: $context->actor,
+            dryRun: $dryRun,
+            correlationId: $context->correlationId,
+        );
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.revoke_role',
+                input: [
+                    'user_id' => $userId,
+                    'role_id' => $roleId,
+                ],
+                context: $executionContext,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (OperationNotFoundException) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: ['Operation "user.revoke_role" is not available in the installed phramecms/user version.'],
+                status: 422,
+            );
+        } catch (ValidationException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        if ($dryRun) {
+            $diff = self::extractObjectDiffArrays($result->diff);
+            $preview = $this->diffViewBuilder->buildObjectDiff(
+                title: 'Dry-Run Preview — Revoke Role',
+                target: $result->target ?? ('user:' . $userId),
+                before: $diff['before'],
+                after: $diff['after'],
+                changed: $diff['before'] !== $diff['after'],
+                confirmAction: '/admin/users/revoke-role',
+                confirmLabel: 'Revoke Role Live',
+                confirmFields: [
+                    ['name' => 'user_id', 'value' => $userId],
+                    ['name' => 'role_id', 'value' => $roleId],
+                ],
+            );
+
+            return $this->renderUsersPage(
+                request: $request,
+                context: $context,
+                dryRunPreview: $preview,
+                status: 200,
+            );
+        }
+
+        return $this->responder->redirect('/admin/users?status=role_revoked');
+    }
+
+    public function account(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-account-index');
+        $query = $request->getQueryParams();
+
+        return $this->renderAccountPage(
+            request: $request,
+            context: $context,
+            statusNotice: self::resolveStatusNotice($query, self::ACCOUNT_STATUS_NOTICES),
+        );
+    }
+
+    public function updateAccountPassword(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-account-password');
+        $form = self::extractFormData($request);
+
+        $password = array_key_exists('new_password', $form)
+            ? (is_string($form['new_password']) ? $form['new_password'] : '')
+            : (is_string($form['password'] ?? null) ? $form['password'] : '');
+        $revokeSessions = self::isTruthyFlag($form['revoke_sessions'] ?? null);
+
+        if (array_key_exists('confirm_password', $form)) {
+            $confirmPassword = is_string($form['confirm_password']) ? $form['confirm_password'] : '';
+            if ($password !== $confirmPassword) {
+                return $this->renderAccountPage(
+                    request: $request,
+                    context: $context,
+                    formErrors: ['New password and confirmation do not match.'],
+                    status: 422,
+                );
+            }
+        }
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'user.set_password',
+                input: [
+                    'user_id' => $context->actor->id(),
+                    'password' => $password,
+                    'revoke_sessions' => $revokeSessions,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (ValidationException $exception) {
+            return $this->renderAccountPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderAccountPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect(
+            $revokeSessions ? '/admin/login' : '/admin/account?status=password_updated',
+        );
+    }
+
     public function roles(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-roles-index');
         $query = $request->getQueryParams();
+        $editRoleId = self::stringParam($query, 'edit_role');
 
         return $this->renderRolesPage(
             request: $request,
             context: $context,
             statusNotice: self::resolveStatusNotice($query, self::ROLE_STATUS_NOTICES),
             enforceReadPermission: true,
+            editRoleId: $editRoleId !== '' ? $editRoleId : null,
         );
     }
 
@@ -256,6 +552,170 @@ final readonly class AccessAdminController
         }
 
         return $this->responder->redirect('/admin/roles?status=role_created');
+    }
+
+    public function updateRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-roles-update');
+        $form = self::extractFormData($request);
+        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+
+        $roleId = self::stringParam($form, 'role_id');
+        $label = self::stringParam($form, 'label');
+        $customPermissions = self::stringParam($form, 'custom_permissions');
+        $selectedPermissions = self::extractStringArray($form['permissions'] ?? null);
+        $permissions = self::extractTokenList($selectedPermissions, $customPermissions);
+
+        $stickyEditForm = [
+            'role_id' => $roleId,
+            'label' => $label,
+            'permissions' => $selectedPermissions,
+            'custom_permissions' => $customPermissions,
+        ];
+
+        $executionContext = new ExecutionContext(
+            actor: $context->actor,
+            dryRun: $dryRun,
+            correlationId: $context->correlationId,
+        );
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'role.update',
+                input: [
+                    'role_id' => $roleId,
+                    'label' => $label,
+                    'permissions' => $permissions,
+                ],
+                context: $executionContext,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (OperationNotFoundException) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: ['Operation "role.update" is not available in the installed phramecms/user version.'],
+                editForm: $stickyEditForm,
+                status: 422,
+            );
+        } catch (ValidationException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                editForm: $stickyEditForm,
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                editForm: $stickyEditForm,
+                status: 422,
+            );
+        }
+
+        if ($dryRun) {
+            $diff = self::extractObjectDiffArrays($result->diff);
+            $confirmFields = [
+                ['name' => 'role_id', 'value' => $roleId],
+                ['name' => 'label', 'value' => $label],
+                ['name' => 'custom_permissions', 'value' => implode("\n", $permissions)],
+            ];
+
+            $preview = $this->diffViewBuilder->buildObjectDiff(
+                title: 'Dry-Run Preview — Update RBAC Role',
+                target: $result->target ?? ('role:' . $roleId),
+                before: $diff['before'],
+                after: $diff['after'],
+                changed: $diff['before'] !== $diff['after'],
+                confirmAction: '/admin/roles/update',
+                confirmLabel: 'Apply Role Update Live',
+                confirmFields: $confirmFields,
+            );
+
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                editForm: $stickyEditForm,
+                dryRunPreview: $preview,
+                status: 200,
+            );
+        }
+
+        return $this->responder->redirect('/admin/roles?status=role_updated');
+    }
+
+    public function deleteRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $this->createExecutionContext($request, 'admin-roles-delete');
+        $form = self::extractFormData($request);
+        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $roleId = self::stringParam($form, 'role_id');
+
+        $executionContext = new ExecutionContext(
+            actor: $context->actor,
+            dryRun: $dryRun,
+            correlationId: $context->correlationId,
+        );
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'role.delete',
+                input: ['role_id' => $roleId],
+                context: $executionContext,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (OperationNotFoundException) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: ['Operation "role.delete" is not available in the installed phramecms/user version.'],
+                status: 422,
+            );
+        } catch (ValidationException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: self::extractValidationMessages($exception),
+                status: 422,
+            );
+        } catch (UserException $exception) {
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        if ($dryRun) {
+            $diff = self::extractObjectDiffArrays($result->diff);
+            $preview = $this->diffViewBuilder->buildObjectDiff(
+                title: 'Dry-Run Preview — Delete RBAC Role',
+                target: $result->target ?? ('role:' . $roleId),
+                before: $diff['before'],
+                after: $diff['after'],
+                changed: true,
+                confirmAction: '/admin/roles/delete',
+                confirmLabel: 'Delete Role Live',
+                confirmFields: [
+                    ['name' => 'role_id', 'value' => $roleId],
+                ],
+            );
+
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                dryRunPreview: $preview,
+                status: 200,
+            );
+        }
+
+        return $this->responder->redirect('/admin/roles?status=role_deleted');
     }
 
     public function agentTokens(ServerRequestInterface $request): ResponseInterface
@@ -432,6 +892,7 @@ final readonly class AccessAdminController
      *     active?: bool,
      *     role_ids?: list<string>,
      * } $createForm
+     * @param array<string, mixed>|null $dryRunPreview
      */
     private function renderUsersPage(
         ServerRequestInterface $request,
@@ -439,6 +900,7 @@ final readonly class AccessAdminController
         ?string $statusNotice = null,
         array $formErrors = [],
         array $createForm = [],
+        ?array $dryRunPreview = null,
         int $status = 200,
         bool $enforceReadPermission = false,
     ): ResponseInterface {
@@ -479,6 +941,19 @@ final readonly class AccessAdminController
             $roleLabels[$role['id']] = $role['label'] !== '' ? $role['label'] : $role['name'];
         }
 
+        $enrichedUsers = [];
+        foreach ($users as $user) {
+            $assignedLookup = array_fill_keys($user['role_ids'], true);
+            $unassignedRoles = [];
+            foreach ($roles as $role) {
+                if (!isset($assignedLookup[$role['id']])) {
+                    $unassignedRoles[] = $role;
+                }
+            }
+            $user['unassigned_roles'] = $unassignedRoles;
+            $enrichedUsers[] = $user;
+        }
+
         return $this->responder->renderPage(
             request: $request,
             template: 'access/users.html.twig',
@@ -486,15 +961,49 @@ final readonly class AccessAdminController
             context: [
                 'status_notice' => $statusNotice,
                 'form_errors' => $formErrors,
-                'users' => $users,
-                'user_count' => count($users),
+                'dry_run_preview' => $dryRunPreview,
+                'users' => $enrichedUsers,
+                'user_count' => count($enrichedUsers),
                 'roles' => $roles,
                 'role_labels' => $roleLabels,
+                'capabilities' => [
+                    'user_update' => $this->hasOperation('user.update'),
+                    'user_revoke_role' => $this->hasOperation('user.revoke_role'),
+                ],
                 'create_form' => [
                     'username' => $createForm['username'] ?? '',
                     'email' => $createForm['email'] ?? '',
                     'active' => $createForm['active'] ?? true,
                     'role_ids' => $createForm['role_ids'] ?? [],
+                ],
+            ],
+            status: $status,
+        );
+    }
+
+    /**
+     * @param list<string> $formErrors
+     */
+    private function renderAccountPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        ?string $statusNotice = null,
+        array $formErrors = [],
+        int $status = 200,
+    ): ResponseInterface {
+        $actorId = $context->actor->id();
+        $displayName = $this->resolveActorLabel($actorId, ActorType::Human->value) ?? $actorId;
+
+        return $this->responder->renderPage(
+            request: $request,
+            template: 'access/account.html.twig',
+            pageTitle: 'Account & Password',
+            context: [
+                'status_notice' => $statusNotice,
+                'form_errors' => $formErrors,
+                'account' => [
+                    'id' => $actorId,
+                    'display_name' => $displayName,
                 ],
             ],
             status: $status,
@@ -509,6 +1018,13 @@ final readonly class AccessAdminController
      *     permissions?: list<string>,
      *     custom_permissions?: string,
      * } $createForm
+     * @param array{
+     *     role_id: string,
+     *     label: string,
+     *     permissions: list<string>,
+     *     custom_permissions: string,
+     * }|null $editForm
+     * @param array<string, mixed>|null $dryRunPreview
      */
     private function renderRolesPage(
         ServerRequestInterface $request,
@@ -516,8 +1032,11 @@ final readonly class AccessAdminController
         ?string $statusNotice = null,
         array $formErrors = [],
         array $createForm = [],
+        ?array $editForm = null,
+        ?array $dryRunPreview = null,
         int $status = 200,
         bool $enforceReadPermission = false,
+        ?string $editRoleId = null,
     ): ResponseInterface {
         try {
             $roles = $this->loadRoles($context, throwOnForbidden: $enforceReadPermission);
@@ -527,6 +1046,42 @@ final readonly class AccessAdminController
 
         $entityTypes = $this->discoverEntityTypes($context);
         $permissionGroups = self::buildRolePermissionGroups($entityTypes);
+        $presetPermissions = self::flattenPermissionGroups($permissionGroups);
+
+        $canUpdateRole = $this->hasOperation('role.update');
+        $editingRole = null;
+
+        if ($editForm !== null) {
+            foreach ($roles as $role) {
+                if ($role['id'] === $editForm['role_id']) {
+                    $editingRole = $role;
+                    break;
+                }
+            }
+        } elseif ($canUpdateRole && $editRoleId !== null) {
+            foreach ($roles as $role) {
+                if ($role['id'] === $editRoleId) {
+                    $editingRole = $role;
+                    $presetLookup = array_fill_keys($presetPermissions, true);
+                    $selectedPerms = [];
+                    $customPerms = [];
+                    foreach ($role['permissions'] as $perm) {
+                        if (isset($presetLookup[$perm])) {
+                            $selectedPerms[] = $perm;
+                        } else {
+                            $customPerms[] = $perm;
+                        }
+                    }
+                    $editForm = [
+                        'role_id' => $role['id'],
+                        'label' => $role['label'],
+                        'permissions' => $selectedPerms,
+                        'custom_permissions' => implode("\n", $customPerms),
+                    ];
+                    break;
+                }
+            }
+        }
 
         return $this->responder->renderPage(
             request: $request,
@@ -535,10 +1090,17 @@ final readonly class AccessAdminController
             context: [
                 'status_notice' => $statusNotice,
                 'form_errors' => $formErrors,
+                'dry_run_preview' => $dryRunPreview,
                 'roles' => $roles,
                 'role_count' => count($roles),
                 'permission_groups' => $permissionGroups,
-                'preset_permissions' => self::flattenPermissionGroups($permissionGroups),
+                'preset_permissions' => $presetPermissions,
+                'capabilities' => [
+                    'role_update' => $canUpdateRole,
+                    'role_delete' => $this->hasOperation('role.delete'),
+                ],
+                'editing_role' => $editingRole,
+                'edit_form' => $editForm,
                 'create_form' => [
                     'name' => $createForm['name'] ?? '',
                     'label' => $createForm['label'] ?? '',
@@ -640,6 +1202,7 @@ final readonly class AccessAdminController
 
         $entityTypes = $this->discoverEntityTypes($context);
         $scopeGroups = self::buildAgentScopeGroups($entityTypes);
+        $scopePresets = self::buildAgentScopePresets($entityTypes);
 
         return $this->responder->renderPage(
             request: $request,
@@ -657,6 +1220,7 @@ final readonly class AccessAdminController
                 'active_token_count' => $activeCount,
                 'revoked_token_count' => $revokedCount,
                 'scope_groups' => $scopeGroups,
+                'scope_presets' => $scopePresets,
                 'preset_scopes' => self::flattenPermissionGroups($scopeGroups),
                 'ttl_options' => self::TTL_OPTIONS,
                 'create_form' => [
@@ -664,7 +1228,9 @@ final readonly class AccessAdminController
                     'scopes' => $createForm['scopes'] ?? [],
                     'custom_scopes' => $createForm['custom_scopes'] ?? '',
                     'on_behalf_of' => $selectedOnBehalfOf,
-                    'ttl_hours' => $createForm['ttl_hours'] ?? '',
+                    'ttl_hours' => array_key_exists('ttl_hours', $createForm)
+                        ? $createForm['ttl_hours']
+                        : self::DEFAULT_TTL_HOURS,
                     'expires_at' => $createForm['expires_at'] ?? '',
                 ],
             ],
@@ -1218,6 +1784,101 @@ final readonly class AccessAdminController
     private static function extractValidationMessages(ValidationException $exception): array
     {
         return AdminRequestHelper::extractValidationMessages($exception);
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{id: string, label: string, description: string, scopes: list<string>}>
+     */
+    private static function buildAgentScopePresets(array $entityTypes): array
+    {
+        $editorialScopes = ['schema.read'];
+        $proposalScopes = [
+            'schema.read',
+            'proposal.read',
+            'proposal.create',
+            'propose.schema.modify',
+            'propose.config.write',
+        ];
+        $auditorScopes = [
+            'schema.read',
+            'config.read',
+            'user.read',
+            'role.read',
+            'agent_token.read',
+            'audit.read',
+            'proposal.read',
+        ];
+
+        foreach ($entityTypes as $entityType) {
+            $editorialScopes[] = sprintf('entity.%s.read', $entityType);
+            $editorialScopes[] = sprintf('entity.%s.create', $entityType);
+            $editorialScopes[] = sprintf('entity.%s.update', $entityType);
+
+            $proposalScopes[] = sprintf('entity.%s.read', $entityType);
+            $proposalScopes[] = sprintf('propose.entity.%s.create', $entityType);
+            $proposalScopes[] = sprintf('propose.entity.%s.update', $entityType);
+
+            $auditorScopes[] = sprintf('entity.%s.read', $entityType);
+        }
+
+        return [
+            [
+                'id' => 'editorial_drafter',
+                'label' => 'Editorial Drafter',
+                'description' => 'Read schemas and draft/edit content without publishing or deleting.',
+                'scopes' => array_values(array_unique($editorialScopes)),
+            ],
+            [
+                'id' => 'proposal_only',
+                'label' => 'Proposal-Only Agent',
+                'description' => 'Submit dry-run validated change proposals for human approval without direct writes.',
+                'scopes' => array_values(array_unique($proposalScopes)),
+            ],
+            [
+                'id' => 'read_only_auditor',
+                'label' => 'Read-Only Auditor',
+                'description' => 'Inspect content, schemas, config, access directory, and audit logs with zero writes.',
+                'scopes' => array_values(array_unique($auditorScopes)),
+            ],
+        ];
+    }
+
+    private function hasOperation(string $operationName): bool
+    {
+        return $this->operationRegistry !== null && $this->operationRegistry->has($operationName);
+    }
+
+    /**
+     * @return array{before: array<string, mixed>|null, after: array<string, mixed>|null}
+     */
+    private static function extractObjectDiffArrays(mixed $rawDiff): array
+    {
+        if (!is_array($rawDiff)) {
+            return ['before' => null, 'after' => null];
+        }
+
+        $before = null;
+        if (is_array($rawDiff['before'] ?? null)) {
+            $before = [];
+            foreach ($rawDiff['before'] as $k => $v) {
+                $before[(string) $k] = $v;
+            }
+        }
+
+        $after = null;
+        if (is_array($rawDiff['after'] ?? null)) {
+            $after = [];
+            foreach ($rawDiff['after'] as $k => $v) {
+                $after[(string) $k] = $v;
+            }
+        }
+
+        return [
+            'before' => $before,
+            'after' => $after,
+        ];
     }
 
     /**

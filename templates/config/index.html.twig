@@ -71,9 +71,10 @@
                 <div class="form-field">
                     <input type="hidden" name="delete_extra" value="0">
                     <label class="form-checkbox">
-                        <input type="checkbox" name="delete_extra" value="1" checked>
+                        <input type="checkbox" name="delete_extra" value="1">
                         <span>Delete extra files in sync storage not present in active storage</span>
                     </label>
+                    <span class="form-help">Unchecked by default for safety. Check explicitly to remove stale sync files.</span>
                 </div>
 
                 <div class="form-actions">
@@ -117,9 +118,10 @@
                 <div class="form-field">
                     <input type="hidden" name="delete_missing" value="0">
                     <label class="form-checkbox">
-                        <input type="checkbox" name="delete_missing" value="1" checked>
+                        <input type="checkbox" name="delete_missing" value="1">
                         <span>Delete active configs missing from sync storage</span>
                     </label>
+                    <span class="form-help">Unchecked by default for safety. Check explicitly to prune active configs not in sync storage.</span>
                 </div>
 
                 <div class="form-actions">
@@ -151,6 +153,16 @@
                     <a class="btn btn-secondary btn-sm" href="/admin/config">Clear</a>
                 {% endif %}
             </form>
+        </div>
+
+        <div class="filter-chip-bar" role="navigation" aria-label="Quick configuration prefix filters">
+            {% for chip in prefix_chips %}
+                <a
+                    class="filter-chip{% if chip.active %} is-active{% endif %}"
+                    href="{{ chip.href }}"
+                    {% if chip.active %}aria-current="page"{% endif %}
+                >{{ chip.label }}</a>
+            {% endfor %}
         </div>
 
         {% if config_names is empty %}
@@ -185,6 +197,7 @@
     <section class="card" aria-labelledby="snapshots-heading">
         <div class="card-header">
             <h2 id="snapshots-heading" class="card-title">Configuration Snapshots &amp; Rollback ({{ snapshot_count }})</h2>
+            <span class="muted-text">{{ snapshot_window_label }}</span>
         </div>
 
         {% if snapshots is empty %}
@@ -237,6 +250,20 @@
                     </tbody>
                 </table>
             </div>
+
+            {% if snapshot_total_pages > 1 %}
+                <nav class="pagination-bar" aria-label="Snapshot pagination">
+                    <span class="muted-text">Page {{ snapshot_page }} of {{ snapshot_total_pages }}</span>
+                    <div class="inline-actions">
+                        {% if snapshot_prev_url is not null %}
+                            <a class="btn btn-secondary btn-sm" href="{{ snapshot_prev_url }}">Previous</a>
+                        {% endif %}
+                        {% if snapshot_next_url is not null %}
+                            <a class="btn btn-secondary btn-sm" href="{{ snapshot_next_url }}">Next</a>
+                        {% endif %}
+                    </div>
+                </nav>
+            {% endif %}
         {% endif %}
     </section>
 {% endblock %}
