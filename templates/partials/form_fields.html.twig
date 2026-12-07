@@ -1,4 +1,4 @@
-{% macro markdown_editor(label, input_name, value, rows, input_id, required) %}
+{% macro markdown_editor(label, input_name, value, rows, input_id, required, aria_label = null) %}
     <div class="markdown-editor" data-markdown-editor data-field-format="markdown">
         <div class="markdown-toolbar" role="toolbar" aria-label="{{ label }} formatting" data-markdown-toolbar hidden>
             <div class="markdown-toolbar-group" data-markdown-format-controls>
@@ -17,6 +17,7 @@
         <textarea
             class="form-textarea markdown-textarea"
             {% if input_id is not null %}id="{{ input_id }}"{% endif %}
+            {% if aria_label is not null %}aria-label="{{ aria_label }}"{% endif %}
             name="{{ input_name }}"
             rows="{{ rows }}"
             data-markdown-input
@@ -38,11 +39,12 @@
             <div data-repeater{% if field.cardinality > 1 %} data-repeater-max="{{ field.cardinality }}"{% endif %}>
                 <div data-repeater-list>
                     {% for item_value in field.values %}
+                        {% set item_aria_label = field.label ~ ' item ' ~ loop.index %}
                         <div class="repeater-row" data-repeater-row>
                             {% if field.enum_options is not empty %}
                                 <select
                                     class="form-select"
-                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     name="fields[{{ field.name }}][]"
                                 >
                                     <option value="">— Select —</option>
@@ -53,7 +55,7 @@
                             {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
                                 <select
                                     class="form-select"
-                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     name="fields[{{ field.name }}][]"
                                 >
                                     <option value="">— Select —</option>
@@ -62,18 +64,18 @@
                                     {% endfor %}
                                 </select>
                             {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', item_value, 4, loop.first ? 'field_' ~ field.name ~ '_0' : null, false) }}
+                                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', item_value, 4, loop.first ? 'field_' ~ field.name ~ '_0' : null, false, loop.first ? null : item_aria_label) }}
                             {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
                                 <textarea
                                     class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
-                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     name="fields[{{ field.name }}][]"
                                     rows="3"
                                 >{{ item_value }}</textarea>
                             {% elseif field.input_type == 'checkbox' %}
                                 <select
                                     class="form-select"
-                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     name="fields[{{ field.name }}][]"
                                 >
                                     <option value="">— Select —</option>
@@ -87,13 +89,13 @@
                                         class="form-color-input"
                                         type="color"
                                         value="{{ item_color_picker_value }}"
-                                        aria-label="{{ field.label }} color picker"
+                                        aria-label="{{ item_aria_label }} color picker"
                                         data-color-picker
                                         hidden
                                     >
                                     <input
                                         class="form-input form-color-hex"
-                                        {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                        {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                         type="text"
                                         name="fields[{{ field.name }}][]"
                                         value="{{ item_value }}"
@@ -106,7 +108,7 @@
                             {% else %}
                                 <input
                                     class="form-input"
-                                    {% if loop.first %}id="field_{{ field.name }}_0"{% endif %}
+                                    {% if loop.first %}id="field_{{ field.name }}_0"{% else %}aria-label="{{ item_aria_label }}"{% endif %}
                                     type="{{ field.input_type }}"
                                     name="fields[{{ field.name }}][]"
                                     value="{{ item_value }}"
@@ -120,36 +122,42 @@
                                     {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                                 >
                             {% endif %}
-                            <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
+                            <button
+                                type="button"
+                                class="btn btn-secondary btn-sm"
+                                data-repeater-remove
+                                aria-label="Remove {{ item_aria_label }}"
+                            >Remove</button>
                         </div>
                     {% endfor %}
                 </div>
                 <template data-repeater-template>
                     <div class="repeater-row" data-repeater-row>
                         {% if field.enum_options is not empty %}
-                            <select class="form-select" name="fields[{{ field.name }}][]">
+                            <select class="form-select" name="fields[{{ field.name }}][]" aria-label="{{ field.label }} item">
                                 <option value="">— Select —</option>
                                 {% for option in field.enum_options %}
                                     <option value="{{ option }}">{{ option }}</option>
                                 {% endfor %}
                             </select>
                         {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
-                            <select class="form-select" name="fields[{{ field.name }}][]">
+                            <select class="form-select" name="fields[{{ field.name }}][]" aria-label="{{ field.label }} item">
                                 <option value="">— Select —</option>
                                 {% for option in field.reference_options %}
                                     <option value="{{ option.value }}">{{ option.label }}</option>
                                 {% endfor %}
                             </select>
                         {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                            {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', '', 4, null, false) }}
+                            {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', '', 4, null, false, field.label ~ ' item') }}
                         {% elseif field.input_type == 'textarea' or field.input_type == 'json' %}
                             <textarea
                                 class="form-textarea{% if field.input_type == 'json' %} form-textarea-mono{% endif %}"
                                 name="fields[{{ field.name }}][]"
+                                aria-label="{{ field.label }} item"
                                 rows="3"
                             ></textarea>
                         {% elseif field.input_type == 'checkbox' %}
-                            <select class="form-select" name="fields[{{ field.name }}][]">
+                            <select class="form-select" name="fields[{{ field.name }}][]" aria-label="{{ field.label }} item">
                                 <option value="">— Select —</option>
                                 <option value="1">True</option>
                                 <option value="0">False</option>
@@ -160,7 +168,7 @@
                                     class="form-color-input"
                                     type="color"
                                     value="#000000"
-                                    aria-label="{{ field.label }} color picker"
+                                    aria-label="{{ field.label }} item color picker"
                                     data-color-picker
                                     hidden
                                 >
@@ -171,6 +179,7 @@
                                     value=""
                                     placeholder="#rrggbb"
                                     maxlength="7"
+                                    aria-label="{{ field.label }} item"
                                     {% if field.pattern is not null %}pattern="{{ field.pattern }}"{% endif %}
                                     data-color-hex
                                 >
@@ -181,6 +190,7 @@
                                 type="{{ field.input_type }}"
                                 name="fields[{{ field.name }}][]"
                                 value=""
+                                aria-label="{{ field.label }} item"
                                 {% if field.field_type == 'integer' or field.field_type == 'datetime' or (field.input_type == 'number' and field.schema_type == 'integer') %}step="1"{% elseif field.field_type == 'float' or (field.input_type == 'number' and field.schema_type == 'number') %}step="any"{% endif %}
                                 {% if field.min is not null %}min="{{ field.min }}"{% endif %}
                                 {% if field.max is not null %}max="{{ field.max }}"{% endif %}
@@ -191,10 +201,21 @@
                                 {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}list="field_{{ field.name }}_options"{% endif %}
                             >
                         {% endif %}
-                        <button type="button" class="btn btn-secondary btn-sm" data-repeater-remove>Remove</button>
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            data-repeater-remove
+                            aria-label="Remove {{ field.label }} item"
+                        >Remove</button>
                     </div>
                 </template>
-                <button type="button" class="btn btn-secondary btn-sm" data-repeater-add>+ Add {{ field.label }}</button>
+                {% set is_plural_label = field.label|trim matches '/s\\z/i' and not (field.label|trim matches '/(?:ss|us|is)\\z/i') %}
+                <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    data-repeater-add
+                    aria-label="{{ is_plural_label ? 'Add item (' ~ field.label ~ ')' : 'Add ' ~ field.label }}"
+                >{{ is_plural_label ? '+ Add item' : '+ Add ' ~ field.label }}</button>
             </div>
             {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}
                 <datalist id="field_{{ field.name }}_options">

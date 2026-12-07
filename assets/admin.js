@@ -668,6 +668,36 @@
         });
     }
 
+    function initPasswordToggles() {
+        var toggles = document.querySelectorAll('[data-password-toggle]');
+        for (var i = 0; i < toggles.length; i += 1) {
+            toggles[i].hidden = false;
+        }
+
+        document.addEventListener('click', function (event) {
+            var toggle = event.target.closest('[data-password-toggle]');
+            if (!toggle) {
+                return;
+            }
+
+            var container = toggle.closest('[data-password-field]');
+            if (!container) {
+                return;
+            }
+
+            var input = container.querySelector('[data-password-input]');
+            if (!(input instanceof HTMLInputElement)) {
+                return;
+            }
+
+            var reveal = input.type === 'password';
+            input.type = reveal ? 'text' : 'password';
+            toggle.textContent = reveal ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-label', reveal ? 'Hide password' : 'Show password');
+            toggle.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+        });
+    }
+
     function bootAdminUi() {
         initCopyButtons();
         initRepeaters();
@@ -676,6 +706,7 @@
         initMarkdownEditors();
         initAutoSlug();
         initColorFields();
+        initPasswordToggles();
     }
 
     if (document.readyState === 'loading') {

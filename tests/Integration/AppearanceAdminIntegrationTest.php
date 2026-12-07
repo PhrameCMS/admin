@@ -207,6 +207,14 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Using defaults', $initialHtml);
         self::assertStringContainsString('value="PhrameCMS"', $initialHtml);
         self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $initialHtml);
+        self::assertStringContainsString('Brand Name<span class="form-required" aria-hidden="true">*</span>', $initialHtml);
+        self::assertStringContainsString('class="muted-text card-intro"', $initialHtml);
+
+        $saveBtnPos = strpos($initialHtml, 'Save Appearance Settings');
+        $previewBtnPos = strpos($initialHtml, 'Preview Changes (Dry Run)');
+        self::assertNotFalse($saveBtnPos);
+        self::assertNotFalse($previewBtnPos);
+        self::assertLessThan($previewBtnPos, $saveBtnPos, 'Primary CTA must precede Dry-Run Preview button.');
 
         // custom_dark.css is not served while default theme is active
         $assetBefore = $this->httpKernel->handle(

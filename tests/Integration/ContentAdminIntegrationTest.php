@@ -356,6 +356,31 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('value="twig"', $editHtml);
         self::assertStringContainsString('checked', $editHtml);
 
+        // Repeater accessibility & plural "+ Add item" copy
+        self::assertStringContainsString('id="field_tags_0"', $editHtml);
+        self::assertStringContainsString('aria-label="Tags item 2"', $editHtml);
+        self::assertStringContainsString('aria-label="Tags item 3"', $editHtml);
+        self::assertStringContainsString('aria-label="Remove Tags item 1"', $editHtml);
+        self::assertStringContainsString('aria-label="Remove Tags item 2"', $editHtml);
+        self::assertStringContainsString('aria-label="Remove Tags item 3"', $editHtml);
+        self::assertStringContainsString('aria-label="Tags item"', $editHtml);
+        self::assertStringContainsString('aria-label="Remove Tags item"', $editHtml);
+        self::assertStringContainsString('aria-label="Add item (Tags)"', $editHtml);
+        self::assertStringContainsString('>+ Add item</button>', $editHtml);
+
+        // Primary CTA precedes Preview (Dry Run) and Cancel
+        $savePos = strpos($editHtml, 'Save Changes');
+        $previewPos = strpos($editHtml, 'Preview (Dry Run)');
+        $cancelPos = strpos($editHtml, '>Cancel</a>');
+        if ($cancelPos === false) {
+            $cancelPos = strpos($editHtml, "Cancel\n");
+        }
+        self::assertNotFalse($savePos);
+        self::assertNotFalse($previewPos);
+        self::assertNotFalse($cancelPos);
+        self::assertLessThan($previewPos, $savePos);
+        self::assertLessThan($cancelPos, $previewPos);
+
         // Edit clearing optional fields + unchecking boolean checkbox persists updates
         $clearEditResp = $this->post("/admin/content/content/rich_article/{$createdId}/edit", $cookie, [
             '_csrf' => $csrf,

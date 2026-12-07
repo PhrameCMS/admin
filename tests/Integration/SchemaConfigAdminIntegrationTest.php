@@ -386,6 +386,19 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Active Storage vs. Sync Directory Diff', $indexHtml);
         self::assertStringContainsString('1 pending change(s)', $indexHtml);
         self::assertStringContainsString('/admin/config/view/site.settings', $indexHtml);
+        self::assertStringContainsString('class="muted-text card-intro"', $indexHtml);
+
+        $exportPos = strpos($indexHtml, 'Export to Sync');
+        $previewExportPos = strpos($indexHtml, 'Preview Export (Dry Run)');
+        self::assertNotFalse($exportPos);
+        self::assertNotFalse($previewExportPos);
+        self::assertLessThan($previewExportPos, $exportPos);
+
+        $importPos = strpos($indexHtml, 'Import Live');
+        $previewImportPos = strpos($indexHtml, 'Preview Import (Dry Run)');
+        self::assertNotFalse($importPos);
+        self::assertNotFalse($previewImportPos);
+        self::assertLessThan($previewImportPos, $importPos);
 
         // Prefix filter narrows list cleanly
         $prefixResp = $this->get('/admin/config?prefix=nonexistent.', $cookie);
@@ -454,6 +467,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString($preMutationSnapshotId, $mutatedIndexHtml);
         self::assertStringContainsString('Mutate tagline before rollback test', $mutatedIndexHtml);
         self::assertStringContainsString('Updated: 1', $mutatedIndexHtml);
+        self::assertStringContainsString('btn btn-danger-outline btn-sm', $mutatedIndexHtml);
 
         // 6. Preview config.rollback (dry_run=1) -> 200 diff preview, state remains mutated
         $dryRunRollback = $this->post('/admin/config/rollback', $cookie, [

@@ -103,7 +103,7 @@
             <h2 id="mint-token-heading" class="card-title">Mint Scoped AI Agent Token</h2>
             <span class="badge badge-actor-agent">Least-Privilege Scopes</span>
         </div>
-        <p class="muted-text">
+        <p class="muted-text card-intro">
             AI Agent Tokens authenticate via Bearer header or <code>PHRAME_MCP_TOKEN</code> and are strictly restricted to their explicit scopes — they never inherit human RBAC roles.
         </p>
 
@@ -122,6 +122,7 @@
                         name="name"
                         value="{{ create_form.name }}"
                         placeholder="e.g. editorial-draft-assistant"
+                        autocomplete="off"
                         required
                     >
                 </div>
@@ -268,7 +269,7 @@
                                             <input type="hidden" name="token_id" value="{{ token.id }}">
                                             <button
                                                 type="submit"
-                                                class="btn btn-danger btn-sm"
+                                                class="btn btn-danger-outline btn-sm"
                                                 data-confirm="Revoke AI Agent Token {{ token.name }}? Any agent using it will immediately lose access."
                                             >Revoke</button>
                                         </form>
