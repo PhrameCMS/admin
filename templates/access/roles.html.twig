@@ -80,6 +80,7 @@
                         name="name"
                         value="{{ create_form.name }}"
                         placeholder="e.g. content_reviewer"
+                        autocomplete="off"
                         required
                     >
                 </div>
@@ -95,6 +96,7 @@
                         name="label"
                         value="{{ create_form.label }}"
                         placeholder="e.g. Content Reviewer"
+                        autocomplete="off"
                         required
                     >
                 </div>
@@ -102,17 +104,39 @@
 
             <div class="form-field">
                 <span class="form-label">Permissions</span>
-                <div class="checkbox-grid">
-                    {% for perm in preset_permissions %}
-                        <label class="form-checkbox">
-                            <input
-                                type="checkbox"
-                                name="permissions[]"
-                                value="{{ perm }}"
-                                {% if perm in create_form.permissions %} checked{% endif %}
-                            >
-                            <code>{{ perm }}</code>
-                        </label>
+                <div class="permission-groups">
+                    {% for group in permission_groups %}
+                        <fieldset class="permission-group" data-permission-group="{{ group.id }}">
+                            <legend class="permission-group-legend">{{ group.label }}</legend>
+                            <div class="permission-group-header">
+                                <p class="muted-text permission-group-description">{{ group.description }}</p>
+                                <label class="form-checkbox permission-select-all" data-permission-select-all-wrap hidden>
+                                    <input
+                                        type="checkbox"
+                                        data-permission-select-all="{{ group.id }}"
+                                        aria-label="Select all {{ group.label }} permissions"
+                                    >
+                                    <span>Select all</span>
+                                </label>
+                            </div>
+                            <div class="checkbox-grid">
+                                {% for item in group.items %}
+                                    <label class="form-checkbox permission-option">
+                                        <input
+                                            type="checkbox"
+                                            name="permissions[]"
+                                            value="{{ item.value }}"
+                                            data-permission-item="{{ group.id }}"
+                                            {% if item.value in create_form.permissions %} checked{% endif %}
+                                        >
+                                        <span class="permission-option-text">
+                                            <code>{{ item.value }}</code>
+                                            <span class="permission-option-desc">{{ item.description }}</span>
+                                        </span>
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
                     {% endfor %}
                 </div>
             </div>

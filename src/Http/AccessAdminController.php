@@ -47,49 +47,29 @@ final readonly class AccessAdminController
     ];
 
     /** @var list<string> */
-    private const array PRESET_ROLE_PERMISSIONS = [
-        'schema.read',
-        'schema.write',
-        'entity.content.read',
-        'entity.content.create',
-        'entity.content.update',
-        'entity.content.delete',
-        'entity.content.transition',
-        'config.read',
-        'config.export',
-        'config.import',
-        'config.rollback',
-        'user.read',
-        'user.write',
-        'user.admin',
-        'role.read',
-        'role.admin',
-        'agent_token.read',
-        'agent_token.write',
-        'audit.read',
-        'proposal.read',
-        'proposal.create',
-        'proposal.review',
+    private const array ROLE_ENTITY_ACTIONS = [
+        'read',
+        'create',
+        'update',
+        'delete',
+        'transition',
     ];
 
     /** @var list<string> */
-    private const array PRESET_AGENT_SCOPES = [
-        'schema.read',
-        'entity.content.read',
-        'entity.content.create',
-        'entity.content.update',
-        'entity.content.transition',
-        'config.read',
-        'audit.read',
-        'user.read',
-        'role.read',
-        'agent_token.read',
-        'proposal.read',
-        'proposal.create',
-        'propose.schema.modify',
-        'propose.config.write',
-        'propose.entity.content.create',
-        'propose.entity.content.update',
+    private const array AGENT_ENTITY_ACTIONS = [
+        'read',
+        'create',
+        'update',
+        'transition',
+    ];
+
+    /** @var array<string, string> */
+    private const array ENTITY_ACTION_DESCRIPTIONS = [
+        'read' => 'View %s items',
+        'create' => 'Create %s items',
+        'update' => 'Edit %s items',
+        'delete' => 'Delete %s items',
+        'transition' => 'Change %s workflow states',
     ];
 
     /** @var list<array{value: string, label: string}> */
@@ -548,6 +528,9 @@ final readonly class AccessAdminController
             return $this->renderForbidden($request, $exception->getMessage());
         }
 
+        $entityTypes = $this->discoverEntityTypes($context);
+        $permissionGroups = self::buildRolePermissionGroups($entityTypes);
+
         return $this->responder->renderPage(
             request: $request,
             template: 'access/roles.html.twig',
@@ -557,7 +540,8 @@ final readonly class AccessAdminController
                 'form_errors' => $formErrors,
                 'roles' => $roles,
                 'role_count' => count($roles),
-                'preset_permissions' => self::PRESET_ROLE_PERMISSIONS,
+                'permission_groups' => $permissionGroups,
+                'preset_permissions' => self::flattenPermissionGroups($permissionGroups),
                 'create_form' => [
                     'name' => $createForm['name'] ?? '',
                     'label' => $createForm['label'] ?? '',
@@ -657,6 +641,9 @@ final readonly class AccessAdminController
             ? ($this->resolveActorLabel($selectedOnBehalfOf, ActorType::Human->value) ?? $selectedOnBehalfOf)
             : '';
 
+        $entityTypes = $this->discoverEntityTypes($context);
+        $scopeGroups = self::buildAgentScopeGroups($entityTypes);
+
         return $this->responder->renderPage(
             request: $request,
             template: 'access/agent_tokens.html.twig',
@@ -672,7 +659,8 @@ final readonly class AccessAdminController
                 'token_count' => count($tokens),
                 'active_token_count' => $activeCount,
                 'revoked_token_count' => $revokedCount,
-                'preset_scopes' => self::PRESET_AGENT_SCOPES,
+                'scope_groups' => $scopeGroups,
+                'preset_scopes' => self::flattenPermissionGroups($scopeGroups),
                 'ttl_options' => self::TTL_OPTIONS,
                 'create_form' => [
                     'name' => $createForm['name'] ?? '',
@@ -685,6 +673,257 @@ final readonly class AccessAdminController
             ],
             status: $status,
         );
+    }
+
+    /**
+     * Discovers defined entity types via `entity.schema` when the actor is permitted,
+     * falling back to `['content']` if the schema is empty or inaccessible.
+     *
+     * @return list<string>
+     */
+    private function discoverEntityTypes(ExecutionContext $context): array
+    {
+        $entityTypes = [];
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.schema',
+                input: [],
+                context: $context,
+            ));
+            $schemas = $result->data['schemas'] ?? null;
+            if (is_array($schemas)) {
+                foreach (array_keys($schemas) as $entityType) {
+                    if (is_string($entityType) && trim($entityType) !== '') {
+                        $entityTypes[] = trim($entityType);
+                    }
+                }
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return ['content'];
+        }
+
+        if ($entityTypes === []) {
+            return ['content'];
+        }
+
+        $entityTypes = array_values(array_unique($entityTypes));
+        usort(
+            $entityTypes,
+            static function (string $a, string $b): int {
+                if ($a === 'content' && $b !== 'content') {
+                    return -1;
+                }
+                if ($b === 'content' && $a !== 'content') {
+                    return 1;
+                }
+
+                return strcmp($a, $b);
+            },
+        );
+
+        return $entityTypes;
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }>
+     */
+    private static function buildRolePermissionGroups(array $entityTypes): array
+    {
+        $entityItems = [];
+        foreach ($entityTypes as $entityType) {
+            $typeLabel = self::humanizeEntityType($entityType);
+            foreach (self::ROLE_ENTITY_ACTIONS as $action) {
+                $entityItems[] = [
+                    'value' => sprintf('entity.%s.%s', $entityType, $action),
+                    'description' => sprintf(self::ENTITY_ACTION_DESCRIPTIONS[$action], $typeLabel),
+                ];
+            }
+        }
+
+        return [
+            [
+                'id' => 'content_entities',
+                'label' => 'Content & Entities',
+                'description' => 'Read, create, edit, delete, and transition entities across defined entity types.',
+                'items' => $entityItems,
+            ],
+            [
+                'id' => 'schema_modeling',
+                'label' => 'Schema & Modeling',
+                'description' => 'Inspect compiled JSON Schemas and manage entity types, bundles, and fields.',
+                'items' => [
+                    ['value' => 'schema.read', 'description' => 'Inspect entity types, bundles, and JSON Schemas'],
+                    ['value' => 'schema.modify', 'description' => 'Create and modify entity types, bundles, and fields'],
+                ],
+            ],
+            [
+                'id' => 'config_sync',
+                'label' => 'Configuration Sync',
+                'description' => 'Read, update, export, import, and roll back system configuration.',
+                'items' => [
+                    ['value' => 'config.read', 'description' => 'Read active configuration, diffs, and snapshots'],
+                    ['value' => 'config.write', 'description' => 'Update configuration objects such as Appearance settings'],
+                    ['value' => 'config.export', 'description' => 'Export active configuration to sync storage'],
+                    ['value' => 'config.import', 'description' => 'Import configuration from sync storage and roll back snapshots'],
+                ],
+            ],
+            [
+                'id' => 'users_roles',
+                'label' => 'Users & Roles',
+                'description' => 'View and manage human accounts, credentials, and RBAC roles.',
+                'items' => [
+                    ['value' => 'user.read', 'description' => 'View user accounts'],
+                    ['value' => 'user.write', 'description' => 'Create user accounts and set passwords'],
+                    ['value' => 'user.admin', 'description' => 'Assign RBAC roles to users'],
+                    ['value' => 'role.read', 'description' => 'View RBAC roles and permissions'],
+                    ['value' => 'role.admin', 'description' => 'Create RBAC roles'],
+                ],
+            ],
+            [
+                'id' => 'ai_audit',
+                'label' => 'AI Governance & Audit',
+                'description' => 'Manage scoped AI Agent Tokens and inspect the immutable audit trail.',
+                'items' => [
+                    ['value' => 'agent_token.read', 'description' => 'View issued AI Agent Tokens'],
+                    ['value' => 'agent_token.write', 'description' => 'Mint and revoke AI Agent Tokens'],
+                    ['value' => 'audit.read', 'description' => 'View the immutable audit log'],
+                ],
+            ],
+            [
+                'id' => 'proposals',
+                'label' => 'Proposals',
+                'description' => 'Submit, inspect, and review human-in-the-loop change proposals.',
+                'items' => [
+                    ['value' => 'proposal.read', 'description' => 'View proposals and proposed diffs'],
+                    ['value' => 'proposal.create', 'description' => 'Submit new change proposals'],
+                    ['value' => 'proposal.review', 'description' => 'Approve, force-approve, or reject proposals'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }>
+     */
+    private static function buildAgentScopeGroups(array $entityTypes): array
+    {
+        $entityItems = [];
+        $proposalItems = [
+            ['value' => 'proposal.read', 'description' => 'View proposals and proposed diffs'],
+            ['value' => 'proposal.create', 'description' => 'Submit new change proposals'],
+            ['value' => 'propose.schema.modify', 'description' => 'Propose schema changes for human review'],
+            ['value' => 'propose.config.write', 'description' => 'Propose configuration updates for human review'],
+        ];
+
+        foreach ($entityTypes as $entityType) {
+            $typeLabel = self::humanizeEntityType($entityType);
+            foreach (self::AGENT_ENTITY_ACTIONS as $action) {
+                $entityItems[] = [
+                    'value' => sprintf('entity.%s.%s', $entityType, $action),
+                    'description' => sprintf(self::ENTITY_ACTION_DESCRIPTIONS[$action], $typeLabel),
+                ];
+            }
+
+            $proposalItems[] = [
+                'value' => sprintf('propose.entity.%s.create', $entityType),
+                'description' => sprintf('Propose creating %s items', $typeLabel),
+            ];
+            $proposalItems[] = [
+                'value' => sprintf('propose.entity.%s.update', $entityType),
+                'description' => sprintf('Propose updating %s items', $typeLabel),
+            ];
+        }
+
+        return [
+            [
+                'id' => 'content_entities',
+                'label' => 'Content & Entities',
+                'description' => 'Direct read and editorial operations across defined entity types.',
+                'items' => $entityItems,
+            ],
+            [
+                'id' => 'schema_modeling',
+                'label' => 'Schema & Modeling',
+                'description' => 'Inspect compiled JSON Schemas for entity discovery.',
+                'items' => [
+                    ['value' => 'schema.read', 'description' => 'Inspect entity types, bundles, and JSON Schemas'],
+                ],
+            ],
+            [
+                'id' => 'config_sync',
+                'label' => 'Configuration Sync',
+                'description' => 'Read active configuration and inspect sync diffs.',
+                'items' => [
+                    ['value' => 'config.read', 'description' => 'Read active configuration, diffs, and snapshots'],
+                ],
+            ],
+            [
+                'id' => 'users_roles',
+                'label' => 'Users & Roles',
+                'description' => 'Read-only access to human user and role directories.',
+                'items' => [
+                    ['value' => 'user.read', 'description' => 'View user accounts'],
+                    ['value' => 'role.read', 'description' => 'View RBAC roles and permissions'],
+                ],
+            ],
+            [
+                'id' => 'ai_audit',
+                'label' => 'AI Governance & Audit',
+                'description' => 'Inspect agent tokens and the immutable audit trail.',
+                'items' => [
+                    ['value' => 'agent_token.read', 'description' => 'View issued AI Agent Tokens'],
+                    ['value' => 'audit.read', 'description' => 'View the immutable audit log'],
+                ],
+            ],
+            [
+                'id' => 'proposals',
+                'label' => 'Proposals',
+                'description' => 'Submit dry-run validated change proposals without direct write access.',
+                'items' => $proposalItems,
+            ],
+        ];
+    }
+
+    /**
+     * @param list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }> $groups
+     *
+     * @return list<string>
+     */
+    private static function flattenPermissionGroups(array $groups): array
+    {
+        $values = [];
+        foreach ($groups as $group) {
+            foreach ($group['items'] as $item) {
+                $values[] = $item['value'];
+            }
+        }
+
+        return $values;
+    }
+
+    private static function humanizeEntityType(string $entityType): string
+    {
+        return ucwords(str_replace(['_', '-'], ' ', $entityType));
     }
 
     /**
