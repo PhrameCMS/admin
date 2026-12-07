@@ -49,25 +49,50 @@
                 </noscript>
             </div>
             <nav class="admin-nav">
+                {% macro render_nav_items(items, is_sublist = false) %}
+                    {% import _self as nav_macros %}
+                    <ul class="{{ is_sublist ? 'admin-nav-sublist' : 'admin-nav-list' }}">
+                        {% for item in items %}
+                            {% set item_external = item.external|default(false) %}
+                            {% set item_badge = item.badge|default(null) %}
+                            {% set item_children = item.children|default([]) %}
+                            {% set item_has_active_child = item.has_active_child|default(false) %}
+                            <li class="admin-nav-item{% if item_children is not empty %} has-children{% endif %}{% if item_has_active_child %} has-active-child{% endif %}">
+                                <a
+                                    class="{{ is_sublist ? 'admin-nav-sublink' : 'admin-nav-link' }}{% if item.active %} is-active{% endif %}"
+                                    href="{{ item.path }}"
+                                    title="{{ item.label }}"
+                                    data-tooltip="{{ item.label }}"
+                                    {% if item.active %}aria-current="page"{% endif %}
+                                    {% if item_external %}target="_blank" rel="noopener noreferrer"{% endif %}
+                                >
+                                    {% if not is_sublist or (item.icon is defined and item.icon is not null) %}
+                                        {% include 'partials/nav_icon.html.twig' with { icon: item.icon|default(item.id) } only %}
+                                    {% endif %}
+                                    <span class="admin-nav-label">{{ item.label }}</span>
+                                    {% if item_badge is not null and item_badge != '' %}
+                                        <span class="admin-nav-badge">{{ item_badge }}</span>
+                                    {% endif %}
+                                    {% if item_external %}
+                                        <svg class="admin-nav-external-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                                            <polyline points="15 3 21 3 21 9"></polyline>
+                                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                                        </svg>
+                                    {% endif %}
+                                </a>
+                                {% if item_children is not empty %}
+                                    {{ nav_macros.render_nav_items(item_children, true) }}
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endmacro %}
+                {% import _self as nav_macros %}
                 {% for group in nav_groups %}
                     <div class="admin-nav-group">
                         <div class="admin-nav-group-label">{{ group.label }}</div>
-                        <ul class="admin-nav-list">
-                            {% for item in group.items %}
-                                <li>
-                                    <a
-                                        class="admin-nav-link{% if item.active %} is-active{% endif %}"
-                                        href="{{ item.path }}"
-                                        title="{{ item.label }}"
-                                        data-tooltip="{{ item.label }}"
-                                        {% if item.active %}aria-current="page"{% endif %}
-                                    >
-                                        {% include 'partials/nav_icon.html.twig' with { icon: item.id } only %}
-                                        <span class="admin-nav-label">{{ item.label }}</span>
-                                    </a>
-                                </li>
-                            {% endfor %}
-                        </ul>
+                        {{ nav_macros.render_nav_items(group.items, false) }}
                     </div>
                 {% endfor %}
             </nav>

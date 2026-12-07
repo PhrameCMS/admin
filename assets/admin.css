@@ -190,6 +190,80 @@ pre {
     color: #ffffff;
 }
 
+.admin-nav-badge {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background-color: rgba(148, 163, 184, 0.24);
+    color: #f8fafc;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.3;
+    flex-shrink: 0;
+}
+
+.admin-nav-link.is-active .admin-nav-badge,
+.admin-nav-sublink.is-active .admin-nav-badge {
+    background-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.admin-nav-external-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+    margin-left: auto;
+    opacity: 0.75;
+    flex-shrink: 0;
+}
+
+.admin-nav-badge + .admin-nav-external-icon {
+    margin-left: 0.25rem;
+}
+
+.admin-nav-sublist {
+    list-style: none;
+    margin: 0.2rem 0 0.25rem 0.9rem;
+    padding: 0 0 0 0.65rem;
+    border-left: 1px solid rgba(203, 213, 225, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.admin-nav-sublink {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: var(--admin-radius-sm);
+    color: var(--admin-sidebar-text);
+    font-size: 0.84rem;
+    font-weight: 500;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.admin-nav-sublink .admin-nav-icon {
+    width: 0.9rem;
+    height: 0.9rem;
+    opacity: 0.8;
+}
+
+.admin-nav-sublink:hover {
+    background-color: var(--admin-sidebar-active-bg);
+    color: var(--admin-sidebar-active-text);
+    text-decoration: none;
+}
+
+.admin-nav-sublink.is-active {
+    background-color: var(--admin-sidebar-active-bg);
+    color: #ffffff;
+    font-weight: 600;
+}
+
 .admin-sidebar-footer {
     margin-top: auto;
     padding-top: 0.75rem;
@@ -292,7 +366,10 @@ pre {
     }
 
     .admin-shell.is-rail-collapsed .admin-brand-text,
-    .admin-shell.is-rail-collapsed .admin-rail-toggle-label {
+    .admin-shell.is-rail-collapsed .admin-rail-toggle-label,
+    .admin-shell.is-rail-collapsed .admin-nav-badge,
+    .admin-shell.is-rail-collapsed .admin-nav-external-icon,
+    .admin-shell.is-rail-collapsed .admin-nav-sublist {
         display: none;
     }
 

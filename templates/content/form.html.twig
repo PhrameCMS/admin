@@ -87,10 +87,20 @@
                     <span>Revision: <code>{{ entity.revision_id }}</code></span>
                     <span>Updated: {{ entity.updated_at }}</span>
                 </div>
-                <a
-                    class="btn btn-secondary btn-sm"
-                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/revisions"
-                >Revision History</a>
+                <div class="inline-actions">
+                    {% if entity.preview_url is defined and entity.preview_url is not null %}
+                        <a
+                            class="btn btn-secondary btn-sm"
+                            href="{{ entity.preview_url }}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >View on site <span aria-hidden="true">&#8599;</span></a>
+                    {% endif %}
+                    <a
+                        class="btn btn-secondary btn-sm"
+                        href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/revisions"
+                    >Revision History</a>
+                </div>
             </div>
 
             {% if entity.allowed_transitions is not empty %}

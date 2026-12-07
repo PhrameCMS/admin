@@ -8,10 +8,12 @@ use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
+use PhrameCms\Admin\Contract\AdminDashboardWidgetInterface;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
@@ -244,6 +246,12 @@ final readonly class AdminModule implements ModuleInterface
                 operationRegistry: $container->has(OperationRegistry::class)
                     ? self::resolveTyped($container, OperationRegistry::class)
                     : null,
+                operationBus: $container->has(OperationBus::class)
+                    ? self::resolveTyped($container, OperationBus::class)
+                    : null,
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
             [AdminMenuProviderInterface::SERVICE_TAG],
         );
@@ -377,6 +385,10 @@ final readonly class AdminModule implements ModuleInterface
                 operationRegistry: $container->has(OperationRegistry::class)
                     ? self::resolveTyped($container, OperationRegistry::class)
                     : null,
+                dashboardWidgets: self::resolveDashboardWidgets($container),
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 
@@ -399,6 +411,7 @@ final readonly class AdminModule implements ModuleInterface
                     ? self::resolveTyped($container, EntitySchemaRegistryInterface::class)
                     : null,
                 referenceOptionResolver: self::resolveTyped($container, EntityReferenceOptionResolver::class),
+                previewUrlProviders: self::resolvePreviewUrlProviders($container),
             ),
         );
 
@@ -485,6 +498,56 @@ final readonly class AdminModule implements ModuleInterface
     }
 
     public function boot(ContainerInterface $container): void {}
+
+    /**
+     * @return list<AdminDashboardWidgetInterface>
+     */
+    private static function resolveDashboardWidgets(ContainerInterface $container): array
+    {
+        $widgets = [];
+
+        if ($container instanceof TaggedContainerInterface) {
+            foreach ($container->tagged(AdminDashboardWidgetInterface::SERVICE_TAG) as $widget) {
+                if (!$widget instanceof AdminDashboardWidgetInterface) {
+                    throw new AdminException(sprintf(
+                        'Service tagged "%s" must implement %s, got %s.',
+                        AdminDashboardWidgetInterface::SERVICE_TAG,
+                        AdminDashboardWidgetInterface::class,
+                        get_debug_type($widget),
+                    ));
+                }
+
+                $widgets[] = $widget;
+            }
+        }
+
+        return $widgets;
+    }
+
+    /**
+     * @return list<EntityPreviewUrlProviderInterface>
+     */
+    private static function resolvePreviewUrlProviders(ContainerInterface $container): array
+    {
+        $providers = [];
+
+        if ($container instanceof TaggedContainerInterface) {
+            foreach ($container->tagged(EntityPreviewUrlProviderInterface::SERVICE_TAG) as $provider) {
+                if (!$provider instanceof EntityPreviewUrlProviderInterface) {
+                    throw new AdminException(sprintf(
+                        'Service tagged "%s" must implement %s, got %s.',
+                        EntityPreviewUrlProviderInterface::SERVICE_TAG,
+                        EntityPreviewUrlProviderInterface::class,
+                        get_debug_type($provider),
+                    ));
+                }
+
+                $providers[] = $provider;
+            }
+        }
+
+        return $providers;
+    }
 
     /**
      * @return list<FieldFormWidgetInterface>
