@@ -12,6 +12,7 @@
             <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
                 <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
                 <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-expand-btn" aria-pressed="false" data-md-expand title="Toggle expanded focus mode">Expand</button>
             </div>
         </div>
         <textarea
@@ -303,7 +304,7 @@
                     {% endfor %}
                 </select>
             {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 8, 'field_' ~ field.name, field.required) }}
+                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 16, 'field_' ~ field.name, field.required) }}
             {% elseif field.input_type == 'textarea' %}
                 <textarea
                     class="form-textarea"
@@ -313,14 +314,21 @@
                     {% if field.required %}required{% endif %}
                 >{{ field.value }}</textarea>
             {% elseif field.input_type == 'json' %}
-                <textarea
-                    class="form-textarea form-textarea-mono"
-                    id="field_{{ field.name }}"
-                    name="fields[{{ field.name }}]"
-                    rows="5"
-                    placeholder='{"key": "value"}'
-                    {% if field.required %}required{% endif %}
-                >{{ field.value }}</textarea>
+                <div class="json-editor" data-json-editor>
+                    <div class="json-toolbar" data-json-toolbar hidden>
+                        <span class="json-status muted-text" data-json-status aria-live="polite"></span>
+                        <button type="button" class="btn btn-secondary btn-sm" data-json-format>Format JSON</button>
+                    </div>
+                    <textarea
+                        class="form-textarea form-textarea-mono"
+                        id="field_{{ field.name }}"
+                        name="fields[{{ field.name }}]"
+                        rows="6"
+                        placeholder='{"key": "value"}'
+                        data-json-input
+                        {% if field.required %}required{% endif %}
+                    >{{ field.value }}</textarea>
+                </div>
             {% elseif field.field_type == 'color' and not (field.has_custom_widget is defined and field.has_custom_widget) %}
                 {% set color_picker_value = field.value matches '/\\A#[0-9a-fA-F]{6}\\z/' ? field.value|lower : '#000000' %}
                 {% if field.required %}

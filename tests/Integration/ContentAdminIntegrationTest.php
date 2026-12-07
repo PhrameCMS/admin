@@ -368,9 +368,9 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('aria-label="Add item (Tags)"', $editHtml);
         self::assertStringContainsString('>+ Add item</button>', $editHtml);
 
-        // Primary CTA precedes Preview (Dry Run) and Cancel
+        // Primary CTA precedes Validate & Preview Diff and Cancel
         $savePos = strpos($editHtml, 'Save Changes');
-        $previewPos = strpos($editHtml, 'Preview (Dry Run)');
+        $previewPos = strpos($editHtml, 'Validate &amp; Preview Diff');
         $cancelPos = strpos($editHtml, '>Cancel</a>');
         if ($cancelPos === false) {
             $cancelPos = strpos($editHtml, "Cancel\n");
@@ -1732,6 +1732,235 @@ final class ContentAdminIntegrationTest extends TestCase
         $editHtml = (string) $editResp->getBody();
 
         self::assertFieldOrderInFormHtml($editHtml, ['title', 'summary', 'tags', 'body']);
+    }
+
+    public function testTwoColumnWorkbenchStickySaveIncomingReferencesChangedOnlyDryRunDiffAndExplicitDefaultState(): void
+    {
+        $authorId = $this->seedFullNineFieldBundleAndAuthor();
+        $ctx = $this->adminContext();
+
+        // Add a bundle with default_state=published and a markdown field
+        $this->operationBus->execute(new OperationRequest('bundle.create', [
+            'entity_type' => 'content',
+            'id' => 'announcement',
+            'label' => 'Announcement',
+            'default_state' => 'published',
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'content_md',
+            'type' => 'text',
+            'cardinality' => 1,
+            'settings' => ['format' => 'markdown'],
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'announcement',
+            'field_name' => 'title',
+            'label' => 'Title',
+            'required' => true,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'announcement',
+            'field_name' => 'content_md',
+            'label' => 'Body (Markdown)',
+            'required' => false,
+        ], $ctx));
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. Create form for draft-default bundle shows Bundle default (Draft), form="content-entity-form", JSON toolbar
+        $richCreateHtml = (string) $this->get('/admin/content/content/rich_article/create', $cookie)->getBody();
+        self::assertStringContainsString('class="content-workbench"', $richCreateHtml);
+        self::assertStringContainsString('id="content-entity-form"', $richCreateHtml);
+        self::assertStringContainsString('form="content-entity-form"', $richCreateHtml);
+        self::assertStringContainsString('data-dirty-guard', $richCreateHtml);
+        self::assertStringContainsString('data-shortcut-save', $richCreateHtml);
+        self::assertStringContainsString('<option value="">Bundle default (Draft)</option>', $richCreateHtml);
+        self::assertStringContainsString('data-json-editor', $richCreateHtml);
+        self::assertStringContainsString('data-json-format', $richCreateHtml);
+        self::assertStringContainsString('Format JSON', $richCreateHtml);
+        self::assertMatchesRegularExpression('/name="log_message"[^>]*form="content-entity-form"/', $richCreateHtml);
+        self::assertMatchesRegularExpression('/name="state"[^>]*form="content-entity-form"/', $richCreateHtml);
+
+        // 2. Create form for published-default bundle shows Bundle default (Published) and rows="16" Markdown + Expand toggle
+        $annCreateHtml = (string) $this->get('/admin/content/content/announcement/create', $cookie)->getBody();
+        self::assertStringContainsString('<option value="">Bundle default (Published)</option>', $annCreateHtml);
+        self::assertStringContainsString('rows="16"', $annCreateHtml);
+        self::assertStringContainsString('data-md-expand', $annCreateHtml);
+
+        // 3. Create two rich_article entities referencing $authorId
+        $art1Res = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'rich_article',
+            'fields' => [
+                'title' => 'First Referencing Article',
+                'slug' => 'first-ref-article',
+                'author' => $authorId,
+                'body' => "Initial line 1\nInitial line 2",
+            ],
+        ], $ctx));
+        $art1Entity = $art1Res->data['entity'] ?? null;
+        self::assertIsArray($art1Entity);
+        $art1Id = is_string($art1Entity['id'] ?? null) ? $art1Entity['id'] : '';
+        self::assertNotSame('', $art1Id);
+
+        $art2Res = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'rich_article',
+            'state' => 'published',
+            'fields' => [
+                'title' => 'Second Referencing Article',
+                'slug' => 'second-ref-article',
+                'author' => $authorId,
+            ],
+        ], $ctx));
+        $art2Entity = $art2Res->data['entity'] ?? null;
+        self::assertIsArray($art2Entity);
+        $art2Id = is_string($art2Entity['id'] ?? null) ? $art2Entity['id'] : '';
+        self::assertNotSame('', $art2Id);
+
+        // 4. Edit page for Author displays Incoming References panel ("Referenced by 2 items") with links,
+        // sidebar metadata (Copy ID, Revision #1, author, Revision History), verb transitions, and collapsible Danger Zone
+        $authorEditResp = $this->get("/admin/content/content/author/{$authorId}/edit", $cookie);
+        self::assertSame(200, $authorEditResp->getStatusCode());
+        $authorEditHtml = (string) $authorEditResp->getBody();
+
+        self::assertStringContainsString('Referenced by 2 items', $authorEditHtml);
+        self::assertStringContainsString(sprintf('/admin/content/content/rich_article/%s/edit', $art1Id), $authorEditHtml);
+        self::assertStringContainsString(sprintf('/admin/content/content/rich_article/%s/edit', $art2Id), $authorEditHtml);
+        self::assertStringContainsString('First Referencing Article', $authorEditHtml);
+        self::assertStringContainsString('Second Referencing Article', $authorEditHtml);
+        self::assertStringContainsString(sprintf('data-copy-text="%s"', $authorId), $authorEditHtml);
+        self::assertStringContainsString('<strong>#1</strong>', $authorEditHtml);
+        self::assertStringContainsString('Revision History', $authorEditHtml);
+        self::assertStringContainsString('<details class="card danger-zone danger-zone-details">', $authorEditHtml);
+        self::assertStringContainsString('Remove incoming references before deleting.', $authorEditHtml);
+        self::assertStringContainsString('>Publish</button>', $authorEditHtml);
+        self::assertStringContainsString('>Submit for Review</button>', $authorEditHtml);
+
+        // 5. Dry-Run Preview on Edit separates changed fields from unchanged fields in <details> and applies pre-wrap
+        $dryRunResp = $this->post("/admin/content/content/rich_article/{$art1Id}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => [
+                'title' => 'Updated Referencing Article',
+                'slug' => 'first-ref-article',
+                'author' => $authorId,
+                'body' => "Initial line 1\nInitial line 2",
+            ],
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+
+        self::assertStringContainsString('Dry-Run Preview — Update', $dryRunHtml);
+        self::assertStringContainsString('class="diff-cell-pre"', $dryRunHtml);
+        self::assertStringContainsString('<details class="diff-unchanged-details">', $dryRunHtml);
+        self::assertStringContainsString('Show 3 unchanged fields', $dryRunHtml);
+        // Changed row appears before the collapsed unchanged <details> section
+        $changedPos = strpos($dryRunHtml, 'Updated Referencing Article');
+        $unchangedDetailsPos = strpos($dryRunHtml, '<details class="diff-unchanged-details">');
+        self::assertNotFalse($changedPos);
+        self::assertNotFalse($unchangedDetailsPos);
+        self::assertLessThan($unchangedDetailsPos, $changedPos);
+
+        // 6. Graceful handling when entity.references is denied by RBAC
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $now = new DateTimeImmutable('2026-11-24T12:00:00Z', new DateTimeZone('UTC'));
+        $roles->save(new Role(
+            id: 'role_no_refs',
+            name: 'no_refs',
+            label: 'No References',
+            permissions: ['schema.read', 'entity.content.author.read', 'entity.content.author.update'],
+        ));
+        $users->save(new User(
+            id: 'user_no_refs',
+            username: 'no_refs_editor',
+            email: 'norefs@example.test',
+            active: true,
+            roleIds: ['role_no_refs'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('norefs-password', PASSWORD_ARGON2ID),
+        ));
+
+        // Verify edit page renders cleanly even when entity.references denies via custom PolicyEnforcer
+        $spyRegistry = new \PhrameCms\Core\Operation\OperationRegistry();
+        $spyRegistry->register(new class implements \PhrameCms\Core\Contract\OperationInterface {
+            public function metadata(): \PhrameCms\Core\Operation\OperationMetadata
+            {
+                return new \PhrameCms\Core\Operation\OperationMetadata('entity.schema', 'Stub schema', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): \PhrameCms\Core\Operation\OperationResult
+            {
+                return new \PhrameCms\Core\Operation\OperationResult(data: [
+                    'schema' => ['title' => 'Author', 'type' => 'object', 'properties' => ['name' => ['type' => 'string', 'title' => 'Name']]],
+                ]);
+            }
+        });
+        $spyRegistry->register(new class ($authorId) implements \PhrameCms\Core\Contract\OperationInterface {
+            public function __construct(private readonly string $id) {}
+
+            public function metadata(): \PhrameCms\Core\Operation\OperationMetadata
+            {
+                return new \PhrameCms\Core\Operation\OperationMetadata('entity.get', 'Stub get', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): \PhrameCms\Core\Operation\OperationResult
+            {
+                return new \PhrameCms\Core\Operation\OperationResult(data: [
+                    'entity' => [
+                        'id' => $this->id,
+                        'entityType' => 'content',
+                        'bundle' => 'author',
+                        'revisionId' => 'rev_1',
+                        'state' => 'draft',
+                        'createdAt' => '2026-11-24T12:00:00Z',
+                        'updatedAt' => '2026-11-24T12:00:00Z',
+                        'createdBy' => 'user_admin',
+                        'updatedBy' => 'user_admin',
+                        'fields' => ['name' => 'Jane Doe'],
+                    ],
+                ]);
+            }
+        });
+        $spyRegistry->register(new class implements \PhrameCms\Core\Contract\OperationInterface {
+            public function metadata(): \PhrameCms\Core\Operation\OperationMetadata
+            {
+                return new \PhrameCms\Core\Operation\OperationMetadata('entity.references', 'Deny refs', ['type' => 'object'], ['type' => 'object']);
+            }
+
+            public function execute(array $input, ExecutionContext $context): \PhrameCms\Core\Operation\OperationResult
+            {
+                throw new \PhrameCms\Core\Exception\AuthorizationException('entity.references denied');
+            }
+        });
+
+        $responder = $this->kernel->container()->get(AdminResponder::class);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+        $degradedController = new ContentAdminController(
+            operationBus: new OperationBus(
+                $spyRegistry,
+                new \PhrameCms\Core\Security\AllowAllPolicyEnforcer(),
+                new \PhrameCms\Core\Schema\JsonSchemaValidator(),
+                new \PhrameCms\Core\Audit\NullAuditLogger(),
+            ),
+            schemaFormMapper: new \PhrameCms\Admin\Form\SchemaFormMapper(),
+            responder: $responder,
+        );
+        $degradedReq = $this->psr17
+            ->createServerRequest('GET', "http://localhost/admin/content/content/author/{$authorId}/edit")
+            ->withAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE, ['entity_type' => 'content', 'bundle' => 'author', 'id' => $authorId])
+            ->withAttribute(\PhrameCms\User\Http\BearerAuthMiddleware::ACTOR_ATTRIBUTE, new AuthenticatedActor('user_no_refs', ActorType::Human, roleIds: ['role_no_refs']));
+        $degradedResp = $degradedController->editForm($degradedReq);
+        self::assertSame(200, $degradedResp->getStatusCode());
+        self::assertStringContainsString('Incoming reference lookup is unavailable for your role.', (string) $degradedResp->getBody());
     }
 
     /**

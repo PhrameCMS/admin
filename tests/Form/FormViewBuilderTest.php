@@ -247,6 +247,44 @@ final class FormViewBuilderTest extends TestCase
         self::assertNull($deleteDiff['state_after']);
         self::assertNull($deleteDiff['after_json']);
         self::assertSame('removed', $deleteDiff['rows'][0]['status']);
+        self::assertCount(1, $deleteDiff['changed_rows']);
+        self::assertSame([], $deleteDiff['unchanged_rows']);
+
+        // Changed vs unchanged separation + human field label mapping
+        $labeledDiff = $builder->buildDiffPreview(
+            'Update',
+            [
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'Old Title',
+                    'slug' => 'same-slug',
+                    'body' => "Line 1\nLine 2",
+                ],
+            ],
+            [
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'New Title',
+                    'slug' => 'same-slug',
+                    'body' => "Line 1\nLine 2",
+                    'summary' => 'Added summary',
+                ],
+            ],
+            [
+                'title' => 'Headline',
+                'slug' => 'URL Slug',
+                'body' => 'Body (Markdown)',
+                'summary' => 'Summary',
+            ],
+        );
+
+        self::assertCount(4, $labeledDiff['rows']);
+        self::assertCount(2, $labeledDiff['changed_rows']);
+        self::assertCount(2, $labeledDiff['unchanged_rows']);
+        self::assertSame(['title', 'summary'], array_column($labeledDiff['changed_rows'], 'field'));
+        self::assertSame(['Headline', 'Summary'], array_column($labeledDiff['changed_rows'], 'label'));
+        self::assertSame(['slug', 'body'], array_column($labeledDiff['unchanged_rows'], 'field'));
+        self::assertSame(['URL Slug', 'Body (Markdown)'], array_column($labeledDiff['unchanged_rows'], 'label'));
     }
 
     public function testFormatsDisplayValues(): void

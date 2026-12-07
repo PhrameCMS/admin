@@ -11,6 +11,7 @@ use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
@@ -533,7 +534,12 @@ final readonly class ContentAdminController
                 entity: null,
                 selectedState: $selectedState,
                 logMessage: $logMessage,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview('Create', $diff['before'], $diff['after']),
+                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                    'Create',
+                    $diff['before'],
+                    $diff['after'],
+                    self::descriptorLabelMap($descriptors),
+                ),
                 status: 200,
             );
         }
@@ -729,7 +735,12 @@ final readonly class ContentAdminController
                 isRawSubmission: true,
                 entity: $entity,
                 logMessage: $logMessage,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview('Update', $diff['before'], $diff['after']),
+                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                    'Update',
+                    $diff['before'],
+                    $diff['after'],
+                    self::descriptorLabelMap($descriptors),
+                ),
                 status: 200,
             );
         }
@@ -836,6 +847,7 @@ final readonly class ContentAdminController
                     sprintf('Transition to %s', $targetState),
                     $diff['before'],
                     $diff['after'],
+                    self::descriptorLabelMap($descriptors),
                 ),
                 status: 200,
             );
@@ -934,7 +946,12 @@ final readonly class ContentAdminController
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
                 entity: $entity,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview('Delete', $diff['before'], $diff['after']),
+                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                    'Delete',
+                    $diff['before'],
+                    $diff['after'],
+                    self::descriptorLabelMap($descriptors),
+                ),
                 status: 200,
             );
         }
@@ -1093,6 +1110,32 @@ final readonly class ContentAdminController
             ? sprintf('/admin/content/%s/%s/%s/edit', $entityType, $bundle, rawurlencode($entity['id']))
             : sprintf('/admin/content/%s/%s/create', $entityType, $bundle);
 
+        $bundleDefaultState = $this->resolveBundleDefaultState($entityType, $bundle, $bundleSchema);
+        $workflowStateLabels = [];
+        foreach (WorkflowState::values() as $wfState) {
+            $workflowStateLabels[$wfState] = self::workflowStateLabel($wfState);
+        }
+
+        $transitionActions = [];
+        $incomingReferences = null;
+        $entityRevisionNumber = null;
+        $entityStateLabel = null;
+
+        if ($mode === 'edit' && $entity !== null) {
+            $entityStateLabel = self::workflowStateLabel($entity['state']);
+            foreach ($entity['allowed_transitions'] as $targetState) {
+                $transitionActions[] = [
+                    'state' => $targetState,
+                    'label' => self::workflowTransitionVerb($targetState),
+                    'is_primary' => $targetState === WorkflowState::Published->value,
+                    'requires_confirm' => $entity['state'] === WorkflowState::Published->value && $targetState !== WorkflowState::Published->value,
+                ];
+            }
+
+            $incomingReferences = $this->loadIncomingReferences($entity['id'], $context);
+            $entityRevisionNumber = $this->resolveCurrentRevisionNumber($entity['id'], $entity['revision_id'], $context);
+        }
+
         return $this->responder->renderPage(
             request: $request,
             template: 'content/form.html.twig',
@@ -1102,12 +1145,19 @@ final readonly class ContentAdminController
                 'entity_type' => $entityType,
                 'bundle' => $bundle,
                 'bundle_title' => $bundleTitle,
+                'bundle_default_state' => $bundleDefaultState->value,
+                'bundle_default_state_label' => self::workflowStateLabel($bundleDefaultState->value),
                 'action_url' => $actionUrl,
                 'fields' => $fieldViews,
                 'entity' => $entity,
+                'entity_state_label' => $entityStateLabel,
+                'entity_revision_number' => $entityRevisionNumber,
+                'transition_actions' => $transitionActions,
+                'incoming_references' => $incomingReferences,
                 'selected_state' => $selectedState,
                 'log_message' => $logMessage,
                 'workflow_states' => WorkflowState::values(),
+                'workflow_state_labels' => $workflowStateLabels,
                 'form_errors' => $formErrors,
                 'permission_error' => $permissionError,
                 'dry_run_preview' => $dryRunPreview,
@@ -1766,6 +1816,182 @@ final readonly class ContentAdminController
         }
 
         return $default;
+    }
+
+    /**
+     * @param array<string, mixed> $bundleSchema
+     */
+    private function resolveBundleDefaultState(string $entityType, string $bundle, array $bundleSchema): WorkflowState
+    {
+        if ($this->schemaRegistry !== null) {
+            $bundleDefinition = $this->schemaRegistry->getBundle($entityType, $bundle);
+            if ($bundleDefinition !== null) {
+                return $bundleDefinition->defaultState;
+            }
+        }
+
+        $rawDefault = $bundleSchema['x-phrame-default-state'] ?? null;
+        if (is_string($rawDefault)) {
+            $parsed = WorkflowState::tryFrom(trim($rawDefault));
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
+        return WorkflowState::Draft;
+    }
+
+    /**
+     * Loads incoming entity references strictly via OperationBus, gracefully degrading
+     * if the actor lacks read permission or the operation is unavailable.
+     *
+     * @return array{
+     *     permitted: bool,
+     *     count: int,
+     *     items: list<array{
+     *         source_id: string,
+     *         source_entity_type: string,
+     *         source_bundle: string,
+     *         source_label: string,
+     *         source_state: string,
+     *         source_state_label: string,
+     *         field_name: string,
+     *         edit_url: string,
+     *     }>,
+     * }
+     */
+    private function loadIncomingReferences(string $entityId, ExecutionContext $context): array
+    {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.references',
+                input: [
+                    'id' => $entityId,
+                    'limit' => 20,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException|EntityNotFoundException|ValidationException|EntityException) {
+            return [
+                'permitted' => false,
+                'count' => 0,
+                'items' => [],
+            ];
+        }
+
+        $count = is_int($result->data['count'] ?? null) ? max(0, $result->data['count']) : 0;
+        $rawRefs = is_array($result->data['references'] ?? null) ? $result->data['references'] : [];
+
+        $items = [];
+        foreach ($rawRefs as $rawRef) {
+            if (!is_array($rawRef)) {
+                continue;
+            }
+
+            $sourceId = is_string($rawRef['sourceId'] ?? null) ? $rawRef['sourceId'] : '';
+            $sourceEntityType = is_string($rawRef['sourceEntityType'] ?? null) ? $rawRef['sourceEntityType'] : '';
+            $sourceBundle = is_string($rawRef['sourceBundle'] ?? null) ? $rawRef['sourceBundle'] : '';
+            if ($sourceId === '' || $sourceEntityType === '' || $sourceBundle === '') {
+                continue;
+            }
+
+            $sourceDisplayLabel = is_string($rawRef['sourceDisplayLabel'] ?? null) && trim($rawRef['sourceDisplayLabel']) !== ''
+                ? $rawRef['sourceDisplayLabel']
+                : $sourceId;
+            $sourceState = is_string($rawRef['sourceState'] ?? null) ? $rawRef['sourceState'] : WorkflowState::Draft->value;
+            $fieldName = is_string($rawRef['fieldName'] ?? null) ? $rawRef['fieldName'] : '';
+
+            $items[] = [
+                'source_id' => $sourceId,
+                'source_entity_type' => $sourceEntityType,
+                'source_bundle' => $sourceBundle,
+                'source_label' => $sourceDisplayLabel,
+                'source_state' => $sourceState,
+                'source_state_label' => self::workflowStateLabel($sourceState),
+                'field_name' => $fieldName,
+                'edit_url' => sprintf(
+                    '/admin/content/%s/%s/%s/edit',
+                    rawurlencode($sourceEntityType),
+                    rawurlencode($sourceBundle),
+                    rawurlencode($sourceId),
+                ),
+            ];
+        }
+
+        return [
+            'permitted' => true,
+            'count' => max($count, count($items)),
+            'items' => $items,
+        ];
+    }
+
+    private function resolveCurrentRevisionNumber(string $entityId, string $currentRevisionId, ExecutionContext $context): ?int
+    {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.revisions',
+                input: ['id' => $entityId],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException|EntityNotFoundException|ValidationException|EntityException) {
+            return null;
+        }
+
+        $rawRevisions = is_array($result->data['revisions'] ?? null) ? $result->data['revisions'] : [];
+        $totalCount = is_int($result->data['count'] ?? null) ? $result->data['count'] : count($rawRevisions);
+        if ($totalCount < 1) {
+            return null;
+        }
+
+        foreach ($rawRevisions as $index => $rawRevision) {
+            if (!is_array($rawRevision)) {
+                continue;
+            }
+
+            $revId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            if ($revId !== '' && $revId === $currentRevisionId) {
+                return max(1, $totalCount - (int) $index);
+            }
+        }
+
+        return $totalCount;
+    }
+
+    /**
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array<string, string>
+     */
+    private static function descriptorLabelMap(array $descriptors): array
+    {
+        $map = [];
+        foreach ($descriptors as $descriptor) {
+            $map[$descriptor->name] = $descriptor->label;
+        }
+
+        return $map;
+    }
+
+    private static function workflowStateLabel(string $state): string
+    {
+        return match (strtolower(trim($state))) {
+            WorkflowState::Draft->value => 'Draft',
+            WorkflowState::InReview->value => 'In Review',
+            WorkflowState::Published->value => 'Published',
+            WorkflowState::Archived->value => 'Archived',
+            default => $state,
+        };
+    }
+
+    private static function workflowTransitionVerb(string $targetState): string
+    {
+        return match (strtolower(trim($targetState))) {
+            WorkflowState::Published->value => 'Publish',
+            WorkflowState::InReview->value => 'Submit for Review',
+            WorkflowState::Draft->value => 'Move to Draft',
+            WorkflowState::Archived->value => 'Archive',
+            default => 'Move to ' . self::workflowStateLabel($targetState),
+        };
     }
 
     /**

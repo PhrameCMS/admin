@@ -812,6 +812,20 @@
                 return;
             }
 
+            var expandButton = event.target.closest('[data-md-expand]');
+            if (expandButton) {
+                var expandEditor = expandButton.closest('[data-markdown-editor]');
+                if (!expandEditor) {
+                    return;
+                }
+
+                var nextExpanded = !expandEditor.classList.contains('is-expanded');
+                expandEditor.classList.toggle('is-expanded', nextExpanded);
+                expandButton.setAttribute('aria-pressed', nextExpanded ? 'true' : 'false');
+                expandButton.textContent = nextExpanded ? 'Exit Focus' : 'Expand';
+                return;
+            }
+
             var actionButton = event.target.closest('[data-md-action]');
             if (!actionButton) {
                 return;
@@ -830,6 +844,185 @@
             var action = actionButton.getAttribute('data-md-action');
             if (action) {
                 applyMarkdownAction(textarea, action);
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape' || document.querySelector('dialog[open]')) {
+                return;
+            }
+
+            var expanded = document.querySelectorAll('[data-markdown-editor].is-expanded');
+            for (var i = 0; i < expanded.length; i += 1) {
+                expanded[i].classList.remove('is-expanded');
+                var btn = expanded[i].querySelector('[data-md-expand]');
+                if (btn) {
+                    btn.setAttribute('aria-pressed', 'false');
+                    btn.textContent = 'Expand';
+                }
+            }
+        });
+    }
+
+    function updateJsonEditorStatus(editor, customValidLabel) {
+        var textarea = editor.querySelector('[data-json-input]');
+        var statusEl = editor.querySelector('[data-json-status]');
+        if (!(textarea instanceof HTMLTextAreaElement) || !statusEl) {
+            return;
+        }
+
+        var trimmed = textarea.value.trim();
+        statusEl.classList.remove('is-valid', 'is-invalid');
+        if (trimmed === '') {
+            statusEl.textContent = '';
+            return;
+        }
+
+        try {
+            JSON.parse(trimmed);
+            statusEl.textContent = customValidLabel || 'Valid JSON';
+            statusEl.classList.add('is-valid');
+        } catch (err) {
+            var message = err instanceof Error ? err.message : 'Syntax error';
+            statusEl.textContent = 'Invalid JSON: ' + message;
+            statusEl.classList.add('is-invalid');
+        }
+    }
+
+    function initJsonEditors() {
+        var toolbars = document.querySelectorAll('[data-json-toolbar]');
+        for (var i = 0; i < toolbars.length; i += 1) {
+            toolbars[i].hidden = false;
+        }
+
+        var editors = document.querySelectorAll('[data-json-editor]');
+        for (var j = 0; j < editors.length; j += 1) {
+            updateJsonEditorStatus(editors[j]);
+        }
+
+        document.addEventListener('input', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLTextAreaElement) || !target.hasAttribute('data-json-input')) {
+                return;
+            }
+
+            var editor = target.closest('[data-json-editor]');
+            if (editor) {
+                updateJsonEditorStatus(editor);
+            }
+        });
+
+        document.addEventListener('click', function (event) {
+            var formatBtn = event.target.closest('[data-json-format]');
+            if (!formatBtn) {
+                return;
+            }
+
+            var editor = formatBtn.closest('[data-json-editor]');
+            if (!editor) {
+                return;
+            }
+
+            var textarea = editor.querySelector('[data-json-input]');
+            if (!(textarea instanceof HTMLTextAreaElement)) {
+                return;
+            }
+
+            var trimmed = textarea.value.trim();
+            if (trimmed === '') {
+                updateJsonEditorStatus(editor);
+                return;
+            }
+
+            try {
+                var parsed = JSON.parse(trimmed);
+                textarea.value = JSON.stringify(parsed, null, 2);
+                textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                updateJsonEditorStatus(editor, 'Formatted JSON');
+            } catch (err) {
+                updateJsonEditorStatus(editor);
+            }
+        });
+    }
+
+    function initEditorialSafeguards() {
+        var dirtyForms = new Set();
+
+        function findGuardedForm(target) {
+            if (!(target instanceof HTMLElement)) {
+                return null;
+            }
+
+            var form = ('form' in target && target.form instanceof HTMLFormElement)
+                ? target.form
+                : target.closest('form');
+
+            if (form instanceof HTMLFormElement && form.hasAttribute('data-dirty-guard')) {
+                return form;
+            }
+
+            return null;
+        }
+
+        function markDirty(event) {
+            var form = findGuardedForm(event.target);
+            if (form) {
+                dirtyForms.add(form);
+            }
+        }
+
+        document.addEventListener('input', markDirty);
+        document.addEventListener('change', markDirty);
+        document.addEventListener('phrame:repeater-row-added', markDirty);
+
+        document.addEventListener('click', function (event) {
+            var removeBtn = event.target.closest('[data-repeater-remove]');
+            if (removeBtn) {
+                var form = findGuardedForm(removeBtn);
+                if (form) {
+                    dirtyForms.add(form);
+                }
+            }
+        });
+
+        document.addEventListener('submit', function (event) {
+            var form = event.target;
+            if (form instanceof HTMLFormElement) {
+                dirtyForms.delete(form);
+            }
+        });
+
+        window.addEventListener('beforeunload', function (event) {
+            if (dirtyForms.size > 0) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
+
+        document.addEventListener('keydown', function (event) {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || String(event.key || '').toLowerCase() !== 's') {
+                return;
+            }
+
+            var form = document.querySelector('form[data-shortcut-save]');
+            if (!(form instanceof HTMLFormElement)) {
+                return;
+            }
+
+            event.preventDefault();
+            dirtyForms.delete(form);
+
+            var primarySubmit = form.id
+                ? document.querySelector('button[type="submit"][form="' + form.id + '"][data-primary-save]')
+                : form.querySelector('button[type="submit"][data-primary-save]');
+
+            if (typeof form.requestSubmit === 'function') {
+                if (primarySubmit instanceof HTMLElement) {
+                    form.requestSubmit(primarySubmit);
+                } else {
+                    form.requestSubmit();
+                }
+            } else {
+                form.submit();
             }
         });
     }
@@ -1079,6 +1272,8 @@
         initConfirmPrompts();
         initBulkSelection();
         initMarkdownEditors();
+        initJsonEditors();
+        initEditorialSafeguards();
         initAutoSlug();
         initColorFields();
         initPasswordToggles();

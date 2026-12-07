@@ -323,6 +323,7 @@ final readonly class FormViewBuilder
      *
      * @param array<string, mixed>|null $before
      * @param array<string, mixed>|null $after
+     * @param array<string, string> $fieldLabels Optional map of field machine name => human label
      *
      * @return array{
      *     action: string,
@@ -330,7 +331,22 @@ final readonly class FormViewBuilder
      *     state_after: ?string,
      *     rows: list<array{
      *         field: string,
+     *         label: string,
      *         status: 'added'|'removed'|'changed'|'unchanged',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     *     changed_rows: list<array{
+     *         field: string,
+     *         label: string,
+     *         status: 'added'|'removed'|'changed',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     *     unchanged_rows: list<array{
+     *         field: string,
+     *         label: string,
+     *         status: 'unchanged',
      *         before: string,
      *         after: string,
      *     }>,
@@ -338,8 +354,12 @@ final readonly class FormViewBuilder
      *     after_json: ?string,
      * }
      */
-    public function buildDiffPreview(string $actionLabel, ?array $before, ?array $after): array
-    {
+    public function buildDiffPreview(
+        string $actionLabel,
+        ?array $before,
+        ?array $after,
+        array $fieldLabels = [],
+    ): array {
         $stateBefore = is_string($before['state'] ?? null) ? $before['state'] : null;
         $stateAfter = is_string($after['state'] ?? null) ? $after['state'] : null;
 
@@ -355,29 +375,58 @@ final readonly class FormViewBuilder
         }
 
         $rows = [];
+        $changedRows = [];
+        $unchangedRows = [];
+
         foreach (array_keys($allFieldNames) as $fieldName) {
             $hasBefore = array_key_exists($fieldName, $beforeFields);
             $hasAfter = array_key_exists($fieldName, $afterFields);
 
             $formattedBefore = $hasBefore ? self::formatDisplayValue($beforeFields[$fieldName]) : '—';
             $formattedAfter = $hasAfter ? self::formatDisplayValue($afterFields[$fieldName]) : '—';
+            $label = $fieldLabels[$fieldName] ?? $fieldName;
 
             if (!$hasBefore && $hasAfter) {
-                $status = 'added';
+                $row = [
+                    'field' => $fieldName,
+                    'label' => $label,
+                    'status' => 'added',
+                    'before' => $formattedBefore,
+                    'after' => $formattedAfter,
+                ];
+                $rows[] = $row;
+                $changedRows[] = $row;
             } elseif ($hasBefore && !$hasAfter) {
-                $status = 'removed';
+                $row = [
+                    'field' => $fieldName,
+                    'label' => $label,
+                    'status' => 'removed',
+                    'before' => $formattedBefore,
+                    'after' => $formattedAfter,
+                ];
+                $rows[] = $row;
+                $changedRows[] = $row;
             } elseif ($formattedBefore !== $formattedAfter) {
-                $status = 'changed';
+                $row = [
+                    'field' => $fieldName,
+                    'label' => $label,
+                    'status' => 'changed',
+                    'before' => $formattedBefore,
+                    'after' => $formattedAfter,
+                ];
+                $rows[] = $row;
+                $changedRows[] = $row;
             } else {
-                $status = 'unchanged';
+                $row = [
+                    'field' => $fieldName,
+                    'label' => $label,
+                    'status' => 'unchanged',
+                    'before' => $formattedBefore,
+                    'after' => $formattedAfter,
+                ];
+                $rows[] = $row;
+                $unchangedRows[] = $row;
             }
-
-            $rows[] = [
-                'field' => $fieldName,
-                'status' => $status,
-                'before' => $formattedBefore,
-                'after' => $formattedAfter,
-            ];
         }
 
         return [
@@ -385,6 +434,8 @@ final readonly class FormViewBuilder
             'state_before' => $stateBefore,
             'state_after' => $stateAfter,
             'rows' => $rows,
+            'changed_rows' => $changedRows,
+            'unchanged_rows' => $unchangedRows,
             'before_json' => $before !== null ? self::encodePrettyJson($before) : null,
             'after_json' => $after !== null ? self::encodePrettyJson($after) : null,
         ];
