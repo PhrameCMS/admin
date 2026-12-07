@@ -196,7 +196,7 @@
             <p class="kpi-hint muted-text">{{ hint }}</p>
         {% endif %}
         {% if link_href is not null and link_label is not null and link_label != '' %}
-            {% set is_safe_href = link_href matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+            {% set is_safe_href = link_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
             {% if is_safe_href %}
                 <p class="kpi-link"><a href="{{ link_href }}">{{ link_label }}</a></p>
             {% endif %}
@@ -253,7 +253,7 @@
             <p class="ui-empty-state-description muted-text">{{ description }}</p>
         {% endif %}
         {% if action_href is not null and action_label is not null and action_label != '' %}
-            {% set is_safe_href = action_href matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+            {% set is_safe_href = action_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
             {% if is_safe_href %}
                 <div class="ui-empty-state-action">
                     <a class="btn btn-primary btn-sm" href="{{ action_href }}">{{ action_label }}</a>
@@ -280,7 +280,7 @@
                 {% for item in items %}
                     <li class="ui-breadcrumb-item">
                         {% set item_href = item.href|default(null) %}
-                        {% set is_safe_href = item_href is not null and item_href matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+                        {% set is_safe_href = item_href is not null and item_href matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
                         {% if not loop.last and is_safe_href %}
                             <a href="{{ item_href }}">{{ item.label }}</a>
                         {% elseif loop.last %}
@@ -304,8 +304,8 @@
     {% set has_next = pager.has_next|default(false) %}
     {% set prev_url = pager.prev_url|default(null) %}
     {% set next_url = pager.next_url|default(null) %}
-    {% set prev_safe = prev_url is not null and prev_url matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
-    {% set next_safe = next_url is not null and next_url matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+    {% set prev_safe = prev_url is not null and prev_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
+    {% set next_safe = next_url is not null and next_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
     {% if (has_prev and prev_safe) or (has_next and next_safe) %}
         <nav class="pagination" aria-label="Pagination">
             <div>
@@ -340,7 +340,7 @@
                     {% set item_danger = item_variant == 'danger' %}
                     {% if item.action is defined and item.action is not null and item.action != '' %}
                         {% set action_url = item.action %}
-                        {% set action_safe = action_url matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+                        {% set action_safe = action_url matches '/\\A\\/(?![\\/\\\\])[^\\x00-\\x1f\\x7f]*\\z/' %}
                         {% if action_safe %}
                             <form
                                 class="ui-action-menu-form"
@@ -361,7 +361,7 @@
                         {% endif %}
                     {% elseif item.href is defined and item.href is not null and item.href != '' %}
                         {% set link_url = item.href %}
-                        {% set link_safe = link_url matches '/^(?:\\/(?!\\/)|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*$/i' %}
+                        {% set link_safe = link_url matches '/\\A(?:\\/(?![\\/\\\\])|https?:\\/\\/)[^\\x00-\\x1f\\x7f]*\\z/i' %}
                         {% if link_safe %}
                             <a
                                 class="ui-action-menu-item{% if item_danger %} is-danger{% endif %}"

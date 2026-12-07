@@ -85,7 +85,10 @@ final class CustomAdminDxIntegrationTest extends TestCase
                         { label: 'Inspect', href: '/admin/acme/tools?view=1' },
                         { label: 'Docs', href: 'https://example.test/docs', external: true },
                         { label: 'Evil Link', href: 'javascript:alert(2)' },
+                        { label: 'Backslash Link', href: '/\\evil.example' },
+                        { label: 'Newline Link', href: "/admin/acme/tools\n" },
                         { label: 'Rebuild Now', action: '/admin/acme/tools/rebuild', fields: { reason: 'quick' }, confirm: 'Trigger rebuild?' },
+                        { label: 'External Post', action: 'https://evil.example/steal-csrf' },
                         { label: 'Evil Post', action: 'javascript:alert(3)' },
                     ], csrf_token) }}
                     {{ ui.empty_state(untrusted_empty_title, untrusted_empty_desc, '/admin/acme/tools/new', 'Create Tool', 'folder') }}
@@ -173,6 +176,9 @@ final class CustomAdminDxIntegrationTest extends TestCase
         self::assertStringNotContainsString('javascript:alert', $html);
         self::assertStringNotContainsString('Should Not Render', $html);
         self::assertStringNotContainsString('Evil Link', $html);
+        self::assertStringNotContainsString('Backslash Link', $html);
+        self::assertStringNotContainsString('Newline Link', $html);
+        self::assertStringNotContainsString('External Post', $html);
         self::assertStringNotContainsString('Evil Post', $html);
 
         // 4. POST without CSRF fails with 403
