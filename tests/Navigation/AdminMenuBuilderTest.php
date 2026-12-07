@@ -40,6 +40,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'overview',
                 'weight' => 0,
                 'requiredPermission' => null,
+                'icon' => 'dashboard',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'content',
@@ -48,6 +52,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'content',
                 'weight' => 10,
                 'requiredPermission' => 'schema.read',
+                'icon' => 'content',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'proposals',
@@ -56,6 +64,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'content',
                 'weight' => 15,
                 'requiredPermission' => 'proposal.read',
+                'icon' => 'proposals',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'schema',
@@ -64,6 +76,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'structure',
                 'weight' => 20,
                 'requiredPermission' => 'schema.read',
+                'icon' => 'schema',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'config',
@@ -72,6 +88,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'structure',
                 'weight' => 30,
                 'requiredPermission' => 'config.read',
+                'icon' => 'config',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'users',
@@ -80,6 +100,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'system',
                 'weight' => 40,
                 'requiredPermission' => 'user.read',
+                'icon' => 'users',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'roles',
@@ -88,6 +112,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'system',
                 'weight' => 50,
                 'requiredPermission' => 'role.read',
+                'icon' => 'roles',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'agent_tokens',
@@ -96,6 +124,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'system',
                 'weight' => 60,
                 'requiredPermission' => 'agent_token.read',
+                'icon' => 'agent_tokens',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'audit',
@@ -104,6 +136,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'system',
                 'weight' => 70,
                 'requiredPermission' => 'audit.read',
+                'icon' => 'audit',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
             [
                 'id' => 'appearance',
@@ -112,6 +148,10 @@ final class AdminMenuBuilderTest extends TestCase
                 'group' => 'system',
                 'weight' => 80,
                 'requiredPermission' => 'config.read',
+                'icon' => 'appearance',
+                'badge' => null,
+                'external' => false,
+                'children' => [],
             ],
         ], $summary);
     }
@@ -233,6 +273,105 @@ final class AdminMenuBuilderTest extends TestCase
         $providerWithProposals = new CoreAdminMenuProvider($registryWithProposals);
         $idsWith = array_map(static fn(AdminMenuItem $item): string => $item->id, $providerWithProposals->items());
         self::assertContains('proposals', $idsWith);
+    }
+
+    public function testRecursivelyFiltersSortsChildrenPreservesMetadataAndRefinesActiveSiblings(): void
+    {
+        $actor = new AuthenticatedActor(
+            id: 'user_editor',
+            type: ActorType::Human,
+            scopes: ['schema.read', 'entity.content.read'],
+        );
+
+        $customProvider = new class implements AdminMenuProviderInterface {
+            public function items(): array
+            {
+                return [
+                    new AdminMenuItem(
+                        id: 'content',
+                        label: 'Content',
+                        path: '/admin/content',
+                        group: 'content',
+                        weight: 10,
+                        requiredPermission: 'schema.read',
+                        icon: 'content',
+                        children: [
+                            new AdminMenuItem(
+                                id: 'content.all',
+                                label: 'All Content Types',
+                                path: '/admin/content',
+                                group: 'content',
+                                weight: 100,
+                                requiredPermission: 'schema.read',
+                                icon: 'folder',
+                            ),
+                            new AdminMenuItem(
+                                id: 'content.secret',
+                                label: 'Secrets',
+                                path: '/admin/content/secret/vault',
+                                group: 'content',
+                                weight: 5,
+                                requiredPermission: 'entity.secret.read',
+                            ),
+                            new AdminMenuItem(
+                                id: 'content.zeta',
+                                label: 'Zeta',
+                                path: '/admin/content/content/zeta',
+                                group: 'content',
+                                weight: 10,
+                                requiredPermission: 'entity.content.read',
+                                icon: 'file',
+                            ),
+                            new AdminMenuItem(
+                                id: 'content.articles',
+                                label: 'Articles',
+                                path: '/admin/content/content/article',
+                                group: 'content',
+                                weight: 10,
+                                requiredPermission: 'entity.content.read',
+                                icon: 'file',
+                                badge: '3',
+                            ),
+                        ],
+                    ),
+                    new AdminMenuItem(
+                        id: 'live_site',
+                        label: 'View Live Site',
+                        path: 'https://example.test',
+                        group: 'overview',
+                        weight: 50,
+                        icon: 'globe',
+                        external: true,
+                    ),
+                ];
+            }
+        };
+
+        $builder = new AdminMenuBuilder([$customProvider], $this->createScopeEnforcer());
+        $groups = $builder->buildForActor($actor, '/admin/content/content/article/ent_1/edit');
+
+        self::assertCount(2, $groups);
+
+        // External item is never marked active and carries external/icon metadata
+        $extItem = $groups[0]['items'][0];
+        self::assertSame('live_site', $extItem['id']);
+        self::assertSame('globe', $extItem['icon']);
+        self::assertTrue($extItem['external']);
+        self::assertFalse($extItem['active']);
+
+        // Content children are permission-filtered (Secrets hidden), sorted (Articles, Zeta, All Content Types),
+        // and only Articles (most specific match) is marked active while All Content Types is NOT active
+        $contentItem = $groups[1]['items'][0];
+        self::assertTrue($contentItem['active']);
+        self::assertTrue($contentItem['has_active_child']);
+        self::assertCount(3, $contentItem['children']);
+        self::assertSame('content.articles', $contentItem['children'][0]['id']);
+        self::assertSame('3', $contentItem['children'][0]['badge']);
+        self::assertTrue($contentItem['children'][0]['active']);
+        self::assertSame('content.zeta', $contentItem['children'][1]['id']);
+        self::assertFalse($contentItem['children'][1]['active']);
+        self::assertSame('content.all', $contentItem['children'][2]['id']);
+        self::assertFalse($contentItem['children'][2]['active']);
     }
 
     private function createScopeEnforcer(): PolicyEnforcerInterface

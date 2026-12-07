@@ -8,10 +8,12 @@ use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
+use PhrameCms\Admin\Contract\AdminDashboardWidgetInterface;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\RepeaterItemFieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
@@ -32,6 +34,7 @@ use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\ProposalAdminController;
+use PhrameCms\Admin\Http\SafeUrlValidator;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
 use PhrameCms\Admin\Routing\AdminRoute;
 use PhrameCms\Admin\Theme\AdminSettings;
@@ -85,10 +88,12 @@ final class ContractBoundaryTest extends TestCase
             ThemeAwareTemplateRendererInterface::class,
             AdminAssetProviderInterface::class,
             AdminAssetRegistry::class,
+            AdminDashboardWidgetInterface::class,
             AdminMenuProviderInterface::class,
             AdminResponderInterface::class,
             AdminTemplateNamespaceProviderInterface::class,
             AdminThemeInterface::class,
+            EntityPreviewUrlProviderInterface::class,
             FieldFormWidgetInterface::class,
             RepeaterItemFieldFormWidgetInterface::class,
             DefaultAdminTheme::class,
@@ -112,6 +117,7 @@ final class ContractBoundaryTest extends TestCase
             AppearanceAdminController::class,
             AssetController::class,
             ProposalAdminController::class,
+            SafeUrlValidator::class,
             AdminException::class,
             AdminTemplateException::class,
         ];
@@ -137,6 +143,8 @@ final class ContractBoundaryTest extends TestCase
     public function testServiceTagsAndExceptionHierarchy(): void
     {
         self::assertSame('phrame.admin_asset_provider', AdminAssetProviderInterface::SERVICE_TAG);
+        self::assertSame('phrame.admin_dashboard_widget', AdminDashboardWidgetInterface::SERVICE_TAG);
+        self::assertSame('phrame.admin_entity_url_provider', EntityPreviewUrlProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_menu', AdminMenuProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_template_namespace', AdminTemplateNamespaceProviderInterface::SERVICE_TAG);
         self::assertSame('phrame.admin_theme', AdminThemeInterface::SERVICE_TAG);

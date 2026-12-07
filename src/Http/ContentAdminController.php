@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
+use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
@@ -39,6 +40,12 @@ final readonly class ContentAdminController
         'deleted' => 'Content item deleted permanently.',
     ];
 
+    /** @var list<EntityPreviewUrlProviderInterface> */
+    private array $previewUrlProviders;
+
+    /**
+     * @param iterable<EntityPreviewUrlProviderInterface> $previewUrlProviders
+     */
     public function __construct(
         private OperationBus $operationBus,
         private SchemaFormMapper $schemaFormMapper,
@@ -48,7 +55,15 @@ final readonly class ContentAdminController
         private ?EntitySchemaRegistryInterface $schemaRegistry = null,
         private ?EntityReferenceOptionResolver $referenceOptionResolver = null,
         private ContentListFilterResolver $listFilterResolver = new ContentListFilterResolver(),
-    ) {}
+        iterable $previewUrlProviders = [],
+    ) {
+        $resolvedProviders = [];
+        foreach ($previewUrlProviders as $provider) {
+            $resolvedProviders[] = $provider;
+        }
+
+        $this->previewUrlProviders = $resolvedProviders;
+    }
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
@@ -1236,6 +1251,7 @@ final readonly class ContentAdminController
             'updated_by_label' => $this->resolveActorLabel($updatedBy),
             'fields' => $fields,
             'allowed_transitions' => self::allowedTransitionsFor($stateValue),
+            'preview_url' => $this->resolvePreviewUrl($actualEntityType, $actualBundle, $resolvedId, $fields, $stateValue),
         ];
     }
 
@@ -1491,6 +1507,11 @@ final readonly class ContentAdminController
             $stateValue = is_string($rawItem['state'] ?? null) ? $rawItem['state'] : WorkflowState::Draft->value;
             $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
 
+            $normalizedFields = [];
+            foreach ($fields as $fieldKey => $fieldValue) {
+                $normalizedFields[(string) $fieldKey] = $fieldValue;
+            }
+
             $items[] = [
                 'id' => $id,
                 'title' => self::resolveEntityDisplayLabel($rawItem, $fields, $id),
@@ -1500,6 +1521,7 @@ final readonly class ContentAdminController
                 'updated_by' => $updatedBy,
                 'updated_by_label' => $this->resolveActorLabel($updatedBy),
                 'allowed_transitions' => self::allowedTransitionsFor($stateValue),
+                'preview_url' => $this->resolvePreviewUrl($entityType, $bundle, $id, $normalizedFields, $stateValue),
             ];
         }
 
@@ -1743,5 +1765,26 @@ final readonly class ContentAdminController
         }
 
         return $default;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     */
+    private function resolvePreviewUrl(
+        string $entityType,
+        string $bundle,
+        string $id,
+        array $fields,
+        string $state,
+    ): ?string {
+        foreach ($this->previewUrlProviders as $provider) {
+            $candidate = $provider->resolveUrl($entityType, $bundle, $id, $fields, $state);
+            $safeUrl = SafeUrlValidator::sanitizeUrl($candidate);
+            if ($safeUrl !== null) {
+                return $safeUrl;
+            }
+        }
+
+        return null;
     }
 }

@@ -35,6 +35,17 @@
                 {% endif %}
             </div>
         {% endif %}
+        {% if custom_kpis is defined and custom_kpis is not empty %}
+            {% for kpi in custom_kpis %}
+                <div class="kpi-card" data-custom-kpi>
+                    <p class="kpi-label">{{ kpi.label }}</p>
+                    <p class="kpi-value">{{ kpi.value }}</p>
+                    {% if kpi.href is not null and kpi.link_label is not null %}
+                        <p class="kpi-link"><a href="{{ kpi.href }}">{{ kpi.link_label }}</a></p>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        {% endif %}
     </section>
 
     <div class="dashboard-grid">
@@ -205,4 +216,17 @@
             </div>
         {% endif %}
     </section>
+
+    {% if custom_widgets is defined and custom_widgets is not empty %}
+        <div class="dashboard-grid" data-custom-widgets>
+            {% for widget in custom_widgets %}
+                <section class="card" data-dashboard-widget="{{ widget.id }}" aria-labelledby="dashboard-widget-{{ widget.id }}">
+                    <div class="card-header">
+                        <h2 id="dashboard-widget-{{ widget.id }}" class="card-title">{{ widget.title }}</h2>
+                    </div>
+                    {% include widget.template with widget.context only %}
+                </section>
+            {% endfor %}
+        </div>
+    {% endif %}
 {% endblock %}

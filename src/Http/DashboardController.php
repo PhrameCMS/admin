@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Contract\AdminDashboardWidgetInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -23,21 +26,45 @@ final readonly class DashboardController
     private const int AUDIT_FETCH_LIMIT = 25;
     private const int AUDIT_DISPLAY_LIMIT = 10;
 
+    /** @var list<AdminDashboardWidgetInterface> */
+    private array $dashboardWidgets;
+
+    /**
+     * @param iterable<AdminDashboardWidgetInterface> $dashboardWidgets
+     */
     public function __construct(
         private OperationBus $operationBus,
         private AdminResponderInterface $responder,
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?OperationRegistry $operationRegistry = null,
-    ) {}
+        iterable $dashboardWidgets = [],
+        private ?PolicyEnforcerInterface $policyEnforcer = null,
+    ) {
+        $resolvedWidgets = [];
+        foreach ($dashboardWidgets as $widget) {
+            $resolvedWidgets[] = $widget;
+        }
+
+        usort(
+            $resolvedWidgets,
+            static fn(AdminDashboardWidgetInterface $a, AdminDashboardWidgetInterface $b): int => ($a->weight() <=> $b->weight())
+                ?: strcmp($a->title(), $b->title())
+                ?: strcmp($a->id(), $b->id()),
+        );
+
+        $this->dashboardWidgets = $resolvedWidgets;
+    }
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = AdminRequestContext::fromRequest($request, 'admin-dashboard')->toExecutionContext();
+        $requestContext = AdminRequestContext::fromRequest($request, 'admin-dashboard');
+        $context = $requestContext->toExecutionContext();
 
         $schemaSummary = $this->loadSchemaSummary($context);
         $queueSummary = $this->loadQueueSummary($context, $schemaSummary);
         $auditSummary = $this->loadAuditSummary($context);
         $proposalsSummary = $this->loadProposalsSummary($context);
+        $customContributions = $this->loadDashboardWidgets($requestContext->actor, $context);
 
         return $this->responder->renderPage(
             request: $request,
@@ -48,6 +75,8 @@ final readonly class DashboardController
                 'queue' => $queueSummary,
                 'audit' => $auditSummary,
                 'proposals' => $proposalsSummary,
+                'custom_kpis' => $customContributions['kpis'],
+                'custom_widgets' => $customContributions['widgets'],
             ],
         );
     }
@@ -495,5 +524,92 @@ final readonly class DashboardController
         return $this->actorLabelResolver !== null
             ? $this->actorLabelResolver->resolve($actorId, $actorType)
             : $actorId;
+    }
+
+    /**
+     * @return array{
+     *     kpis: list<array{
+     *         label: string,
+     *         value: string|int|float,
+     *         href: ?string,
+     *         link_label: ?string,
+     *     }>,
+     *     widgets: list<array{
+     *         id: string,
+     *         title: string,
+     *         template: string,
+     *         context: array<string, mixed>,
+     *     }>,
+     * }
+     */
+    private function loadDashboardWidgets(ActorInterface $actor, ExecutionContext $context): array
+    {
+        $kpis = [];
+        $widgets = [];
+
+        foreach ($this->dashboardWidgets as $widget) {
+            if (!$this->isWidgetPermitted($actor, $widget)) {
+                continue;
+            }
+
+            foreach ($widget->kpiItems($actor, $context) as $kpiItem) {
+                $label = trim($kpiItem['label']);
+                if ($label === '') {
+                    continue;
+                }
+
+                $safeHref = SafeUrlValidator::sanitizeUrl($kpiItem['href'] ?? null);
+                $rawLinkLabel = $kpiItem['link_label'] ?? null;
+                $linkLabel = is_string($rawLinkLabel) && trim($rawLinkLabel) !== ''
+                    ? trim($rawLinkLabel)
+                    : null;
+
+                $kpis[] = [
+                    'label' => $label,
+                    'value' => $kpiItem['value'],
+                    'href' => $linkLabel !== null ? $safeHref : null,
+                    'link_label' => $safeHref !== null ? $linkLabel : null,
+                ];
+            }
+
+            $template = $widget->template();
+            if ($template !== null && trim($template) !== '') {
+                $widgets[] = [
+                    'id' => $widget->id(),
+                    'title' => $widget->title(),
+                    'template' => trim($template),
+                    'context' => $widget->templateContext($actor, $context),
+                ];
+            }
+        }
+
+        return [
+            'kpis' => $kpis,
+            'widgets' => $widgets,
+        ];
+    }
+
+    private function isWidgetPermitted(ActorInterface $actor, AdminDashboardWidgetInterface $widget): bool
+    {
+        $requiredPermission = $widget->requiredPermission();
+        if ($requiredPermission === null || trim($requiredPermission) === '') {
+            return true;
+        }
+
+        if ($this->policyEnforcer === null) {
+            return false;
+        }
+
+        try {
+            $this->policyEnforcer->assertAllowed(
+                actor: $actor,
+                operation: 'admin.dashboard.widget.' . $widget->id(),
+                requiredPermissions: [$requiredPermission],
+            );
+
+            return true;
+        } catch (AuthorizationException) {
+            return false;
+        }
     }
 }
