@@ -214,7 +214,7 @@
                     type="button"
                     class="btn btn-secondary btn-sm"
                     data-repeater-add
-                    aria-label="Add {{ field.label }} item"
+                    aria-label="{{ is_plural_label ? 'Add item (' ~ field.label ~ ')' : 'Add ' ~ field.label }}"
                 >{{ is_plural_label ? '+ Add item' : '+ Add ' ~ field.label }}</button>
             </div>
             {% if field.field_type == 'entity_reference' and field.reference_mode == 'datalist' and field.reference_options is not empty %}

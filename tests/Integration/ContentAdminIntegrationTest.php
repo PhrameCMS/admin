@@ -365,7 +365,7 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('aria-label="Remove Tags item 3"', $editHtml);
         self::assertStringContainsString('aria-label="Tags item"', $editHtml);
         self::assertStringContainsString('aria-label="Remove Tags item"', $editHtml);
-        self::assertStringContainsString('aria-label="Add Tags item"', $editHtml);
+        self::assertStringContainsString('aria-label="Add item (Tags)"', $editHtml);
         self::assertStringContainsString('>+ Add item</button>', $editHtml);
 
         // Primary CTA precedes Preview (Dry Run) and Cancel
