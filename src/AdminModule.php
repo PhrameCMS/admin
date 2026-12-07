@@ -412,6 +412,9 @@ final readonly class AdminModule implements ModuleInterface
                     : null,
                 referenceOptionResolver: self::resolveTyped($container, EntityReferenceOptionResolver::class),
                 previewUrlProviders: self::resolvePreviewUrlProviders($container),
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 

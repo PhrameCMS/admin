@@ -366,7 +366,84 @@ final readonly class FormViewBuilder
         $beforeFields = is_array($before['fields'] ?? null) ? $before['fields'] : [];
         $afterFields = is_array($after['fields'] ?? null) ? $after['fields'] : [];
 
+        $built = self::buildFieldDiffRows($beforeFields, $afterFields, $fieldLabels);
+
+        return [
+            'action' => $actionLabel,
+            'state_before' => $stateBefore,
+            'state_after' => $stateAfter,
+            'rows' => $built['rows'],
+            'changed_rows' => $built['changed_rows'],
+            'unchanged_rows' => $built['unchanged_rows'],
+            'before_json' => $before !== null ? self::encodePrettyJson($before) : null,
+            'after_json' => $after !== null ? self::encodePrettyJson($after) : null,
+        ];
+    }
+
+    /**
+     * Computes field-level diff rows comparing a revision's fields against its predecessor,
+     * returning only added, changed, and removed fields with human-readable labels.
+     *
+     * @param array<array-key, mixed> $previousFields
+     * @param array<array-key, mixed> $currentFields
+     * @param array<string, string> $fieldLabels Optional map of field machine name => human label
+     *
+     * @return list<array{
+     *     field: string,
+     *     label: string,
+     *     status: 'added'|'removed'|'changed',
+     *     before: string,
+     *     after: string,
+     * }>
+     */
+    public function buildRevisionFieldDiff(
+        array $previousFields,
+        array $currentFields,
+        array $fieldLabels = [],
+    ): array {
+        return self::buildFieldDiffRows($previousFields, $currentFields, $fieldLabels)['changed_rows'];
+    }
+
+    /**
+     * @param array<array-key, mixed> $beforeFields
+     * @param array<array-key, mixed> $afterFields
+     * @param array<string, string> $fieldLabels
+     *
+     * @return array{
+     *     rows: list<array{
+     *         field: string,
+     *         label: string,
+     *         status: 'added'|'removed'|'changed'|'unchanged',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     *     changed_rows: list<array{
+     *         field: string,
+     *         label: string,
+     *         status: 'added'|'removed'|'changed',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     *     unchanged_rows: list<array{
+     *         field: string,
+     *         label: string,
+     *         status: 'unchanged',
+     *         before: string,
+     *         after: string,
+     *     }>,
+     * }
+     */
+    private static function buildFieldDiffRows(
+        array $beforeFields,
+        array $afterFields,
+        array $fieldLabels,
+    ): array {
         $allFieldNames = [];
+        foreach (array_keys($fieldLabels) as $orderedName) {
+            if (array_key_exists($orderedName, $beforeFields) || array_key_exists($orderedName, $afterFields)) {
+                $allFieldNames[$orderedName] = true;
+            }
+        }
         foreach (array_keys($beforeFields) as $name) {
             $allFieldNames[(string) $name] = true;
         }
@@ -430,14 +507,9 @@ final readonly class FormViewBuilder
         }
 
         return [
-            'action' => $actionLabel,
-            'state_before' => $stateBefore,
-            'state_after' => $stateAfter,
             'rows' => $rows,
             'changed_rows' => $changedRows,
             'unchanged_rows' => $unchangedRows,
-            'before_json' => $before !== null ? self::encodePrettyJson($before) : null,
-            'after_json' => $after !== null ? self::encodePrettyJson($after) : null,
         ];
     }
 

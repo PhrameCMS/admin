@@ -11,6 +11,8 @@ use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\View\AdminPresenter;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
@@ -45,6 +47,7 @@ final readonly class ContentAdminController
         'updated' => 'Content item updated (new revision saved).',
         'transitioned' => 'Workflow state updated successfully.',
         'deleted' => 'Content item deleted permanently.',
+        'restored' => 'Revision restored successfully (new revision saved).',
     ];
 
     /** @var list<EntityPreviewUrlProviderInterface> */
@@ -63,6 +66,7 @@ final readonly class ContentAdminController
         private ?EntityReferenceOptionResolver $referenceOptionResolver = null,
         private ContentListFilterResolver $listFilterResolver = new ContentListFilterResolver(),
         iterable $previewUrlProviders = [],
+        private ?PolicyEnforcerInterface $policyEnforcer = null,
     ) {
         $resolvedProviders = [];
         foreach ($previewUrlProviders as $provider) {
@@ -1019,6 +1023,194 @@ final readonly class ContentAdminController
             return $entity;
         }
 
+        $loadedRevisions = $this->loadEntityRevisions($request, $context, $id);
+        if ($loadedRevisions instanceof ResponseInterface) {
+            return $loadedRevisions;
+        }
+
+        return $this->renderRevisionsPage(
+            request: $request,
+            context: $context,
+            entityType: $entityType,
+            bundle: $bundle,
+            bundleSchema: $bundleSchema,
+            entity: $entity,
+            rawRevisions: $loadedRevisions['revisions'],
+            totalCount: $loadedRevisions['count'],
+            statusNotice: self::resolveStatusNotice($request->getQueryParams()),
+        );
+    }
+
+    public function restoreRevision(ServerRequestInterface $request): ResponseInterface
+    {
+        $entityType = self::routeParam($request, 'entity_type');
+        $bundle = self::routeParam($request, 'bundle');
+        $id = self::routeParam($request, 'id');
+        $targetRevisionId = self::routeParam($request, 'revision_id');
+        $context = $this->createExecutionContext($request, 'admin-content-revision-restore');
+
+        $bundleSchema = $this->loadBundleSchema($request, $context, $entityType, $bundle);
+        if ($bundleSchema instanceof ResponseInterface) {
+            return $bundleSchema;
+        }
+
+        $entity = $this->loadEntityForBundle($request, $context, $entityType, $bundle, $id);
+        if ($entity instanceof ResponseInterface) {
+            return $entity;
+        }
+
+        $loadedRevisions = $this->loadEntityRevisions($request, $context, $id);
+        if ($loadedRevisions instanceof ResponseInterface) {
+            return $loadedRevisions;
+        }
+
+        $rawRevisions = $loadedRevisions['revisions'];
+        $totalCount = $loadedRevisions['count'];
+
+        $targetRevision = null;
+        $targetRevisionNumber = 0;
+        foreach ($rawRevisions as $index => $rawRevision) {
+            if (!is_array($rawRevision)) {
+                continue;
+            }
+
+            $revId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            if ($revId !== '' && $revId === $targetRevisionId) {
+                $targetRevision = $rawRevision;
+                $targetRevisionNumber = max(1, $totalCount - (int) $index);
+                break;
+            }
+        }
+
+        if ($targetRevision === null) {
+            return $this->responder->error(
+                $request,
+                404,
+                'Not Found',
+                sprintf('Revision "%s" was not found for entity "%s".', $targetRevisionId, $id),
+            );
+        }
+
+        if ($targetRevisionId === $entity['revision_id']) {
+            if (!$this->canUpdateBundle($context->actor, $entityType, $bundle)) {
+                return $this->renderForbidden($request, 'You do not have permission to update this content item.');
+            }
+
+            return $this->renderRevisionsPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                entity: $entity,
+                rawRevisions: $rawRevisions,
+                totalCount: $totalCount,
+                restoreErrors: ['The selected revision is already the current revision.'],
+                status: 422,
+            );
+        }
+
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
+        $fieldLabels = self::descriptorLabelMap($descriptors);
+        $rawTargetFields = is_array($targetRevision['fields'] ?? null) ? $targetRevision['fields'] : [];
+        $restoreFields = self::buildRestoreFieldsPayload($rawTargetFields, $entity['fields'], $descriptors);
+
+        $form = self::extractFormData($request);
+        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $submittedLog = is_string($form['log_message'] ?? null) ? trim($form['log_message']) : '';
+        $logMessage = $submittedLog !== ''
+            ? $submittedLog
+            : sprintf('Restored from revision #%d', $targetRevisionNumber);
+
+        $executionContext = new ExecutionContext(
+            actor: $context->actor,
+            dryRun: $dryRun,
+            correlationId: $context->correlationId,
+        );
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.update',
+                input: [
+                    'id' => $id,
+                    'fields' => $restoreFields,
+                    'log_message' => $logMessage,
+                ],
+                context: $executionContext,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->renderForbidden($request, $exception->getMessage());
+        } catch (EntityNotFoundException $exception) {
+            return $this->responder->error($request, 404, 'Not Found', $exception->getMessage());
+        } catch (ValidationException|EntityException $exception) {
+            return $this->renderRevisionsPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                entity: $entity,
+                rawRevisions: $rawRevisions,
+                totalCount: $totalCount,
+                restoreErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        if ($dryRun) {
+            $diff = self::extractDiffArrays($result->diff ?? $result->data['diff'] ?? null);
+            $diffPreview = $this->formViewBuilder->buildDiffPreview(
+                sprintf('Restore revision #%d', $targetRevisionNumber),
+                $diff['before'],
+                $diff['after'],
+                $fieldLabels,
+            );
+
+            return $this->renderRevisionsPage(
+                request: $request,
+                context: $context,
+                entityType: $entityType,
+                bundle: $bundle,
+                bundleSchema: $bundleSchema,
+                entity: $entity,
+                rawRevisions: $rawRevisions,
+                totalCount: $totalCount,
+                restorePreview: [
+                    'target_revision_id' => $targetRevisionId,
+                    'target_revision_number' => $targetRevisionNumber,
+                    'log_message' => $logMessage,
+                    'restore_url' => sprintf(
+                        '/admin/content/%s/%s/%s/revisions/%s/restore',
+                        rawurlencode($entityType),
+                        rawurlencode($bundle),
+                        rawurlencode($id),
+                        rawurlencode($targetRevisionId),
+                    ),
+                    'diff' => $diffPreview,
+                ],
+                status: 200,
+            );
+        }
+
+        return $this->responder->redirect(
+            sprintf(
+                '/admin/content/%s/%s/%s/revisions?status=restored&restored_from=%d',
+                rawurlencode($entityType),
+                rawurlencode($bundle),
+                rawurlencode($id),
+                $targetRevisionNumber,
+            ),
+        );
+    }
+
+    /**
+     * @return array{revisions: list<mixed>, count: int}|ResponseInterface
+     */
+    private function loadEntityRevisions(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        string $id,
+    ): array|ResponseInterface {
         try {
             $result = $this->operationBus->execute(new OperationRequest(
                 operation: 'entity.revisions',
@@ -1031,8 +1223,55 @@ final readonly class ContentAdminController
             return $this->responder->error($request, 404, 'Not Found', $exception->getMessage());
         }
 
-        $rawRevisions = is_array($result->data['revisions'] ?? null) ? $result->data['revisions'] : [];
+        $rawRevisions = is_array($result->data['revisions'] ?? null) ? array_values($result->data['revisions']) : [];
         $totalCount = is_int($result->data['count'] ?? null) ? $result->data['count'] : count($rawRevisions);
+
+        return [
+            'revisions' => $rawRevisions,
+            'count' => $totalCount,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $bundleSchema
+     * @param array{
+     *     id: string,
+     *     title: string,
+     *     entity_type: string,
+     *     bundle: string,
+     *     revision_id: string,
+     *     state: string,
+     *     created_at: string,
+     *     updated_at: string,
+     *     created_by: string,
+     *     created_by_label: string,
+     *     updated_by: string,
+     *     updated_by_label: string,
+     *     fields: array<string, mixed>,
+     *     allowed_transitions: list<string>,
+     *     preview_url: ?string,
+     * } $entity
+     * @param list<mixed> $rawRevisions
+     * @param list<string> $restoreErrors
+     * @param array<string, mixed>|null $restorePreview
+     */
+    private function renderRevisionsPage(
+        ServerRequestInterface $request,
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        array $bundleSchema,
+        array $entity,
+        array $rawRevisions,
+        int $totalCount,
+        ?string $statusNotice = null,
+        array $restoreErrors = [],
+        ?array $restorePreview = null,
+        int $status = 200,
+    ): ResponseInterface {
+        $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
+        $fieldLabels = self::descriptorLabelMap($descriptors);
+        $canUpdate = $this->canUpdateBundle($context->actor, $entityType, $bundle);
 
         $revisions = [];
         foreach ($rawRevisions as $index => $rawRevision) {
@@ -1041,23 +1280,48 @@ final readonly class ContentAdminController
             }
 
             $revisionId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            $revisionNumber = max(1, $totalCount - (int) $index);
+            $isCurrent = $revisionId !== '' && $revisionId === $entity['revision_id'];
+            $state = is_string($rawRevision['state'] ?? null) ? $rawRevision['state'] : WorkflowState::Draft->value;
             $actorType = is_string($rawRevision['actorType'] ?? null) ? $rawRevision['actorType'] : ActorType::System->value;
             $actorId = is_string($rawRevision['actorId'] ?? null) ? $rawRevision['actorId'] : '';
             $rawFields = is_array($rawRevision['fields'] ?? null) ? $rawRevision['fields'] : [];
 
+            $previousRaw = is_array($rawRevisions[$index + 1] ?? null) ? $rawRevisions[$index + 1] : null;
+            $hasPredecessor = $previousRaw !== null;
+            $previousFields = $hasPredecessor && is_array($previousRaw['fields'] ?? null) ? $previousRaw['fields'] : [];
+            $previousState = $hasPredecessor && is_string($previousRaw['state'] ?? null) ? $previousRaw['state'] : null;
+
+            $diffRows = $hasPredecessor
+                ? $this->formViewBuilder->buildRevisionFieldDiff($previousFields, $rawFields, $fieldLabels)
+                : [];
+
             $formattedFields = [];
             foreach ($rawFields as $fieldName => $fieldValue) {
+                $fieldKey = (string) $fieldName;
                 $formattedFields[] = [
-                    'name' => (string) $fieldName,
+                    'name' => $fieldKey,
+                    'label' => $fieldLabels[$fieldKey] ?? $fieldKey,
                     'value' => FormViewBuilder::formatDisplayValue($fieldValue),
                 ];
             }
 
             $revisions[] = [
                 'revision_id' => $revisionId,
-                'revision_number' => max(1, $totalCount - (int) $index),
-                'is_current' => $revisionId !== '' && $revisionId === $entity['revision_id'],
-                'state' => is_string($rawRevision['state'] ?? null) ? $rawRevision['state'] : WorkflowState::Draft->value,
+                'revision_number' => $revisionNumber,
+                'is_current' => $isCurrent,
+                'can_restore' => $canUpdate && !$isCurrent && $revisionId !== '',
+                'restore_url' => sprintf(
+                    '/admin/content/%s/%s/%s/revisions/%s/restore',
+                    rawurlencode($entityType),
+                    rawurlencode($bundle),
+                    rawurlencode($entity['id']),
+                    rawurlencode($revisionId),
+                ),
+                'state' => $state,
+                'previous_state' => $previousState,
+                'has_predecessor' => $hasPredecessor,
+                'diff_rows' => $diffRows,
                 'actor_type' => $actorType,
                 'actor_badge_label' => self::actorBadgeLabel($actorType),
                 'actor_id' => $actorId,
@@ -1081,7 +1345,12 @@ final readonly class ContentAdminController
                 'entity' => $entity,
                 'revisions' => $revisions,
                 'revision_count' => $totalCount,
+                'can_update' => $canUpdate,
+                'status_notice' => $statusNotice,
+                'restore_errors' => $restoreErrors,
+                'restore_preview' => $restorePreview,
             ],
+            status: $status,
         );
     }
 
@@ -1751,6 +2020,13 @@ final readonly class ContentAdminController
             return self::formatBulkSummary(['type' => 'delete'], $ok, 0);
         }
 
+        if ($status === 'restored') {
+            $restoredFrom = self::parseNonNegativeInt($query['restored_from'] ?? null, 0);
+            if ($restoredFrom > 0) {
+                return sprintf('Restored from revision #%d (new revision saved).', $restoredFrom);
+            }
+        }
+
         return self::STATUS_NOTICES[$status] ?? null;
     }
 
@@ -2057,6 +2333,81 @@ final readonly class ContentAdminController
         };
     }
 
+    private function canUpdateBundle(ActorInterface $actor, string $entityType, string $bundle): bool
+    {
+        if ($this->policyEnforcer === null) {
+            return true;
+        }
+
+        try {
+            $this->policyEnforcer->assertAllowed(
+                actor: $actor,
+                operation: 'entity.update',
+                requiredPermissions: [sprintf('entity.%s.%s.update', $entityType, $bundle)],
+                context: [
+                    'entity_type' => $entityType,
+                    'bundle' => $bundle,
+                ],
+            );
+
+            return true;
+        } catch (AuthorizationException) {
+            return false;
+        }
+    }
+
+    /**
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array<string, string>
+     */
+    private static function descriptorLabelMap(array $descriptors): array
+    {
+        $map = [];
+        foreach ($descriptors as $descriptor) {
+            $map[$descriptor->name] = $descriptor->label;
+        }
+
+        return $map;
+    }
+
+    /**
+     * Builds the `entity.update` fields payload to faithfully restore a historical revision,
+     * setting optional fields that only exist in the current revision to `null` so they are cleared.
+     *
+     * @param array<array-key, mixed> $targetFields
+     * @param array<string, mixed> $currentFields
+     * @param list<FormFieldDescriptor> $descriptors
+     *
+     * @return array<string, mixed>
+     */
+    private static function buildRestoreFieldsPayload(
+        array $targetFields,
+        array $currentFields,
+        array $descriptors,
+    ): array {
+        /** @var array<string, bool> $optionalFields */
+        $optionalFields = [];
+        foreach ($descriptors as $descriptor) {
+            if (!$descriptor->required) {
+                $optionalFields[$descriptor->name] = true;
+            }
+        }
+
+        $payload = [];
+        foreach ($targetFields as $fieldName => $value) {
+            $payload[(string) $fieldName] = $value;
+        }
+
+        foreach (array_keys($currentFields) as $existingField) {
+            if (!array_key_exists($existingField, $payload) && isset($optionalFields[$existingField])) {
+                $payload[$existingField] = null;
+            }
+        }
+
+        return $payload;
+    }
+
     /**
      * @param array<string, mixed> $bundleSchema
      */
@@ -2194,21 +2545,6 @@ final readonly class ContentAdminController
         }
 
         return $totalCount;
-    }
-
-    /**
-     * @param list<FormFieldDescriptor> $descriptors
-     *
-     * @return array<string, string>
-     */
-    private static function descriptorLabelMap(array $descriptors): array
-    {
-        $map = [];
-        foreach ($descriptors as $descriptor) {
-            $map[$descriptor->name] = $descriptor->label;
-        }
-
-        return $map;
     }
 
     /**

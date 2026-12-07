@@ -152,6 +152,12 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->revisions($request),
         ));
 
+        $routes->add($this->post(
+            'admin.content.revisions.restore',
+            '/admin/content/{entity_type}/{bundle}/{id}/revisions/{revision_id}/restore',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(ContentAdminController::class)->restoreRevision($request),
+        ));
+
         $routes->add($this->get(
             'admin.schema.index',
             '/admin/schema',
