@@ -22,11 +22,15 @@ use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Exception\ContainerException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
@@ -144,8 +148,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             'label' => 'AAA Secret Vault',
         ], $sysCtx));
 
-        // Editor has schema.read + entity.content.read (NO entity.secret.read)
-        $editorToken = $this->seedUserSession($kernel, 'editor', 'role_editor', ['schema.read', 'entity.content.read']);
+        // 1. Wildcard content editor (schema.read + entity.content.*) sees first 8 bundles + All Content Types, hides secret vault
+        $editorToken = $this->seedUserSession($kernel, 'editor', 'role_editor', ['schema.read', 'entity.content.*']);
         $resp = $http->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin')
                 ->withCookieParams([SessionCookie::DEFAULT_NAME => $editorToken]),
@@ -154,10 +158,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertSame(200, $resp->getStatusCode());
         $html = (string) $resp->getBody();
 
-        // Extract the <aside id="admin-sidebar">...</aside> markup to assert strictly on sidebar navigation
-        $matched = preg_match('/<aside id="admin-sidebar".*?<\/aside>/s', $html, $sidebarMatch);
-        self::assertSame(1, $matched, 'Expected admin sidebar markup in response.');
-        $sidebarHtml = $sidebarMatch[0];
+        $sidebarHtml = self::extractSidebarHtml($html);
 
         // Enriched custom external menu item renders with rel="noopener noreferrer", badge, and external icon
         self::assertStringContainsString('href="https://dogs.example.test"', $sidebarHtml);
@@ -172,6 +173,186 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertStringNotContainsString('AAA Secret Vault', $sidebarHtml);
         self::assertStringContainsString('All Content Types', $sidebarHtml);
         self::assertSame(8, CoreAdminMenuProvider::MAX_SIDEBAR_BUNDLES);
+
+        // Clicking a rendered sidebar bundle link returns 200 (not 403)
+        $bundleListResp = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/content/content/type_01')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $editorToken]),
+        );
+        self::assertSame(200, $bundleListResp->getStatusCode());
+
+        // 2. Bundle-scoped reader (schema.read + entity.content.type_01.read_published) sees ONLY Bundle 01 + All Content Types
+        $scopedToken = $this->seedUserSession(
+            $kernel,
+            'scoped_reader',
+            'role_scoped_reader',
+            ['schema.read', 'entity.content.type_01.read_published'],
+        );
+        $scopedResp = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $scopedToken]),
+        );
+        self::assertSame(200, $scopedResp->getStatusCode());
+        $scopedSidebarHtml = self::extractSidebarHtml((string) $scopedResp->getBody());
+        self::assertStringContainsString('Bundle 01', $scopedSidebarHtml);
+        self::assertStringNotContainsString('Bundle 02', $scopedSidebarHtml);
+        self::assertStringContainsString('All Content Types', $scopedSidebarHtml);
+
+        $scopedListResp = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/content/content/type_01?state=published')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $scopedToken]),
+        );
+        self::assertSame(200, $scopedListResp->getStatusCode());
+
+        // 3. User lacking schema.read / proposal.read viewing /admin/users does NOT emit denied entity.schema or proposal.list audit records
+        $userManagerToken = $this->seedUserSession($kernel, 'user_mgr', 'role_user_mgr', ['user.read']);
+        $usersResp = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/users')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $userManagerToken]),
+        );
+        self::assertSame(200, $usersResp->getStatusCode());
+
+        $auditResult = $bus->execute(new OperationRequest(
+            operation: 'audit.list',
+            input: ['actor_id' => 'usr_user_mgr', 'limit' => 50],
+            context: $sysCtx,
+        ));
+        $auditRecords = is_array($auditResult->data['records'] ?? null) ? $auditResult->data['records'] : [];
+        foreach ($auditRecords as $record) {
+            if (!is_array($record)) {
+                continue;
+            }
+            $op = is_string($record['operation'] ?? null) ? $record['operation'] : '';
+            $success = (bool) ($record['success'] ?? false);
+            self::assertFalse(
+                !$success && in_array($op, ['entity.schema', 'proposal.list'], true),
+                sprintf('Unexpected denied audit record for "%s" emitted during sidebar rendering.', $op),
+            );
+        }
+    }
+
+    public function testSidebarProposalsLiveBadgeRendersWhenPendingAndOmitsWhenZeroOrUnauthorized(): void
+    {
+        $pendingState = new class {
+            public int $pending = 3;
+        };
+
+        $stubProposalModule = new class ($pendingState) implements ModuleInterface {
+            public function __construct(private readonly object $state) {}
+
+            public function name(): string
+            {
+                return 'test.stub_proposals';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $state = $this->state;
+                $builder->singleton(
+                    'test.stub_proposals.list_op',
+                    static fn(): OperationInterface => new class ($state) implements OperationInterface {
+                        public function __construct(private readonly object $state) {}
+
+                        public function metadata(): OperationMetadata
+                        {
+                            return new OperationMetadata(
+                                name: 'proposal.list',
+                                description: 'Stub proposal list',
+                                inputSchema: ['type' => 'object'],
+                                outputSchema: ['type' => 'object'],
+                                requiredPermissions: ['proposal.read'],
+                                mutatesState: false,
+                                supportsDryRun: false,
+                            );
+                        }
+
+                        public function execute(array $input, ExecutionContext $context): OperationResult
+                        {
+                            $count = is_int($this->state->pending ?? null) ? $this->state->pending : 0;
+
+                            return new OperationResult(
+                                data: [
+                                    'total' => $count,
+                                    'counts' => ['pending' => $count],
+                                    'proposals' => [],
+                                ],
+                                dryRun: false,
+                            );
+                        }
+                    },
+                    [OperationRegistry::OPERATION_TAG],
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(),
+            $stubProposalModule,
+        ]);
+        $kernel->boot();
+
+        $http = $kernel->container()->get(HttpKernel::class);
+        $bus = $kernel->container()->get(OperationBus::class);
+        self::assertInstanceOf(HttpKernel::class, $http);
+        self::assertInstanceOf(OperationBus::class, $bus);
+
+        $reviewerToken = $this->seedUserSession($kernel, 'reviewer', 'role_reviewer', ['proposal.read']);
+        $noProposalToken = $this->seedUserSession($kernel, 'noproposal', 'role_noproposal', ['user.read']);
+
+        // 1. Pending = 3 and actor has proposal.read -> renders badge "3"
+        $resp3 = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $reviewerToken]),
+        );
+        self::assertSame(200, $resp3->getStatusCode());
+        self::assertStringContainsString('<span class="admin-nav-badge">3</span>', self::extractSidebarHtml((string) $resp3->getBody()));
+
+        // 2. Pending = 0 -> omits badge
+        $pendingState->pending = 0;
+        $resp0 = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $reviewerToken]),
+        );
+        self::assertSame(200, $resp0->getStatusCode());
+        self::assertStringNotContainsString('admin-nav-badge', self::extractSidebarHtml((string) $resp0->getBody()));
+
+        // 3. Actor without proposal.read viewing /admin/users does not emit denied proposal.list audit records
+        $pendingState->pending = 5;
+        $noPermResp = $http->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/users')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $noProposalToken]),
+        );
+        self::assertSame(200, $noPermResp->getStatusCode());
+        self::assertStringNotContainsString('admin-nav-badge', self::extractSidebarHtml((string) $noPermResp->getBody()));
+
+        $adminCtx = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'usr_audit_check', type: ActorType::Human, scopes: ['*']),
+            correlationId: 'audit-check-proposals',
+        );
+        $auditRes = $bus->execute(new OperationRequest(
+            operation: 'audit.list',
+            input: ['actor_id' => 'usr_noproposal', 'limit' => 50],
+            context: $adminCtx,
+        ));
+        $records = is_array($auditRes->data['records'] ?? null) ? $auditRes->data['records'] : [];
+        foreach ($records as $record) {
+            if (!is_array($record)) {
+                continue;
+            }
+            self::assertNotSame('proposal.list', $record['operation'] ?? null);
+        }
     }
 
     public function testDashboardWidgetsEnforceRbacValidateUrlsAndEscapeTemplateOutput(): void
@@ -661,6 +842,15 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         ));
 
         return $sessions->loginWithPassword($username, 'test-password-123')->plaintextToken;
+    }
+
+    private static function extractSidebarHtml(string $html): string
+    {
+        if (preg_match('/<aside id="admin-sidebar".*?<\/aside>/s', $html, $match) !== 1) {
+            self::fail('Expected admin sidebar markup in response.');
+        }
+
+        return $match[0];
     }
 
     private function createTempDir(): string

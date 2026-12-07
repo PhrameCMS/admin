@@ -54,7 +54,7 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
         );
 
         $contentChildren = $this->resolveContentBundleChildren($actor, $context);
-        $pendingBadge = $this->resolvePendingProposalsBadge($context);
+        $pendingBadge = $this->resolvePendingProposalsBadge($actor, $context);
 
         return $this->buildItems(
             contentChildren: $contentChildren,
@@ -177,7 +177,7 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
      */
     private function resolveContentBundleChildren(ActorInterface $actor, ExecutionContext $context): array
     {
-        if ($this->operationBus === null) {
+        if ($this->operationBus === null || !$this->isAllowed($actor, 'admin.menu.content', 'schema.read')) {
             return [];
         }
 
@@ -199,13 +199,13 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
                 continue;
             }
 
-            $readPermission = sprintf('entity.%s.read', $entityType);
-            if (!$this->canReadEntityType($actor, $entityType, $readPermission)) {
-                continue;
-            }
-
             foreach ($bundleMap as $bundleId => $compiledSchema) {
                 if (!is_string($bundleId) || trim($bundleId) === '' || !is_array($compiledSchema)) {
+                    continue;
+                }
+
+                $matchedPermission = $this->resolveReadableBundlePermission($actor, $entityType, $bundleId);
+                if ($matchedPermission === null) {
                     continue;
                 }
 
@@ -217,7 +217,7 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
                     'entity_type' => $entityType,
                     'bundle' => $bundleId,
                     'label' => $title,
-                    'permission' => $readPermission,
+                    'permission' => $matchedPermission,
                 ];
             }
         }
@@ -265,7 +265,35 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
         return $children;
     }
 
-    private function canReadEntityType(ActorInterface $actor, string $entityType, string $permission): bool
+    /**
+     * Resolves the bundle-scoped read permission matching {@see \PhrameCms\Entity\Operation\EntityListOperation}
+     * (`entity.<entityType>.<bundle>.read` or `entity.<entityType>.<bundle>.read_published`),
+     * or returns null when the actor cannot read the bundle.
+     */
+    private function resolveReadableBundlePermission(
+        ActorInterface $actor,
+        string $entityType,
+        string $bundleId,
+    ): ?string {
+        $readPermission = sprintf('entity.%s.%s.read', $entityType, $bundleId);
+        if ($this->policyEnforcer === null) {
+            return $readPermission;
+        }
+
+        $operation = sprintf('admin.menu.content.%s.%s', $entityType, $bundleId);
+        if ($this->isAllowed($actor, $operation, $readPermission)) {
+            return $readPermission;
+        }
+
+        $readPublishedPermission = sprintf('entity.%s.%s.read_published', $entityType, $bundleId);
+        if ($this->isAllowed($actor, $operation, $readPublishedPermission)) {
+            return $readPublishedPermission;
+        }
+
+        return null;
+    }
+
+    private function isAllowed(ActorInterface $actor, string $operation, string $permission): bool
     {
         if ($this->policyEnforcer === null) {
             return true;
@@ -274,7 +302,7 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
         try {
             $this->policyEnforcer->assertAllowed(
                 actor: $actor,
-                operation: 'admin.menu.content.' . $entityType,
+                operation: $operation,
                 requiredPermissions: [$permission],
             );
 
@@ -284,9 +312,9 @@ final readonly class CoreAdminMenuProvider implements AdminMenuProviderInterface
         }
     }
 
-    private function resolvePendingProposalsBadge(ExecutionContext $context): ?string
+    private function resolvePendingProposalsBadge(ActorInterface $actor, ExecutionContext $context): ?string
     {
-        if ($this->operationBus === null) {
+        if ($this->operationBus === null || !$this->isAllowed($actor, 'admin.menu.proposals', 'proposal.read')) {
             return null;
         }
 

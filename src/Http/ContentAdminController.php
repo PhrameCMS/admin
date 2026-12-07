@@ -1186,6 +1186,7 @@ final readonly class ContentAdminController
      *     updated_by_label: string,
      *     fields: array<string, mixed>,
      *     allowed_transitions: list<string>,
+     *     preview_url: ?string,
      * }|ResponseInterface
      */
     private function loadEntityForBundle(
