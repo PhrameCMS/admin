@@ -79,6 +79,7 @@
 
     var RAIL_STORAGE_KEY = 'phrame_admin_rail_collapsed';
     var confirmBypassTarget = null;
+    var pendingConfirm = null;
 
     function readRailCollapsedPreference() {
         try {
@@ -260,21 +261,15 @@
         }
 
         var triggerEl = options.trigger || document.activeElement;
-        var handleClose = function () {
-            var accepted = dialog.returnValue === 'confirm';
-            dialog.removeEventListener('close', handleClose);
-            if (accepted) {
-                options.onConfirm();
-            } else if (triggerEl && typeof triggerEl.focus === 'function') {
-                triggerEl.focus();
-            }
-        };
-
         if (dialog.open) {
+            pendingConfirm = null;
             dialog.close('cancel');
         }
 
-        dialog.addEventListener('close', handleClose);
+        pendingConfirm = {
+            onConfirm: options.onConfirm,
+            trigger: triggerEl,
+        };
         dialog.returnValue = 'cancel';
         dialog.showModal();
 
@@ -287,7 +282,10 @@
         confirmBypassTarget = form;
         try {
             if (typeof form.requestSubmit === 'function') {
-                if (submitter instanceof HTMLElement && form.contains(submitter)) {
+                if (
+                    submitter instanceof HTMLElement &&
+                    (form.contains(submitter) || ('form' in submitter && submitter.form === form))
+                ) {
                     form.requestSubmit(submitter);
                 } else {
                     form.requestSubmit();
@@ -323,6 +321,20 @@
             dialog.addEventListener('click', function (event) {
                 if (event.target === dialog) {
                     dialog.close('cancel');
+                }
+            });
+
+            dialog.addEventListener('close', function () {
+                if (dialog.open || !pendingConfirm) {
+                    return;
+                }
+
+                var current = pendingConfirm;
+                pendingConfirm = null;
+                if (dialog.returnValue === 'confirm') {
+                    current.onConfirm();
+                } else if (current.trigger && typeof current.trigger.focus === 'function') {
+                    current.trigger.focus();
                 }
             });
         }

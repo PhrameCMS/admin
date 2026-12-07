@@ -134,7 +134,7 @@
                                         <polyline points="6 9 12 15 18 9"></polyline>
                                     </svg>
                                 </summary>
-                                <div class="admin-account-popover" role="menu">
+                                <div class="admin-account-popover">
                                     <div class="admin-account-header">
                                         <div class="admin-account-caption">Signed in as</div>
                                         <div class="admin-account-identity">{{ actor_label }}</div>
@@ -142,7 +142,7 @@
                                     {% block account_menu_items %}{% endblock %}
                                     <form class="admin-account-logout-form" method="post" action="/admin/logout">
                                         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                                        <button type="submit" class="admin-account-menu-item admin-account-signout" role="menuitem">
+                                        <button type="submit" class="admin-account-menu-item admin-account-signout">
                                             <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
                                                 <polyline points="16 17 21 12 16 7"></polyline>

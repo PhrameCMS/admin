@@ -1196,7 +1196,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
                 {% extends 'layout.html.twig' %}
                 {% block breadcrumbs %}<nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/admin/content">Content</a> / <span>Article</span></nav>{% endblock %}
                 {% block page_actions %}<button type="submit" class="btn btn-primary btn-sm">Save Changes</button>{% endblock %}
-                {% block account_menu_items %}<a class="admin-account-menu-item" href="/admin/account" role="menuitem">Account</a>{% endblock %}
+                {% block account_menu_items %}<a class="admin-account-menu-item" href="/admin/account">Account</a>{% endblock %}
                 {% block content %}<p>Body content</p>{% endblock %}
                 TWIG,
             );
