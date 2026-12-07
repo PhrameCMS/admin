@@ -8,8 +8,92 @@
         <span>/</span>
         <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/edit">{{ entity.title }}</a>
         <span>/</span>
-        <span>Revisions</span>
+        <span aria-current="page">Revisions</span>
     </nav>
+
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if restore_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Restore failed:</strong>
+            <ul>
+                {% for error in restore_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if restore_preview is not null %}
+        {% set preview_diff = restore_preview.diff %}
+        {% set changed_rows = preview_diff.changed_rows is defined ? preview_diff.changed_rows : preview_diff.rows %}
+        <section class="card dry-run-preview-card" aria-labelledby="restore-preview-heading">
+            <div class="card-header">
+                <h2 id="restore-preview-heading" class="card-title">Dry-Run Preview — {{ preview_diff.action }}</h2>
+                <span class="badge badge-in_review">No changes saved</span>
+            </div>
+            <div class="alert alert-info">
+                Dry-run restore preview succeeded. Review the changes from current revision to Revision #{{ restore_preview.target_revision_number }} before applying.
+            </div>
+            <p class="muted-text">
+                Log message: <strong>{{ restore_preview.log_message }}</strong>
+            </p>
+            {% if changed_rows is not empty %}
+                <div class="table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Field</th>
+                                <th>Change</th>
+                                <th>Current</th>
+                                <th>After Restore</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in changed_rows %}
+                                <tr class="{% if row.status == 'added' %}diff-added{% elseif row.status == 'removed' %}diff-removed{% elseif row.status == 'changed' %}diff-changed{% endif %}">
+                                    <td>
+                                        <strong>{{ row.label|default(row.field) }}</strong>
+                                        {% if row.label is defined and row.label != row.field %}
+                                            <div class="form-help"><code>{{ row.field }}</code></div>
+                                        {% endif %}
+                                    </td>
+                                    <td>{{ row.status }}</td>
+                                    <td class="diff-cell-pre">{{ row.before }}</td>
+                                    <td class="diff-cell-pre">{{ row.after }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="muted-text">No field values differ between the current revision and Revision #{{ restore_preview.target_revision_number }}.</p>
+            {% endif %}
+
+            <div class="form-actions">
+                <form
+                    class="inline-form"
+                    method="post"
+                    action="{{ restore_preview.restore_url }}"
+                    data-confirm="Restore Revision #{{ restore_preview.target_revision_number }}? This creates a new immutable revision."
+                    data-confirm-title="Confirm Revision Restore"
+                    data-confirm-label="Restore Revision #{{ restore_preview.target_revision_number }}"
+                >
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <input type="hidden" name="log_message" value="{{ restore_preview.log_message }}">
+                    <button type="submit" class="btn btn-primary btn-sm">
+                        Confirm &amp; Restore Revision #{{ restore_preview.target_revision_number }}
+                    </button>
+                </form>
+                <a
+                    class="btn btn-secondary btn-sm"
+                    href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}/{{ entity.id|url_encode }}/revisions"
+                >Dismiss Preview</a>
+            </div>
+        </section>
+    {% endif %}
 
     <section class="card">
         <div class="card-header">
@@ -17,7 +101,7 @@
                 <h2 class="card-title">Revision History ({{ revision_count }})</h2>
                 <div class="entity-meta-bar">
                     <span>Entity: <code>{{ entity.id }}</code></span>
-                    <span>Current State: <span class="badge badge-{{ entity.state }}">{{ entity.state }}</span></span>
+                    <span>Current State: <span class="badge badge-{{ entity.state }}">{{ entity.state|admin_state }}</span></span>
                 </div>
             </div>
             <div class="inline-actions">
@@ -45,38 +129,139 @@
                                 {% if revision.is_current %}
                                     <span class="badge badge-success">Current</span>
                                 {% endif %}
-                                <span class="badge badge-{{ revision.state }}">{{ revision.state }}</span>
+                                <span class="badge badge-{{ revision.state }}">{{ revision.state|admin_state }}</span>
                                 <span class="badge badge-actor-{{ revision.actor_type }}">{{ revision.actor_badge_label }}</span>
                                 <span title="{{ revision.actor_id }}">{{ revision.actor_display_name|default(revision.actor_id) }}</span>
                             </div>
-                            <span class="muted-text">{{ revision.created_at }}</span>
+                            <div class="revision-header-actions">
+                                <span class="muted-text">{{ revision.created_at|admin_time }}</span>
+                                {% if revision.can_restore %}
+                                    <form class="inline-form" method="post" action="{{ revision.restore_url }}">
+                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                        <input type="hidden" name="dry_run" value="1">
+                                        <button type="submit" class="btn btn-secondary btn-sm">Preview Restore (Dry Run)</button>
+                                    </form>
+                                    <form
+                                        class="inline-form"
+                                        method="post"
+                                        action="{{ revision.restore_url }}"
+                                        data-confirm="Restore Revision #{{ revision.revision_number }}? This creates a new immutable revision with its field values."
+                                        data-confirm-title="Confirm Revision Restore"
+                                        data-confirm-label="Restore"
+                                    >
+                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                        <button type="submit" class="btn btn-primary btn-sm">Restore</button>
+                                    </form>
+                                {% endif %}
+                            </div>
                         </div>
 
                         {% if revision.log_message != '' %}
                             <p class="revision-log">{{ revision.log_message }}</p>
                         {% endif %}
 
-                        {% if revision.fields is empty %}
-                            <p class="muted-text">No field values recorded in this revision.</p>
-                        {% else %}
-                            <div class="table-wrap">
-                                <table class="admin-table">
-                                    <thead>
-                                        <tr>
-                                            <th>Field</th>
-                                            <th>Value</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {% for field in revision.fields %}
+                        {% if revision.has_predecessor %}
+                            {% if revision.previous_state is not null and revision.previous_state != revision.state %}
+                                <p class="revision-state-change">
+                                    Workflow state:
+                                    <span class="badge badge-{{ revision.previous_state }}">{{ revision.previous_state|admin_state }}</span>
+                                    &rarr;
+                                    <span class="badge badge-{{ revision.state }}">{{ revision.state|admin_state }}</span>
+                                </p>
+                            {% endif %}
+
+                            {% if revision.diff_rows is not empty %}
+                                <div class="table-wrap">
+                                    <table class="admin-table revision-diff-table">
+                                        <thead>
                                             <tr>
-                                                <td><code>{{ field.name }}</code></td>
-                                                <td>{{ field.value }}</td>
+                                                <th>Field</th>
+                                                <th>Change</th>
+                                                <th>Previous</th>
+                                                <th>Updated</th>
                                             </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
+                                        </thead>
+                                        <tbody>
+                                            {% for row in revision.diff_rows %}
+                                                <tr class="{% if row.status == 'added' %}diff-added{% elseif row.status == 'removed' %}diff-removed{% elseif row.status == 'changed' %}diff-changed{% endif %}">
+                                                    <td>
+                                                        <strong>{{ row.label }}</strong>
+                                                        {% if row.label != row.field %}
+                                                            <div class="form-help"><code>{{ row.field }}</code></div>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td>{{ row.status }}</td>
+                                                    <td class="diff-cell-pre">{{ row.before }}</td>
+                                                    <td class="diff-cell-pre">{{ row.after }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% else %}
+                                <p class="muted-text revision-no-field-diff">No field values changed in this revision.</p>
+                            {% endif %}
+
+                            <details class="revision-snapshot-details">
+                                <summary>
+                                    View full field snapshot ({{ revision.fields|length }} {{ revision.fields|length == 1 ? 'field' : 'fields' }})
+                                </summary>
+                                {% if revision.fields is empty %}
+                                    <p class="muted-text">No field values recorded in this revision.</p>
+                                {% else %}
+                                    <div class="table-wrap">
+                                        <table class="admin-table">
+                                            <thead>
+                                                <tr>
+                                                    <th>Field</th>
+                                                    <th>Value</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for field in revision.fields %}
+                                                    <tr>
+                                                        <td>
+                                                            <strong>{{ field.label }}</strong>
+                                                            {% if field.label != field.name %}
+                                                                <div class="form-help"><code>{{ field.name }}</code></div>
+                                                            {% endif %}
+                                                        </td>
+                                                        <td class="diff-cell-pre">{{ field.value }}</td>
+                                                    </tr>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                {% endif %}
+                            </details>
+                        {% else %}
+                            {% if revision.fields is empty %}
+                                <p class="muted-text">No field values recorded in this revision.</p>
+                            {% else %}
+                                <div class="table-wrap">
+                                    <table class="admin-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Field</th>
+                                                <th>Value</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for field in revision.fields %}
+                                                <tr>
+                                                    <td>
+                                                        <strong>{{ field.label }}</strong>
+                                                        {% if field.label != field.name %}
+                                                            <div class="form-help"><code>{{ field.name }}</code></div>
+                                                        {% endif %}
+                                                    </td>
+                                                    <td class="diff-cell-pre">{{ field.value }}</td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            {% endif %}
                         {% endif %}
                     </article>
                 {% endfor %}

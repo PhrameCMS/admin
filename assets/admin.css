@@ -1816,6 +1816,45 @@ body.admin-drawer-open {
     font-size: 0.875rem;
 }
 
+.revision-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.revision-state-change {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0 0 0.75rem;
+    font-size: 0.85rem;
+}
+
+.revision-no-field-diff {
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+}
+
+.revision-snapshot-details {
+    margin-top: 0.75rem;
+}
+
+.revision-snapshot-details summary {
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--admin-muted);
+    padding: 0.35rem 0;
+}
+
+.diff-cell-pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: var(--admin-font-mono);
+    font-size: 0.82rem;
+}
+
 .danger-zone {
     border-color: var(--admin-danger-border);
 }

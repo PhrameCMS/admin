@@ -247,6 +247,33 @@ final class FormViewBuilderTest extends TestCase
         self::assertNull($deleteDiff['state_after']);
         self::assertNull($deleteDiff['after_json']);
         self::assertSame('removed', $deleteDiff['rows'][0]['status']);
+
+        $revisionDiff = $builder->buildRevisionFieldDiff(
+            previousFields: [
+                'title' => 'First Title',
+                'slug' => 'unchanged-slug',
+                'body' => "Line 1\nLine 2",
+                'legacy' => 'Removed note',
+            ],
+            currentFields: [
+                'title' => 'Updated Title',
+                'slug' => 'unchanged-slug',
+                'body' => "Line 1\nLine 2\nLine 3",
+                'summary' => 'New summary',
+            ],
+            fieldLabels: [
+                'title' => 'Headline',
+                'summary' => 'Summary',
+                'body' => 'Body (Markdown)',
+                'legacy' => 'Legacy Note',
+            ],
+        );
+
+        self::assertSame(['title', 'summary', 'body', 'legacy'], array_column($revisionDiff, 'field'));
+        self::assertSame(['Headline', 'Summary', 'Body (Markdown)', 'Legacy Note'], array_column($revisionDiff, 'label'));
+        self::assertSame(['changed', 'added', 'changed', 'removed'], array_column($revisionDiff, 'status'));
+        self::assertSame("Line 1\nLine 2", $revisionDiff[2]['before']);
+        self::assertSame("Line 1\nLine 2\nLine 3", $revisionDiff[2]['after']);
     }
 
     public function testFormatsDisplayValues(): void

@@ -1843,6 +1843,183 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('<td>—</td>', (string) $viewerHub->getBody());
     }
 
+    public function testRevisionDiffViewDryRunRestoreLiveRestoreCsrfAndRbacEnforcement(): void
+    {
+        $this->seedFullNineFieldBundleAndAuthor();
+        $this->seedArticleBundle();
+        $ctx = $this->adminContext();
+
+        // Revision #1: initial rich_article without reading_minutes
+        $rev1Res = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'rich_article',
+            'fields' => [
+                'title' => 'V1 Original Title',
+                'slug' => 'revision-diff-article',
+                'body' => "First line\nSecond line",
+            ],
+            'log_message' => 'Initial draft',
+        ], $ctx));
+        $rev1Entity = $rev1Res->data['entity'] ?? null;
+        self::assertIsArray($rev1Entity);
+        $entityId = is_string($rev1Entity['id'] ?? null) ? $rev1Entity['id'] : '';
+        $rev1Id = is_string($rev1Entity['revisionId'] ?? null) ? $rev1Entity['revisionId'] : '';
+        self::assertNotSame('', $entityId);
+        self::assertNotSame('', $rev1Id);
+
+        // Revision #2: update title + multiline body and add optional reading_minutes
+        $rev2Res = $this->operationBus->execute(new OperationRequest('entity.update', [
+            'id' => $entityId,
+            'fields' => [
+                'title' => 'V2 Revised Title',
+                'body' => "First line\nSecond line edited",
+                'reading_minutes' => 8,
+            ],
+            'log_message' => 'Expanded article and added reading time',
+        ], $ctx));
+        $rev2Entity = $rev2Res->data['entity'] ?? null;
+        self::assertIsArray($rev2Entity);
+        $rev2Id = is_string($rev2Entity['revisionId'] ?? null) ? $rev2Entity['revisionId'] : '';
+        self::assertNotSame('', $rev2Id);
+
+        // Revision #3: workflow transition only (Draft -> Published, zero field changes)
+        $rev3Res = $this->operationBus->execute(new OperationRequest('entity.transition', [
+            'id' => $entityId,
+            'state' => 'published',
+            'log_message' => 'Published V2',
+        ], $ctx));
+        $rev3Entity = $rev3Res->data['entity'] ?? null;
+        self::assertIsArray($rev3Entity);
+        $rev3Id = is_string($rev3Entity['revisionId'] ?? null) ? $rev3Entity['revisionId'] : '';
+        self::assertNotSame('', $rev3Id);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET revisions renders revision-to-revision diffs with human labels, collapsed snapshots, and Restore only on non-current revisions
+        $revResp = $this->get("/admin/content/content/rich_article/{$entityId}/revisions", $cookie);
+        self::assertSame(200, $revResp->getStatusCode());
+        self::assertSecurityHeadersPresent($revResp);
+        $revHtml = (string) $revResp->getBody();
+
+        self::assertStringContainsString('Revision History (3)', $revHtml);
+        self::assertStringContainsString('class="admin-table revision-diff-table"', $revHtml);
+        self::assertStringContainsString('class="diff-cell-pre"', $revHtml);
+        self::assertStringContainsString('<strong>Title</strong>', $revHtml);
+        self::assertStringContainsString('<strong>Body</strong>', $revHtml);
+        self::assertStringContainsString('<strong>Reading Minutes</strong>', $revHtml);
+        self::assertStringContainsString('No field values changed in this revision.', $revHtml);
+        self::assertStringContainsString('<details class="revision-snapshot-details">', $revHtml);
+        self::assertStringContainsString('View full field snapshot (', $revHtml);
+        self::assertStringContainsString('Preview Restore (Dry Run)', $revHtml);
+        // Restore action present for rev1 & rev2, but NOT for current rev3
+        self::assertStringContainsString("/revisions/{$rev1Id}/restore", $revHtml);
+        self::assertStringContainsString("/revisions/{$rev2Id}/restore", $revHtml);
+        self::assertStringNotContainsString("/revisions/{$rev3Id}/restore", $revHtml);
+        self::assertStringContainsString('data-confirm="Restore Revision #1?', $revHtml);
+
+        // 2. Dry-Run Preview Restore shows exact diff from current (V2) back to Rev #1 without mutating entity
+        $dryRestoreResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/{$rev1Id}/restore", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+        ]);
+        self::assertSame(200, $dryRestoreResp->getStatusCode());
+        $dryHtml = (string) $dryRestoreResp->getBody();
+
+        self::assertStringContainsString('Dry-Run Preview — Restore revision #1', $dryHtml);
+        self::assertStringContainsString('No changes saved', $dryHtml);
+        self::assertStringContainsString('Restored from revision #1', $dryHtml);
+        self::assertStringContainsString('V2 Revised Title', $dryHtml);
+        self::assertStringContainsString('V1 Original Title', $dryHtml);
+        self::assertStringContainsString('Confirm &amp; Restore Revision #1', $dryHtml);
+
+        // Verify dry-run did NOT create a new revision
+        $afterDry = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $afterDryEntity = $afterDry->data['entity'] ?? null;
+        self::assertIsArray($afterDryEntity);
+        self::assertSame($rev3Id, $afterDryEntity['revisionId']);
+
+        // 3. Live Restore creates Revision #4 via OperationBus, clears optional field added in Rev #2, and redirects with confirmation notice
+        $liveRestoreResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/{$rev1Id}/restore", $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(302, $liveRestoreResp->getStatusCode());
+        $restoreLocation = $liveRestoreResp->getHeaderLine('Location');
+        self::assertSame(
+            "/admin/content/content/rich_article/{$entityId}/revisions?status=restored&restored_from=1",
+            $restoreLocation,
+        );
+
+        $afterRestorePage = $this->get($restoreLocation, $cookie);
+        self::assertSame(200, $afterRestorePage->getStatusCode());
+        $afterRestoreHtml = (string) $afterRestorePage->getBody();
+        self::assertStringContainsString('Restored from revision #1 (new revision saved).', $afterRestoreHtml);
+        self::assertStringContainsString('Revision History (4)', $afterRestoreHtml);
+        self::assertStringContainsString('Revision #4', $afterRestoreHtml);
+        self::assertStringContainsString('Restored from revision #1', $afterRestoreHtml);
+
+        $restoredEntityRes = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $restoredEntity = $restoredEntityRes->data['entity'] ?? null;
+        self::assertIsArray($restoredEntity);
+        $restoredFields = $restoredEntity['fields'] ?? null;
+        self::assertIsArray($restoredFields);
+        self::assertSame('V1 Original Title', $restoredFields['title']);
+        self::assertSame("First line\nSecond line", $restoredFields['body']);
+        self::assertArrayNotHasKey('reading_minutes', $restoredFields);
+        $currentRev4Id = is_string($restoredEntity['revisionId'] ?? null) ? $restoredEntity['revisionId'] : '';
+        self::assertNotSame('', $currentRev4Id);
+
+        // 4. Attempting to restore current revision returns 422; unknown revision returns 404
+        $currentRestoreResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/{$currentRev4Id}/restore", $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(422, $currentRestoreResp->getStatusCode());
+        self::assertStringContainsString('already the current revision', (string) $currentRestoreResp->getBody());
+
+        $missingRestoreResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/rev_missing_999/restore", $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(404, $missingRestoreResp->getStatusCode());
+
+        // 5. Missing CSRF token returns 403
+        $noCsrfResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/{$rev2Id}/restore", $cookie, []);
+        self::assertSame(403, $noCsrfResp->getStatusCode());
+
+        // 6. RBAC: draft_author has content.article.read + create, but NOT update ->
+        // Restore buttons are hidden on GET and direct POST restore returns 403 without mutating
+        $artCreate = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'fields' => ['title' => 'Article V1', 'slug' => 'rbac-rev-article'],
+        ], $ctx));
+        $artEntity = $artCreate->data['entity'] ?? null;
+        self::assertIsArray($artEntity);
+        $artId = is_string($artEntity['id'] ?? null) ? $artEntity['id'] : '';
+        $artRev1Id = is_string($artEntity['revisionId'] ?? null) ? $artEntity['revisionId'] : '';
+        $this->operationBus->execute(new OperationRequest('entity.update', [
+            'id' => $artId,
+            'fields' => ['title' => 'Article V2'],
+        ], $ctx));
+
+        [$authorCookie, $authorCsrf] = $this->login('draft_author', 'author-password');
+        $authorRevPage = $this->get("/admin/content/content/article/{$artId}/revisions", $authorCookie);
+        self::assertSame(200, $authorRevPage->getStatusCode());
+        $authorRevHtml = (string) $authorRevPage->getBody();
+        self::assertStringNotContainsString('Preview Restore (Dry Run)', $authorRevHtml);
+        self::assertStringNotContainsString("/revisions/{$artRev1Id}/restore", $authorRevHtml);
+
+        $authorRestoreDenied = $this->post("/admin/content/content/article/{$artId}/revisions/{$artRev1Id}/restore", $authorCookie, [
+            '_csrf' => $authorCsrf,
+        ]);
+        self::assertSame(403, $authorRestoreDenied->getStatusCode());
+
+        // Confirm article remained at V2
+        $afterDenied = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $artId], $ctx));
+        $afterDeniedEntity = $afterDenied->data['entity'] ?? null;
+        self::assertIsArray($afterDeniedEntity);
+        self::assertIsArray($afterDeniedEntity['fields'] ?? null);
+        self::assertSame('Article V2', $afterDeniedEntity['fields']['title'] ?? null);
+    }
+
     /**
      * @param list<string> $expectedFields
      */
