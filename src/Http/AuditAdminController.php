@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
-use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
@@ -13,8 +12,6 @@ use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
-use PhrameCms\Routing\HttpKernel;
-use PhrameCms\User\Http\BearerAuthMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -38,18 +35,18 @@ final readonly class AuditAdminController
 
     public function __construct(
         private OperationBus $operationBus,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private ?ActorLabelResolver $actorLabelResolver = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->createExecutionContext($request, 'admin-audit-index');
+        $context = AdminRequestContext::fromRequest($request, 'admin-audit-index')->toExecutionContext();
         $query = $request->getQueryParams();
 
         $actorType = self::normalizeEnumQuery($query['actor_type'] ?? null, self::ALLOWED_ACTOR_TYPES);
-        $actorFilter = self::stringQuery($query, 'actor_id');
-        $operation = self::stringQuery($query, 'operation');
+        $actorFilter = AdminRequestHelper::stringParam($query, 'actor_id');
+        $operation = AdminRequestHelper::stringParam($query, 'operation');
         $outcome = self::normalizeEnumQuery($query['outcome'] ?? null, self::ALLOWED_OUTCOMES);
         $limit = self::normalizeLimit($query['limit'] ?? null);
 
@@ -150,16 +147,14 @@ final readonly class AuditAdminController
                 }
             }
         } catch (AuthorizationException $exception) {
-            return $this->responder->error(
+            return $this->responder->forbidden(
                 request: $request,
-                status: 403,
-                title: 'Permission Denied',
                 message: $exception->getMessage() !== ''
                     ? $exception->getMessage()
                     : 'You do not have permission to view the audit log.',
             );
         } catch (ValidationException $exception) {
-            $formErrors = self::extractValidationMessages($exception);
+            $formErrors = AdminRequestHelper::extractValidationMessages($exception);
             $status = 422;
         }
 
@@ -436,34 +431,6 @@ final readonly class AuditAdminController
         return array_values(array_unique($permissions));
     }
 
-    private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
-    {
-        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
-        if (!$actorAttr instanceof ActorInterface) {
-            throw new AdminException('Authenticated actor is required to view the audit log.');
-        }
-
-        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
-        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
-            ? $correlationAttr
-            : $defaultCorrelationId;
-
-        return new ExecutionContext(
-            actor: $actorAttr,
-            correlationId: $correlationId,
-        );
-    }
-
-    /**
-     * @param array<array-key, mixed> $query
-     */
-    private static function stringQuery(array $query, string $key): string
-    {
-        $value = $query[$key] ?? null;
-
-        return is_string($value) ? trim($value) : '';
-    }
-
     /**
      * @param list<string> $allowed
      */
@@ -489,24 +456,5 @@ final readonly class AuditAdminController
         }
 
         return self::DEFAULT_LIMIT;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function extractValidationMessages(ValidationException $exception): array
-    {
-        $messages = [];
-        foreach ($exception->errors() as $error) {
-            $messages[] = $error->path !== ''
-                ? sprintf('%s: %s', $error->path, $error->message)
-                : $error->message;
-        }
-
-        if ($messages === []) {
-            $messages[] = $exception->getMessage();
-        }
-
-        return $messages;
     }
 }

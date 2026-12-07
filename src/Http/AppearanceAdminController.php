@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
-use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\Exception\ConfigException;
@@ -17,8 +17,6 @@ use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
-use PhrameCms\Routing\HttpKernel;
-use PhrameCms\User\Http\BearerAuthMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -36,7 +34,7 @@ final readonly class AppearanceAdminController
     public function __construct(
         private OperationBus $operationBus,
         private AdminThemeRegistry $themeRegistry,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
         string $defaultTheme = DefaultAdminTheme::ID,
         string $defaultBrandName = AdminResponder::DEFAULT_BRAND_NAME,
@@ -51,7 +49,7 @@ final readonly class AppearanceAdminController
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->createExecutionContext($request, 'admin-appearance-index');
+        $context = AdminRequestContext::fromRequest($request, 'admin-appearance-index')->toExecutionContext();
         $query = $request->getQueryParams();
 
         return $this->renderAppearancePage(
@@ -63,13 +61,14 @@ final readonly class AppearanceAdminController
 
     public function update(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->createExecutionContext($request, 'admin-appearance-update');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $requestContext = AdminRequestContext::fromRequest($request, 'admin-appearance-update');
+        $context = $requestContext->toExecutionContext();
+        $form = AdminRequestHelper::extractFormData($request);
+        $dryRun = AdminRequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $theme = self::stringParam($form, 'theme');
-        $brandName = self::stringParam($form, 'brand_name');
-        $reason = self::stringParam($form, 'reason');
+        $theme = AdminRequestHelper::stringParam($form, 'theme');
+        $brandName = AdminRequestHelper::stringParam($form, 'brand_name');
+        $reason = AdminRequestHelper::stringParam($form, 'reason');
 
         $submittedValues = [
             'theme' => $theme,
@@ -80,7 +79,7 @@ final readonly class AppearanceAdminController
         try {
             $this->assertCanWriteSettings($context->actor);
         } catch (AuthorizationException $exception) {
-            return $this->renderForbidden($request, $exception->getMessage());
+            return $this->responder->forbidden($request, $exception->getMessage());
         }
 
         if (!$this->themeRegistry->has($theme)) {
@@ -109,11 +108,7 @@ final readonly class AppearanceAdminController
             $input['reason'] = $reason;
         }
 
-        $executionContext = new ExecutionContext(
-            actor: $context->actor,
-            dryRun: $dryRun,
-            correlationId: $context->correlationId,
-        );
+        $executionContext = $requestContext->toExecutionContext(dryRun: $dryRun);
 
         try {
             $result = $this->operationBus->execute(new OperationRequest(
@@ -122,12 +117,12 @@ final readonly class AppearanceAdminController
                 context: $executionContext,
             ));
         } catch (AuthorizationException $exception) {
-            return $this->renderForbidden($request, $exception->getMessage());
+            return $this->responder->forbidden($request, $exception->getMessage());
         } catch (ValidationException $exception) {
             return $this->renderAppearancePage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: AdminRequestHelper::extractValidationMessages($exception),
                 submittedValues: $submittedValues,
                 status: 422,
                 enforceReadPermission: false,
@@ -229,7 +224,7 @@ final readonly class AppearanceAdminController
                 : null;
         } catch (AuthorizationException $exception) {
             if ($enforceReadPermission) {
-                return $this->renderForbidden($request, $exception->getMessage());
+                return $this->responder->forbidden($request, $exception->getMessage());
             }
         }
 
@@ -305,100 +300,6 @@ final readonly class AppearanceAdminController
             operation: 'config.set',
             requiredPermissions: ['config.' . AdminSettingsSchemaProvider::CONFIG_NAME . '.write'],
         );
-    }
-
-    private function renderForbidden(ServerRequestInterface $request, string $message): ResponseInterface
-    {
-        return $this->responder->error(
-            request: $request,
-            status: 403,
-            title: 'Permission Denied',
-            message: $message !== '' ? $message : 'You do not have permission to perform this action.',
-        );
-    }
-
-    private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
-    {
-        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
-        if (!$actorAttr instanceof ActorInterface) {
-            throw new AdminException('Authenticated actor is required to access appearance settings.');
-        }
-
-        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
-        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
-            ? $correlationAttr
-            : $defaultCorrelationId;
-
-        return new ExecutionContext(
-            actor: $actorAttr,
-            correlationId: $correlationId,
-        );
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        $parsedBody = $request->getParsedBody();
-        if (is_array($parsedBody) && $parsedBody !== []) {
-            return $parsedBody;
-        }
-
-        $contentType = strtolower($request->getHeaderLine('Content-Type'));
-        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            $rawBody = (string) $request->getBody();
-            if ($rawBody !== '') {
-                $decoded = [];
-                parse_str($rawBody, $decoded);
-
-                return $decoded;
-            }
-        }
-
-        return is_array($parsedBody) ? $parsedBody : [];
-    }
-
-    /**
-     * @param array<array-key, mixed> $form
-     */
-    private static function stringParam(array $form, string $key): string
-    {
-        $value = $form[$key] ?? null;
-
-        return is_string($value) ? trim($value) : '';
-    }
-
-    private static function isTruthyFlag(mixed $value): bool
-    {
-        if ($value === true || $value === 1) {
-            return true;
-        }
-
-        if (is_string($value)) {
-            return in_array(strtolower(trim($value)), ['1', 'true', 'on', 'yes'], true);
-        }
-
-        return false;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function extractValidationMessages(ValidationException $exception): array
-    {
-        $messages = [];
-        foreach ($exception->errors() as $error) {
-            $messages[] = $error->path !== ''
-                ? sprintf('%s: %s', $error->path, $error->message)
-                : $error->message;
-        }
-
-        if ($messages === []) {
-            $messages[] = $exception->getMessage();
-        }
-
-        return $messages;
     }
 
     /**

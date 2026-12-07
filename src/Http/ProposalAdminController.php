@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
-use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
@@ -17,7 +17,6 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\HttpKernel;
-use PhrameCms\User\Http\BearerAuthMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
@@ -44,7 +43,7 @@ final readonly class ProposalAdminController
 
     public function __construct(
         private OperationBus $operationBus,
-        private AdminResponder $responder,
+        private AdminResponderInterface $responder,
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?OperationRegistry $operationRegistry = null,
@@ -769,30 +768,15 @@ final readonly class ProposalAdminController
 
     private function renderForbidden(ServerRequestInterface $request, string $message): ResponseInterface
     {
-        return $this->responder->error(
+        return $this->responder->forbidden(
             request: $request,
-            status: 403,
-            title: 'Permission Denied',
             message: $message !== '' ? $message : 'You do not have permission to access proposals.',
         );
     }
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
-        if (!$actorAttr instanceof ActorInterface) {
-            throw new AdminException('Authenticated actor is required to manage proposals.');
-        }
-
-        $correlationAttr = $request->getAttribute(HttpKernel::CORRELATION_ID_ATTRIBUTE);
-        $correlationId = is_string($correlationAttr) && $correlationAttr !== ''
-            ? $correlationAttr
-            : $defaultCorrelationId;
-
-        return new ExecutionContext(
-            actor: $actorAttr,
-            correlationId: $correlationId,
-        );
+        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     private function resolveActorLabel(string $actorId, ?string $actorType = null): string
@@ -870,23 +854,7 @@ final readonly class ProposalAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        $parsedBody = $request->getParsedBody();
-        if (is_array($parsedBody) && $parsedBody !== []) {
-            return $parsedBody;
-        }
-
-        $contentType = strtolower($request->getHeaderLine('Content-Type'));
-        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            $rawBody = (string) $request->getBody();
-            if ($rawBody !== '') {
-                $decoded = [];
-                parse_str($rawBody, $decoded);
-
-                return $decoded;
-            }
-        }
-
-        return is_array($parsedBody) ? $parsedBody : [];
+        return AdminRequestHelper::extractFormData($request);
     }
 
     /**
@@ -894,22 +862,12 @@ final readonly class ProposalAdminController
      */
     private static function stringParam(array $form, string $key): string
     {
-        $value = $form[$key] ?? null;
-
-        return is_string($value) ? trim($value) : '';
+        return AdminRequestHelper::stringParam($form, $key);
     }
 
     private static function isTruthyFlag(mixed $value): bool
     {
-        if ($value === true || $value === 1) {
-            return true;
-        }
-
-        if (is_string($value)) {
-            return in_array(strtolower(trim($value)), ['1', 'true', 'on', 'yes'], true);
-        }
-
-        return false;
+        return AdminRequestHelper::isTruthyFlag($value);
     }
 
     private static function normalizeStatusTab(mixed $value): string
@@ -973,18 +931,7 @@ final readonly class ProposalAdminController
      */
     private static function extractValidationMessages(ValidationException $exception): array
     {
-        $messages = [];
-        foreach ($exception->errors() as $error) {
-            $messages[] = $error->path !== ''
-                ? sprintf('%s: %s', $error->path, $error->message)
-                : $error->message;
-        }
-
-        if ($messages === []) {
-            $messages[] = $exception->getMessage();
-        }
-
-        return $messages;
+        return AdminRequestHelper::extractValidationMessages($exception);
     }
 
     /**

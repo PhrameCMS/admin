@@ -7,6 +7,7 @@ namespace PhrameCms\Admin;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
@@ -297,6 +298,7 @@ final readonly class AdminModule implements ModuleInterface
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
             ),
         );
+        $builder->alias(AdminResponderInterface::class, AdminResponder::class);
 
         $builder->singleton(
             AssetController::class,

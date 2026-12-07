@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
@@ -20,7 +21,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 
-final readonly class AdminResponder
+final readonly class AdminResponder implements AdminResponderInterface
 {
     public const string HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
     public const string DEFAULT_BRAND_NAME = 'PhrameCMS';
@@ -63,9 +64,12 @@ final readonly class AdminResponder
 
     /**
      * Renders an authenticated admin page wrapped with shared layout context
-     * (navigation filtered by actor permissions, actor identity, CSRF token, and theme).
+     * (navigation filtered by actor permissions, actor identity, CSRF token,
+     * optional breadcrumbs, optional topbar page actions, and active theme).
      *
      * @param array<string, mixed> $context
+     * @param list<array{label: string, href?: ?string}> $breadcrumbs
+     * @param list<array{label: string, href: string, variant?: string, icon?: ?string}> $pageActions
      */
     public function renderPage(
         ServerRequestInterface $request,
@@ -73,6 +77,8 @@ final readonly class AdminResponder
         string $pageTitle,
         array $context = [],
         int $status = 200,
+        array $breadcrumbs = [],
+        array $pageActions = [],
     ): ResponseInterface {
         $actorAttr = $request->getAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE);
         $actor = $actorAttr instanceof ActorInterface ? $actorAttr : null;
@@ -92,6 +98,8 @@ final readonly class AdminResponder
                 'display_name' => $this->resolveActorDisplayName($actor),
             ] : null,
             'nav_groups' => $actor !== null ? $this->menuBuilder->buildForActor($actor, $currentPath) : [],
+            'breadcrumbs' => $breadcrumbs,
+            'page_actions' => $pageActions,
         ];
 
         return $this->html($template, array_merge($shared, $context), $status);
@@ -117,6 +125,26 @@ final readonly class AdminResponder
                 'back_label' => $isAuthenticated ? 'Back to Dashboard' : 'Back to Sign In',
             ],
             $status,
+        );
+    }
+
+    public function forbidden(
+        ServerRequestInterface $request,
+        string $message = 'You do not have permission to perform this action.',
+        string $title = 'Permission Denied',
+    ): ResponseInterface {
+        $resolvedMessage = trim($message) !== ''
+            ? $message
+            : 'You do not have permission to perform this action.';
+        $resolvedTitle = trim($title) !== ''
+            ? $title
+            : 'Permission Denied';
+
+        return $this->error(
+            request: $request,
+            status: 403,
+            title: $resolvedTitle,
+            message: $resolvedMessage,
         );
     }
 

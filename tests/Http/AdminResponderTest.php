@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Tests\Http;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Http\AdminResponder;
@@ -230,6 +231,64 @@ final class AdminResponderTest extends TestCase
         $response = $responder->html('probe.html.twig');
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('static_custom|PhrameCMS|/admin/assets/static.css', (string) $response->getBody());
+    }
+
+    public function testImplementsAdminResponderInterfaceAndSupportsForbiddenAndTopbarSlots(): void
+    {
+        $renderer = TwigTemplateRenderer::fromLayers();
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+        );
+
+        self::assertInstanceOf(AdminResponderInterface::class, $responder);
+
+        // 1. forbidden() with explicit message and title
+        $request = $psr17->createServerRequest('GET', 'http://localhost/admin/restricted');
+        $forbidden = $responder->forbidden($request, 'Requires ops role.', 'Access Blocked');
+        self::assertSame(403, $forbidden->getStatusCode());
+        $forbiddenHtml = (string) $forbidden->getBody();
+        self::assertStringContainsString('403 — Access Blocked', $forbiddenHtml);
+        self::assertStringContainsString('Requires ops role.', $forbiddenHtml);
+
+        // 2. forbidden() falls back to defaults when message/title are blank
+        $defaultForbidden = $responder->forbidden($request, '   ', '   ');
+        self::assertSame(403, $defaultForbidden->getStatusCode());
+        $defaultForbiddenHtml = (string) $defaultForbidden->getBody();
+        self::assertStringContainsString('403 — Permission Denied', $defaultForbiddenHtml);
+        self::assertStringContainsString('You do not have permission to perform this action.', $defaultForbiddenHtml);
+
+        // 3. renderPage() renders topbar breadcrumbs and page_actions safely (filtering unsafe URLs)
+        $pageResponse = $responder->renderPage(
+            request: $psr17->createServerRequest('GET', 'http://localhost/admin'),
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+            breadcrumbs: [
+                ['label' => 'Home', 'href' => '/admin'],
+                ['label' => 'Evil', 'href' => 'javascript:alert(1)'],
+                ['label' => 'Dashboard'],
+            ],
+            pageActions: [
+                ['label' => 'New Item', 'href' => '/admin/content', 'variant' => 'primary', 'icon' => 'plus'],
+                ['label' => 'Bad Action', 'href' => 'javascript:alert(2)', 'variant' => 'danger'],
+                ['label' => 'Unknown Variant', 'href' => '/admin/schema', 'variant' => 'injected" onclick="x'],
+            ],
+        );
+        self::assertSame(200, $pageResponse->getStatusCode());
+        $pageHtml = (string) $pageResponse->getBody();
+        self::assertStringContainsString('aria-label="Breadcrumb"', $pageHtml);
+        self::assertStringContainsString('<a href="/admin">Home</a>', $pageHtml);
+        self::assertStringContainsString('<span aria-current="page">Dashboard</span>', $pageHtml);
+        self::assertStringContainsString('href="/admin/content"', $pageHtml);
+        self::assertStringContainsString('class="btn btn-primary btn-sm"', $pageHtml);
+        self::assertStringContainsString('class="btn btn-secondary btn-sm" href="/admin/schema"', $pageHtml);
+        self::assertStringNotContainsString('javascript:alert', $pageHtml);
+        self::assertStringNotContainsString('Bad Action', $pageHtml);
+        self::assertStringNotContainsString('onclick=', $pageHtml);
     }
 
     private function createAllowAllPolicyEnforcer(): PolicyEnforcerInterface
