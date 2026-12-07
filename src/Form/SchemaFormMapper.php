@@ -25,6 +25,20 @@ final readonly class SchemaFormMapper
     private const string COLOR_HEX_REGEX = '/\A#[0-9a-fA-F]{6}\z/';
     private const string CONTROL_CHAR_REGEX = '/[\x00-\x1F\x7F]/';
     private const string CONTROL_OR_WHITESPACE_REGEX = '/[\x00-\x1F\x7F\s]/u';
+    private const string LABEL_TEMPLATE_TOKEN_REGEX = '/\{([a-z][a-z0-9_]*)\}/';
+
+    /** @var list<string> */
+    private const array EDITORIAL_LEAD_FIELDS = [
+        'title',
+        'name',
+        'label',
+        'slug',
+        'summary',
+        'excerpt',
+        'description',
+        'body',
+        'content',
+    ];
 
     /** @var list<string> */
     private const array TRUTHY_STRINGS = ['1', 'true', 'on', 'yes'];
@@ -134,12 +148,45 @@ final readonly class SchemaFormMapper
             );
         }
 
+        $tieBreakerRanks = self::buildTieBreakerRanks($bundleSchema);
+
         usort(
             $descriptors,
-            static fn(FormFieldDescriptor $a, FormFieldDescriptor $b): int => ($a->weight <=> $b->weight) ?: strcmp($a->name, $b->name),
+            static fn(FormFieldDescriptor $a, FormFieldDescriptor $b): int => ($a->weight <=> $b->weight)
+                ?: (($tieBreakerRanks[$a->name] ?? PHP_INT_MAX) <=> ($tieBreakerRanks[$b->name] ?? PHP_INT_MAX))
+                ?: strcmp($a->name, $b->name),
         );
 
         return $descriptors;
+    }
+
+    /**
+     * Builds a deterministic priority map for breaking ties between fields with equal weight:
+     * 1. Fields referenced by `x-phrame-label-template` in template order.
+     * 2. Canonical editorial lead fields (`title`/`name`/`label` → `slug` → `summary`/`excerpt`/`description` → `body`/`content`).
+     * 3. Remaining fields fall back to alphabetical ordering by machine name.
+     *
+     * @param array<string, mixed> $bundleSchema
+     *
+     * @return array<string, int>
+     */
+    private static function buildTieBreakerRanks(array $bundleSchema): array
+    {
+        $ranks = [];
+        $nextRank = 0;
+
+        $labelTemplate = $bundleSchema['x-phrame-label-template'] ?? null;
+        if (is_string($labelTemplate) && preg_match_all(self::LABEL_TEMPLATE_TOKEN_REGEX, $labelTemplate, $matches) > 0) {
+            foreach ($matches[1] as $fieldName) {
+                $ranks[$fieldName] ??= $nextRank++;
+            }
+        }
+
+        foreach (self::EDITORIAL_LEAD_FIELDS as $fieldName) {
+            $ranks[$fieldName] ??= $nextRank++;
+        }
+
+        return $ranks;
     }
 
     /**
