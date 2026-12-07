@@ -17,9 +17,10 @@
     --admin-muted: #64748b;
     --admin-primary: #2563eb;
     --admin-primary-hover: #1d4ed8;
-    --admin-primary-soft: rgba(37, 99, 235, 0.1);
+    --admin-primary-soft: rgba(37, 99, 235, 0.07);
     --admin-link: #2563eb;
     --admin-danger: #dc2626;
+    --admin-danger-solid: #dc2626;
     --admin-danger-bg: #fef2f2;
     --admin-danger-hover-bg: #fee2e2;
     --admin-danger-border: #fecaca;
@@ -46,49 +47,49 @@
 [data-accent="blue"] {
     --admin-primary: #2563eb;
     --admin-primary-hover: #1d4ed8;
-    --admin-primary-soft: rgba(37, 99, 235, 0.1);
+    --admin-primary-soft: rgba(37, 99, 235, 0.07);
     --admin-link: #2563eb;
 }
 
 [data-accent="indigo"] {
     --admin-primary: #4f46e5;
     --admin-primary-hover: #4338ca;
-    --admin-primary-soft: rgba(79, 70, 229, 0.1);
+    --admin-primary-soft: rgba(79, 70, 229, 0.07);
     --admin-link: #4f46e5;
 }
 
 [data-accent="teal"] {
     --admin-primary: #0f766e;
     --admin-primary-hover: #115e59;
-    --admin-primary-soft: rgba(15, 118, 110, 0.1);
+    --admin-primary-soft: rgba(15, 118, 110, 0.07);
     --admin-link: #0f766e;
 }
 
 [data-accent="emerald"] {
     --admin-primary: #047857;
     --admin-primary-hover: #065f46;
-    --admin-primary-soft: rgba(4, 120, 87, 0.1);
+    --admin-primary-soft: rgba(4, 120, 87, 0.07);
     --admin-link: #047857;
 }
 
 [data-accent="violet"] {
     --admin-primary: #6d28d9;
     --admin-primary-hover: #5b21b6;
-    --admin-primary-soft: rgba(109, 40, 217, 0.1);
+    --admin-primary-soft: rgba(109, 40, 217, 0.07);
     --admin-link: #6d28d9;
 }
 
 [data-accent="amber"] {
     --admin-primary: #b45309;
     --admin-primary-hover: #92400e;
-    --admin-primary-soft: rgba(180, 83, 9, 0.1);
+    --admin-primary-soft: rgba(180, 83, 9, 0.07);
     --admin-link: #b45309;
 }
 
 [data-accent="rose"] {
     --admin-primary: #be123c;
     --admin-primary-hover: #9f1239;
-    --admin-primary-soft: rgba(190, 18, 60, 0.1);
+    --admin-primary-soft: rgba(190, 18, 60, 0.07);
     --admin-link: #be123c;
 }
 
@@ -111,6 +112,7 @@
     --admin-link: #60a5fa;
     --admin-primary-soft: rgba(96, 165, 250, 0.16);
     --admin-danger: #f87171;
+    --admin-danger-solid: #b91c1c;
     --admin-danger-bg: rgba(127, 29, 29, 0.35);
     --admin-danger-hover-bg: rgba(153, 27, 27, 0.45);
     --admin-danger-border: #991b1b;
@@ -184,6 +186,7 @@
         --admin-link: #60a5fa;
         --admin-primary-soft: rgba(96, 165, 250, 0.16);
         --admin-danger: #f87171;
+        --admin-danger-solid: #b91c1c;
         --admin-danger-bg: rgba(127, 29, 29, 0.35);
         --admin-danger-hover-bg: rgba(153, 27, 27, 0.45);
         --admin-danger-border: #991b1b;
@@ -1658,7 +1661,7 @@ body.admin-drawer-open {
 }
 
 .btn-danger {
-    background-color: var(--admin-danger);
+    background-color: var(--admin-danger-solid);
     color: #ffffff;
 }
 
@@ -1934,7 +1937,7 @@ body.admin-drawer-open {
 
 .table-sort-indicator {
     font-size: 0.68rem;
-    color: var(--admin-primary);
+    color: var(--admin-link);
 }
 
 .row-actions-col {
@@ -2029,12 +2032,12 @@ body.admin-drawer-open {
 }
 
 .row-actions-item.is-primary {
-    color: var(--admin-primary);
+    color: var(--admin-link);
     font-weight: 600;
 }
 
 .row-actions-item.is-primary:hover {
-    background-color: var(--admin-info-bg);
+    background-color: var(--admin-primary-soft);
 }
 
 .row-actions-item.is-danger {
@@ -2810,7 +2813,7 @@ body.admin-drawer-open {
 }
 
 .appearance-option-desc {
-    color: var(--admin-muted);
+    color: var(--admin-text-subtle);
     font-size: 0.78rem;
     line-height: 1.35;
 }

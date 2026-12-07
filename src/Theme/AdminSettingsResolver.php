@@ -31,14 +31,12 @@ final readonly class AdminSettingsResolver
         $trimmedBrand = trim($defaultBrandName);
         $this->defaultBrandName = $trimmedBrand !== '' ? $trimmedBrand : AdminResponder::DEFAULT_BRAND_NAME;
 
-        $this->defaultColorScheme = self::normalizeEnumValue(
+        $this->defaultColorScheme = AdminSettingsSchemaProvider::normalizeColorScheme(
             $defaultColorScheme,
-            AdminSettingsSchemaProvider::COLOR_SCHEMES,
             AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
         );
-        $this->defaultAccent = self::normalizeEnumValue(
+        $this->defaultAccent = AdminSettingsSchemaProvider::normalizeAccent(
             $defaultAccent,
-            AdminSettingsSchemaProvider::ACCENTS,
             AdminSettingsSchemaProvider::DEFAULT_ACCENT,
         );
     }
@@ -67,15 +65,13 @@ final readonly class AdminSettingsResolver
             ? trim($stored['brand_name'])
             : $this->defaultBrandName;
 
-        $colorScheme = self::normalizeEnumValue(
+        $colorScheme = AdminSettingsSchemaProvider::normalizeColorScheme(
             $stored['color_scheme'] ?? null,
-            AdminSettingsSchemaProvider::COLOR_SCHEMES,
             $this->defaultColorScheme,
         );
 
-        $accent = self::normalizeEnumValue(
+        $accent = AdminSettingsSchemaProvider::normalizeAccent(
             $stored['accent'] ?? null,
-            AdminSettingsSchemaProvider::ACCENTS,
             $this->defaultAccent,
         );
 
@@ -120,19 +116,5 @@ final readonly class AdminSettingsResolver
             colorScheme: $this->defaultColorScheme,
             accent: $this->defaultAccent,
         );
-    }
-
-    /**
-     * @param list<string> $allowed
-     */
-    private static function normalizeEnumValue(mixed $value, array $allowed, string $fallback): string
-    {
-        if (!is_string($value)) {
-            return $fallback;
-        }
-
-        $trimmed = trim($value);
-
-        return in_array($trimmed, $allowed, true) ? $trimmed : $fallback;
     }
 }

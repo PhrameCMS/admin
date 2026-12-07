@@ -273,14 +273,12 @@ final readonly class AppearanceAdminController
         $configuredBrandName = is_string($storedData['brand_name'] ?? null) && trim($storedData['brand_name']) !== ''
             ? trim($storedData['brand_name'])
             : $this->defaultBrandName;
-        $configuredColorScheme = self::normalizeStoredEnum(
+        $configuredColorScheme = AdminSettingsSchemaProvider::normalizeColorScheme(
             $storedData['color_scheme'] ?? null,
-            AdminSettingsSchemaProvider::COLOR_SCHEMES,
             AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
         );
-        $configuredAccent = self::normalizeStoredEnum(
+        $configuredAccent = AdminSettingsSchemaProvider::normalizeAccent(
             $storedData['accent'] ?? null,
-            AdminSettingsSchemaProvider::ACCENTS,
             AdminSettingsSchemaProvider::DEFAULT_ACCENT,
         );
 
@@ -406,19 +404,5 @@ final readonly class AppearanceAdminController
         }
 
         return self::STATUS_NOTICES[$status] ?? null;
-    }
-
-    /**
-     * @param list<string> $allowed
-     */
-    private static function normalizeStoredEnum(mixed $value, array $allowed, string $fallback): string
-    {
-        if (!is_string($value)) {
-            return $fallback;
-        }
-
-        $trimmed = trim($value);
-
-        return in_array($trimmed, $allowed, true) ? $trimmed : $fallback;
     }
 }

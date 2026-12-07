@@ -64,4 +64,28 @@ final readonly class AdminSettingsSchemaProvider implements ConfigSchemaProvider
             'additionalProperties' => false,
         ];
     }
+
+    public static function normalizeColorScheme(mixed $value, string $fallback = self::DEFAULT_COLOR_SCHEME): string
+    {
+        return self::normalizeEnumValue($value, self::COLOR_SCHEMES, $fallback);
+    }
+
+    public static function normalizeAccent(mixed $value, string $fallback = self::DEFAULT_ACCENT): string
+    {
+        return self::normalizeEnumValue($value, self::ACCENTS, $fallback);
+    }
+
+    /**
+     * @param list<string> $allowed
+     */
+    private static function normalizeEnumValue(mixed $value, array $allowed, string $fallback): string
+    {
+        if (!is_string($value)) {
+            return $fallback;
+        }
+
+        $trimmed = trim($value);
+
+        return in_array($trimmed, $allowed, true) ? $trimmed : $fallback;
+    }
 }
