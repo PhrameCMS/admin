@@ -28,6 +28,33 @@ final readonly class AppearanceAdminController
         'unchanged' => 'No changes detected — appearance settings are already up to date.',
     ];
 
+    /** @var array<string, array{label: string, description: string}> */
+    private const array COLOR_SCHEME_OPTIONS = [
+        'light' => [
+            'label' => 'Light',
+            'description' => 'Always use the bright surface palette.',
+        ],
+        'dark' => [
+            'label' => 'Dark',
+            'description' => 'Always use the low-glare dark palette.',
+        ],
+        'auto' => [
+            'label' => 'System Auto',
+            'description' => 'Match your operating system light or dark preference.',
+        ],
+    ];
+
+    /** @var array<string, string> */
+    private const array ACCENT_LABELS = [
+        'blue' => 'Blue',
+        'indigo' => 'Indigo',
+        'teal' => 'Teal',
+        'emerald' => 'Emerald',
+        'violet' => 'Violet',
+        'amber' => 'Amber',
+        'rose' => 'Rose',
+    ];
+
     private string $defaultTheme;
     private string $defaultBrandName;
 
@@ -68,11 +95,19 @@ final readonly class AppearanceAdminController
 
         $theme = AdminRequestHelper::stringParam($form, 'theme');
         $brandName = AdminRequestHelper::stringParam($form, 'brand_name');
+        $colorScheme = array_key_exists('color_scheme', $form)
+            ? AdminRequestHelper::stringParam($form, 'color_scheme')
+            : AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME;
+        $accent = array_key_exists('accent', $form)
+            ? AdminRequestHelper::stringParam($form, 'accent')
+            : AdminSettingsSchemaProvider::DEFAULT_ACCENT;
         $reason = AdminRequestHelper::stringParam($form, 'reason');
 
         $submittedValues = [
             'theme' => $theme,
             'brand_name' => $brandName,
+            'color_scheme' => $colorScheme,
+            'accent' => $accent,
             'reason' => $reason,
         ];
 
@@ -102,6 +137,8 @@ final readonly class AppearanceAdminController
             'data' => [
                 'theme' => $theme,
                 'brand_name' => $brandName,
+                'color_scheme' => $colorScheme,
+                'accent' => $accent,
             ],
         ];
         if ($reason !== '') {
@@ -154,6 +191,8 @@ final readonly class AppearanceAdminController
             $confirmFields = [
                 ['name' => 'theme', 'value' => $theme],
                 ['name' => 'brand_name', 'value' => $brandName],
+                ['name' => 'color_scheme', 'value' => $colorScheme],
+                ['name' => 'accent', 'value' => $accent],
             ];
             if ($reason !== '') {
                 $confirmFields[] = ['name' => 'reason', 'value' => $reason];
@@ -191,7 +230,7 @@ final readonly class AppearanceAdminController
     /**
      * @param list<string> $formErrors
      * @param array<string, mixed>|null $dryRunPreview
-     * @param array{theme: string, brand_name: string, reason: string}|null $submittedValues
+     * @param array{theme: string, brand_name: string, color_scheme: string, accent: string, reason: string}|null $submittedValues
      */
     private function renderAppearancePage(
         ServerRequestInterface $request,
@@ -234,6 +273,16 @@ final readonly class AppearanceAdminController
         $configuredBrandName = is_string($storedData['brand_name'] ?? null) && trim($storedData['brand_name']) !== ''
             ? trim($storedData['brand_name'])
             : $this->defaultBrandName;
+        $configuredColorScheme = self::normalizeStoredEnum(
+            $storedData['color_scheme'] ?? null,
+            AdminSettingsSchemaProvider::COLOR_SCHEMES,
+            AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
+        );
+        $configuredAccent = self::normalizeStoredEnum(
+            $storedData['accent'] ?? null,
+            AdminSettingsSchemaProvider::ACCENTS,
+            AdminSettingsSchemaProvider::DEFAULT_ACCENT,
+        );
 
         $activeTheme = $this->themeRegistry->resolve($configuredThemeId);
         $activeThemeId = $activeTheme->id();
@@ -241,6 +290,8 @@ final readonly class AppearanceAdminController
         $formValues = $submittedValues ?? [
             'theme' => $activeThemeId,
             'brand_name' => $configuredBrandName,
+            'color_scheme' => $configuredColorScheme,
+            'accent' => $configuredAccent,
             'reason' => '',
         ];
 
@@ -252,6 +303,23 @@ final readonly class AppearanceAdminController
                 'stylesheets' => $registeredTheme->stylesheets(),
                 'scripts' => $registeredTheme->scripts(),
                 'is_active' => $registeredTheme->id() === $activeThemeId,
+            ];
+        }
+
+        $colorSchemeOptions = [];
+        foreach (self::COLOR_SCHEME_OPTIONS as $id => $meta) {
+            $colorSchemeOptions[] = [
+                'id' => $id,
+                'label' => $meta['label'],
+                'description' => $meta['description'],
+            ];
+        }
+
+        $accentOptions = [];
+        foreach (AdminSettingsSchemaProvider::ACCENTS as $accentId) {
+            $accentOptions[] = [
+                'id' => $accentId,
+                'label' => self::ACCENT_LABELS[$accentId],
             ];
         }
 
@@ -269,6 +337,12 @@ final readonly class AppearanceAdminController
                     'label' => $activeTheme->label(),
                 ],
                 'current_brand_name' => $configuredBrandName,
+                'current_color_scheme' => $configuredColorScheme,
+                'current_color_scheme_label' => self::COLOR_SCHEME_OPTIONS[$configuredColorScheme]['label'] ?? ucfirst($configuredColorScheme),
+                'current_accent' => $configuredAccent,
+                'current_accent_label' => self::ACCENT_LABELS[$configuredAccent] ?? ucfirst($configuredAccent),
+                'color_scheme_options' => $colorSchemeOptions,
+                'accent_options' => $accentOptions,
                 'has_stored_config' => $hasStoredConfig,
                 'config_hash' => $configHash,
                 'themes' => $themes,
@@ -332,5 +406,19 @@ final readonly class AppearanceAdminController
         }
 
         return self::STATUS_NOTICES[$status] ?? null;
+    }
+
+    /**
+     * @param list<string> $allowed
+     */
+    private static function normalizeStoredEnum(mixed $value, array $allowed, string $fallback): string
+    {
+        if (!is_string($value)) {
+            return $fallback;
+        }
+
+        $trimmed = trim($value);
+
+        return in_array($trimmed, $allowed, true) ? $trimmed : $fallback;
     }
 }

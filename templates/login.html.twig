@@ -1,8 +1,10 @@
 {% set theme_brand_name = theme is defined and theme.brand_name is defined and theme.brand_name != '' ? theme.brand_name : 'PhrameCMS' %}
+{% set theme_color_scheme = theme is defined and theme.color_scheme is defined and theme.color_scheme != '' ? theme.color_scheme : 'light' %}
+{% set theme_accent = theme is defined and theme.accent is defined and theme.accent != '' ? theme.accent : 'blue' %}
 {% set theme_stylesheets = theme is defined and theme.stylesheets is defined ? theme.stylesheets : ['/admin/assets/admin.css'] %}
 {% set theme_scripts = theme is defined and theme.scripts is defined ? theme.scripts : ['/admin/assets/admin.js'] %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-color-scheme="{{ theme_color_scheme }}" data-accent="{{ theme_accent }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">

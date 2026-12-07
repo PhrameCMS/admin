@@ -200,10 +200,21 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertSecurityHeadersPresent($initialResp);
 
         $initialHtml = (string) $initialResp->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="light" data-accent="blue">', $initialHtml);
         self::assertStringContainsString('PhrameCMS Default', $initialHtml);
         self::assertStringContainsString('value="default"', $initialHtml);
         self::assertStringContainsString('Custom Dark', $initialHtml);
         self::assertStringContainsString('value="custom_dark"', $initialHtml);
+        self::assertStringContainsString('name="color_scheme"', $initialHtml);
+        self::assertStringContainsString('value="light"', $initialHtml);
+        self::assertStringContainsString('value="dark"', $initialHtml);
+        self::assertStringContainsString('value="auto"', $initialHtml);
+        self::assertStringContainsString('System Auto', $initialHtml);
+        self::assertStringContainsString('name="accent"', $initialHtml);
+        foreach (['blue', 'indigo', 'teal', 'emerald', 'violet', 'amber', 'rose'] as $accentId) {
+            self::assertStringContainsString(sprintf('value="%s"', $accentId), $initialHtml);
+            self::assertStringContainsString(sprintf('accent-swatch-%s', $accentId), $initialHtml);
+        }
         self::assertStringContainsString('Using defaults', $initialHtml);
         self::assertStringContainsString('value="PhrameCMS"', $initialHtml);
         self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $initialHtml);
@@ -222,12 +233,14 @@ final class AppearanceAdminIntegrationTest extends TestCase
         );
         self::assertSame(404, $assetBefore->getStatusCode());
 
-        // 2. POST /admin/appearance with dry_run=1 previews diff without switching active theme
+        // 2. POST /admin/appearance with dry_run=1 previews diff without switching active theme, scheme, or accent
         $dryRunResp = $this->post('/admin/appearance', $cookie, [
             '_csrf' => $csrf,
             'dry_run' => '1',
             'theme' => 'custom_dark',
             'brand_name' => 'Dark Editorial',
+            'color_scheme' => 'dark',
+            'accent' => 'emerald',
             'reason' => 'Preview dark switch',
         ]);
         self::assertSame(200, $dryRunResp->getStatusCode());
@@ -238,20 +251,26 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertStringContainsString('admin.settings', $dryRunHtml);
         self::assertStringContainsString('Apply Appearance Settings Live', $dryRunHtml);
         self::assertStringContainsString('Dark Editorial', $dryRunHtml);
+        self::assertStringContainsString('name="color_scheme" value="dark"', $dryRunHtml);
+        self::assertStringContainsString('name="accent" value="emerald"', $dryRunHtml);
+        self::assertStringContainsString('<html lang="en" data-color-scheme="light" data-accent="blue">', $dryRunHtml);
 
-        // Verify dry-run did NOT mutate active theme or brand name
+        // Verify dry-run did NOT mutate active theme, color_scheme, accent, or brand name
         $dashAfterDryRun = $this->get('/admin', $cookie);
         self::assertSame(200, $dashAfterDryRun->getStatusCode());
         $dashAfterDryRunHtml = (string) $dashAfterDryRun->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="light" data-accent="blue">', $dashAfterDryRunHtml);
         self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', $dashAfterDryRunHtml);
         self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $dashAfterDryRunHtml);
         self::assertStringNotContainsString('Dark Editorial', $dashAfterDryRunHtml);
 
-        // 3. Live POST /admin/appearance switches active theme & brand_name via OperationBus
+        // 3. Live POST /admin/appearance switches active theme, color_scheme, accent & brand_name via OperationBus
         $liveResp = $this->postUrlEncoded('/admin/appearance', $cookie, [
             '_csrf' => $csrf,
             'theme' => 'custom_dark',
             'brand_name' => 'Dark Editorial',
+            'color_scheme' => 'dark',
+            'accent' => 'emerald',
             'reason' => 'Switch admin theme to Custom Dark',
         ]);
         self::assertSame(302, $liveResp->getStatusCode());
@@ -262,15 +281,17 @@ final class AppearanceAdminIntegrationTest extends TestCase
         $savedResp = $this->get('/admin/appearance?status=saved', $cookie);
         self::assertSame(200, $savedResp->getStatusCode());
         $savedHtml = (string) $savedResp->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="dark" data-accent="emerald">', $savedHtml);
         self::assertStringContainsString('Appearance settings saved successfully.', $savedHtml);
         self::assertStringContainsString('Configured in <code>admin.settings</code>', $savedHtml);
         self::assertStringContainsString('Config hash:', $savedHtml);
         self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $savedHtml);
 
-        // Subsequent GET /admin immediately renders the new brand name, overridden layout block, and custom_dark stylesheet
+        // Subsequent GET /admin immediately renders the new brand name, color scheme, accent, overridden layout block, and custom_dark stylesheet
         $dashAfterLive = $this->get('/admin', $cookie);
         self::assertSame(200, $dashAfterLive->getStatusCode());
         $dashAfterLiveHtml = (string) $dashAfterLive->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="dark" data-accent="emerald">', $dashAfterLiveHtml);
         self::assertStringContainsString('<title>Dashboard — Dark Editorial Admin</title>', $dashAfterLiveHtml);
         self::assertStringContainsString('data-theme-brand="custom_dark"', $dashAfterLiveHtml);
         self::assertStringContainsString('Dark Editorial (Dark)', $dashAfterLiveHtml);
@@ -284,14 +305,26 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertSame('text/css; charset=utf-8', $assetAfter->getHeaderLine('Content-Type'));
         self::assertSame(':root { --admin-bg: #0b1120; }', (string) $assetAfter->getBody());
 
-        // Login page also inherits the updated brand name and theme stylesheet immediately
+        // Login, one-time login, and error pages also inherit the updated color_scheme & accent immediately
         $loginAfter = $this->httpKernel->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
         );
         self::assertSame(200, $loginAfter->getStatusCode());
         $loginAfterHtml = (string) $loginAfter->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="dark" data-accent="emerald">', $loginAfterHtml);
         self::assertStringContainsString('<title>Sign in — Dark Editorial Admin</title>', $loginAfterHtml);
         self::assertStringContainsString('href="/admin/assets/custom_dark.css"', $loginAfterHtml);
+
+        $oneTimeAfter = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/invalid-test-token'),
+        );
+        self::assertSame(400, $oneTimeAfter->getStatusCode());
+        self::assertStringContainsString('<html lang="en" data-color-scheme="dark" data-accent="emerald">', (string) $oneTimeAfter->getBody());
+
+        [$noConfigCookie] = $this->login('no_config_user', 'noconfig-password');
+        $errorAfter = $this->get('/admin/appearance', $noConfigCookie);
+        self::assertSame(403, $errorAfter->getStatusCode());
+        self::assertStringContainsString('<html lang="en" data-color-scheme="dark" data-accent="emerald">', (string) $errorAfter->getBody());
 
         // Verify immutable snapshot + audit log entry were recorded
         $adminContext = new ExecutionContext(
@@ -336,6 +369,8 @@ final class AppearanceAdminIntegrationTest extends TestCase
             '_csrf' => $csrf,
             'theme' => 'custom_dark',
             'brand_name' => 'Dark Editorial',
+            'color_scheme' => 'dark',
+            'accent' => 'emerald',
         ]);
         self::assertSame(302, $unchangedResp->getStatusCode());
         self::assertSame('/admin/appearance?status=unchanged', $unchangedResp->getHeaderLine('Location'));
@@ -350,7 +385,12 @@ final class AppearanceAdminIntegrationTest extends TestCase
             context: $adminContext,
         ));
         self::assertSame(
-            ['brand_name' => 'Dark Editorial', 'theme' => 'custom_dark'],
+            [
+                'accent' => 'emerald',
+                'brand_name' => 'Dark Editorial',
+                'color_scheme' => 'dark',
+                'theme' => 'custom_dark',
+            ],
             $this->syncStorage->read('admin.settings'),
         );
 
@@ -361,7 +401,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
         ));
         self::assertTrue($diffAfterExport->data['empty']);
 
-        // Rollback via config.rollback immediately reverts active theme & brand name on GET /admin
+        // Rollback via config.rollback immediately reverts active theme, color_scheme, accent & brand name on GET /admin
         $this->operationBus->execute(new OperationRequest(
             operation: 'config.rollback',
             input: ['snapshot_id' => $snapshotId],
@@ -371,6 +411,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
         $dashAfterRollback = $this->get('/admin', $cookie);
         self::assertSame(200, $dashAfterRollback->getStatusCode());
         $dashAfterRollbackHtml = (string) $dashAfterRollback->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="light" data-accent="blue">', $dashAfterRollbackHtml);
         self::assertStringContainsString('<title>Dashboard — PhrameCMS Admin</title>', $dashAfterRollbackHtml);
         self::assertStringNotContainsString('href="/admin/assets/custom_dark.css"', $dashAfterRollbackHtml);
         self::assertStringNotContainsString('data-theme-brand="custom_dark"', $dashAfterRollbackHtml);
@@ -379,6 +420,36 @@ final class AppearanceAdminIntegrationTest extends TestCase
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/custom_dark.css'),
         );
         self::assertSame(404, $assetAfterRollback->getStatusCode());
+
+        // Legacy payload with only {theme, brand_name} validates cleanly via config.set and renders default light/blue
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'config.set',
+            input: [
+                'name' => 'admin.settings',
+                'data' => [
+                    'theme' => 'default',
+                    'brand_name' => 'Legacy Brand',
+                ],
+            ],
+            context: $adminContext,
+        ));
+        $legacyDash = $this->get('/admin', $cookie);
+        self::assertSame(200, $legacyDash->getStatusCode());
+        $legacyDashHtml = (string) $legacyDash->getBody();
+        self::assertStringContainsString('<html lang="en" data-color-scheme="light" data-accent="blue">', $legacyDashHtml);
+        self::assertStringContainsString('<title>Dashboard — Legacy Brand Admin</title>', $legacyDashHtml);
+
+        // Switching to System Auto + Rose accent renders immediately
+        $autoResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'default',
+            'brand_name' => 'Auto Brand',
+            'color_scheme' => 'auto',
+            'accent' => 'rose',
+        ]);
+        self::assertSame(302, $autoResp->getStatusCode());
+        $autoDash = $this->get('/admin', $cookie);
+        self::assertStringContainsString('<html lang="en" data-color-scheme="auto" data-accent="rose">', (string) $autoDash->getBody());
     }
 
     public function testValidationErrorsReturn422AndPreserveSubmittedInput(): void
@@ -423,6 +494,30 @@ final class AppearanceAdminIntegrationTest extends TestCase
         ]);
         self::assertSame(422, $longBrandResp->getStatusCode());
         self::assertStringContainsString('/brand_name', (string) $longBrandResp->getBody());
+
+        // 5. Invalid color_scheme -> 422 via AdminSettingsSchemaProvider enum validation
+        $invalidSchemeResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'default',
+            'brand_name' => 'My Brand',
+            'color_scheme' => 'neon',
+            'accent' => 'blue',
+        ]);
+        self::assertSame(422, $invalidSchemeResp->getStatusCode());
+        self::assertStringContainsString('/color_scheme', (string) $invalidSchemeResp->getBody());
+
+        // 6. Invalid accent (arbitrary hex rejected) -> 422 via AdminSettingsSchemaProvider enum validation
+        $invalidAccentResp = $this->post('/admin/appearance', $cookie, [
+            '_csrf' => $csrf,
+            'theme' => 'default',
+            'brand_name' => 'My Brand',
+            'color_scheme' => 'dark',
+            'accent' => '#ff00ff',
+        ]);
+        self::assertSame(422, $invalidAccentResp->getStatusCode());
+        $invalidAccentHtml = (string) $invalidAccentResp->getBody();
+        self::assertStringContainsString('/accent', $invalidAccentHtml);
+        self::assertStringContainsString('value="My Brand"', $invalidAccentHtml);
     }
 
     public function testEnforcesRbacAndCsrfProtection(): void
@@ -661,16 +756,35 @@ final class AppearanceAdminIntegrationTest extends TestCase
 
     public function testAppearanceTemplateSatisfiesSecurityInvariantsAndControllerRequiresActor(): void
     {
-        $templatePath = dirname(__DIR__, 2) . '/templates/appearance/index.html.twig';
-        self::assertFileExists($templatePath);
+        $templatePaths = [
+            dirname(__DIR__, 2) . '/templates/appearance/index.html.twig',
+            dirname(__DIR__, 2) . '/templates/layout.html.twig',
+            dirname(__DIR__, 2) . '/templates/login.html.twig',
+            dirname(__DIR__, 2) . '/templates/login_one_time.html.twig',
+            dirname(__DIR__, 2) . '/templates/error.html.twig',
+        ];
 
-        $source = file_get_contents($templatePath);
-        self::assertIsString($source);
-        self::assertStringNotContainsString('|raw', $source);
-        self::assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)/i', $source);
-        self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $source);
-        self::assertStringNotContainsString('https://', $source);
-        self::assertStringNotContainsString('http://', $source);
+        foreach ($templatePaths as $templatePath) {
+            self::assertFileExists($templatePath);
+
+            $source = file_get_contents($templatePath);
+            self::assertIsString($source);
+            self::assertStringNotContainsString('|raw', $source);
+            self::assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)/i', $source);
+            self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $source);
+            self::assertStringNotContainsString('https://', $source);
+            self::assertStringNotContainsString('http://', $source);
+        }
+
+        $cssPath = dirname(__DIR__, 2) . '/assets/admin.css';
+        $css = file_get_contents($cssPath);
+        self::assertIsString($css);
+        self::assertStringContainsString('[data-color-scheme="dark"]', $css);
+        self::assertStringContainsString('@media (prefers-color-scheme: dark)', $css);
+        self::assertStringContainsString('[data-color-scheme="auto"]', $css);
+        foreach (['blue', 'indigo', 'teal', 'emerald', 'violet', 'amber', 'rose'] as $accentId) {
+            self::assertStringContainsString(sprintf('[data-accent="%s"]', $accentId), $css);
+        }
 
         $controller = $this->kernel->container()->get(AppearanceAdminController::class);
         self::assertInstanceOf(AppearanceAdminController::class, $controller);

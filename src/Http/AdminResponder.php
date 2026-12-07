@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Asset\AdminAssetRegistry;
+use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
@@ -176,6 +177,8 @@ final readonly class AdminResponder implements AdminResponderInterface
      *         id: string,
      *         label: string,
      *         brand_name: string,
+     *         color_scheme: string,
+     *         accent: string,
      *         stylesheets: list<string>,
      *         scripts: list<string>,
      *         variables: array<string, mixed>,
@@ -189,10 +192,14 @@ final readonly class AdminResponder implements AdminResponderInterface
             $settings = $this->settingsResolver->settings();
             $theme = $this->settingsResolver->resolveTheme($settings);
             $brandName = $settings->brandName;
+            $colorScheme = $settings->colorScheme;
+            $accent = $settings->accent;
             $activeThemePaths = $theme->templatePaths();
         } else {
             $theme = $this->theme;
             $brandName = $this->brandName;
+            $colorScheme = AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME;
+            $accent = AdminSettingsSchemaProvider::DEFAULT_ACCENT;
             $activeThemePaths = null;
         }
 
@@ -218,6 +225,8 @@ final readonly class AdminResponder implements AdminResponderInterface
                 'id' => $theme->id(),
                 'label' => $theme->label(),
                 'brand_name' => $brandName,
+                'color_scheme' => $colorScheme,
+                'accent' => $accent,
                 'stylesheets' => $stylesheets,
                 'scripts' => $scripts,
                 'variables' => $theme->variables(),

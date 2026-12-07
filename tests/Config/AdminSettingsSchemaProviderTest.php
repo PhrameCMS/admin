@@ -36,6 +36,16 @@ final class AdminSettingsSchemaProviderTest extends TestCase
             'maxLength' => 100,
             'default' => 'PhrameCMS',
         ], $schema['properties']['brand_name']);
+        self::assertSame([
+            'type' => 'string',
+            'enum' => ['auto', 'light', 'dark'],
+            'default' => 'light',
+        ], $schema['properties']['color_scheme']);
+        self::assertSame([
+            'type' => 'string',
+            'enum' => ['blue', 'indigo', 'teal', 'emerald', 'violet', 'amber', 'rose'],
+            'default' => 'blue',
+        ], $schema['properties']['accent']);
     }
 
     public function testAcceptsValidAdminSettingsAndSupportsConfigManagerLifecycle(): void
@@ -72,11 +82,21 @@ final class AdminSettingsSchemaProviderTest extends TestCase
         self::assertSame('admin.settings', $export->diff->created[0]->name);
         self::assertTrue($manager->diffWithSync()->isEmpty());
 
-        // Boundary brand_name lengths (1 and 100) and partial configs are valid
+        // Boundary brand_name lengths (1 and 100), legacy {theme, brand_name}, and color_scheme/accent payloads are valid
         $manager->validate('admin.settings', ['theme' => 'a', 'brand_name' => 'X']);
         $manager->validate('admin.settings', ['theme' => 'theme_2', 'brand_name' => str_repeat('B', 100)]);
         $manager->validate('admin.settings', ['theme' => 'default']);
         $manager->validate('admin.settings', ['brand_name' => 'Only Brand']);
+        $manager->validate('admin.settings', [
+            'theme' => 'default',
+            'brand_name' => 'Dark Mode Brand',
+            'color_scheme' => 'dark',
+            'accent' => 'emerald',
+        ]);
+        $manager->validate('admin.settings', [
+            'color_scheme' => 'auto',
+            'accent' => 'rose',
+        ]);
 
         // Rollback cleanly restores previous empty state
         $rollback = $manager->rollback($result->snapshotId, actorId: 'user_admin');
@@ -120,6 +140,22 @@ final class AdminSettingsSchemaProviderTest extends TestCase
         yield 'non-string brand_name' => [
             ['theme' => 'default', 'brand_name' => ['Acme']],
             '/brand_name',
+        ];
+        yield 'invalid color_scheme value' => [
+            ['theme' => 'default', 'brand_name' => 'Acme', 'color_scheme' => 'midnight'],
+            '/color_scheme',
+        ];
+        yield 'non-string color_scheme value' => [
+            ['theme' => 'default', 'brand_name' => 'Acme', 'color_scheme' => true],
+            '/color_scheme',
+        ];
+        yield 'invalid accent value' => [
+            ['theme' => 'default', 'brand_name' => 'Acme', 'accent' => '#ff00ff'],
+            '/accent',
+        ];
+        yield 'non-string accent value' => [
+            ['theme' => 'default', 'brand_name' => 'Acme', 'accent' => 123],
+            '/accent',
         ];
         yield 'unknown additional property' => [
             ['theme' => 'default', 'brand_name' => 'Acme', 'unexpected' => true],
