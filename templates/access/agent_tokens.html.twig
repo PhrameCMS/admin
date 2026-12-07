@@ -149,6 +149,7 @@
                             name="on_behalf_of"
                             value="{{ create_form.on_behalf_of }}"
                             placeholder="Defaults to your user ID"
+                            autocomplete="off"
                         >
                     {% endif %}
                     <span class="form-help">Recorded in the immutable audit log for accountability; does not grant human permissions.</span>
@@ -169,17 +170,39 @@
 
             <div class="form-field">
                 <span class="form-label">Allowed Scopes</span>
-                <div class="checkbox-grid">
-                    {% for scope in preset_scopes %}
-                        <label class="form-checkbox">
-                            <input
-                                type="checkbox"
-                                name="scopes[]"
-                                value="{{ scope }}"
-                                {% if scope in create_form.scopes %} checked{% endif %}
-                            >
-                            <code>{{ scope }}</code>
-                        </label>
+                <div class="permission-groups">
+                    {% for group in scope_groups %}
+                        <fieldset class="permission-group" data-permission-group="{{ group.id }}">
+                            <legend class="permission-group-legend">{{ group.label }}</legend>
+                            <div class="permission-group-header">
+                                <p class="muted-text permission-group-description">{{ group.description }}</p>
+                                <label class="form-checkbox permission-select-all" data-permission-select-all-wrap hidden>
+                                    <input
+                                        type="checkbox"
+                                        data-permission-select-all="{{ group.id }}"
+                                        aria-label="Select all {{ group.label }} scopes"
+                                    >
+                                    <span>Select all</span>
+                                </label>
+                            </div>
+                            <div class="checkbox-grid">
+                                {% for item in group.items %}
+                                    <label class="form-checkbox permission-option">
+                                        <input
+                                            type="checkbox"
+                                            name="scopes[]"
+                                            value="{{ item.value }}"
+                                            data-permission-item="{{ group.id }}"
+                                            {% if item.value in create_form.scopes %} checked{% endif %}
+                                        >
+                                        <span class="permission-option-text">
+                                            <code>{{ item.value }}</code>
+                                            <span class="permission-option-desc">{{ item.description }}</span>
+                                        </span>
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
                     {% endfor %}
                 </div>
             </div>

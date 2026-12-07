@@ -1007,6 +1007,63 @@
         });
     }
 
+    function syncPermissionGroupMaster(groupEl) {
+        var master = groupEl.querySelector('input[data-permission-select-all]');
+        if (!(master instanceof HTMLInputElement)) {
+            return;
+        }
+
+        var items = groupEl.querySelectorAll('input[data-permission-item]');
+        var checkedCount = 0;
+        for (var i = 0; i < items.length; i += 1) {
+            if (items[i] instanceof HTMLInputElement && items[i].checked) {
+                checkedCount += 1;
+            }
+        }
+
+        master.checked = items.length > 0 && checkedCount === items.length;
+        master.indeterminate = checkedCount > 0 && checkedCount < items.length;
+    }
+
+    function initPermissionGroups() {
+        var wraps = document.querySelectorAll('[data-permission-select-all-wrap]');
+        for (var i = 0; i < wraps.length; i += 1) {
+            wraps[i].hidden = false;
+        }
+
+        var groups = document.querySelectorAll('[data-permission-group]');
+        for (var j = 0; j < groups.length; j += 1) {
+            syncPermissionGroupMaster(groups[j]);
+        }
+
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') {
+                return;
+            }
+
+            var groupEl = target.closest('[data-permission-group]');
+            if (!groupEl) {
+                return;
+            }
+
+            if (target.hasAttribute('data-permission-select-all')) {
+                var items = groupEl.querySelectorAll('input[data-permission-item]');
+                for (var k = 0; k < items.length; k += 1) {
+                    if (items[k] instanceof HTMLInputElement) {
+                        items[k].checked = target.checked;
+                    }
+                }
+                target.indeterminate = false;
+                return;
+            }
+
+            if (target.hasAttribute('data-permission-item')) {
+                syncPermissionGroupMaster(groupEl);
+            }
+        });
+    }
+
     function bootAdminUi() {
         initSidebarShell();
         initAccountMenus();
@@ -1018,6 +1075,7 @@
         initAutoSlug();
         initColorFields();
         initPasswordToggles();
+        initPermissionGroups();
     }
 
     if (document.readyState === 'loading') {

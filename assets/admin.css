@@ -1497,12 +1497,79 @@ body.admin-drawer-open {
 /* Access Control, AI Agent Tokens & Audit Log */
 .checkbox-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 0.45rem 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.5rem 0.75rem;
     padding: 0.75rem;
     border: 1px solid var(--admin-border);
     border-radius: var(--admin-radius-sm);
     background-color: var(--admin-surface-subtle);
+}
+
+.permission-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.permission-group {
+    margin: 0;
+    padding: 0.9rem 1rem 1rem;
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius);
+    background-color: var(--admin-surface);
+}
+
+.permission-group-legend {
+    padding: 0 0.4rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--admin-text);
+}
+
+.permission-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.7rem;
+}
+
+.permission-group-description {
+    font-size: 0.82rem;
+}
+
+.permission-select-all {
+    font-size: 0.82rem;
+    color: var(--admin-muted);
+    white-space: nowrap;
+}
+
+.permission-select-all[hidden] {
+    display: none;
+}
+
+.permission-option {
+    align-items: flex-start;
+}
+
+.permission-option input[type="checkbox"] {
+    margin-top: 0.2rem;
+    flex-shrink: 0;
+}
+
+.permission-option-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+}
+
+.permission-option-desc {
+    font-size: 0.78rem;
+    font-weight: 400;
+    color: var(--admin-muted);
+    line-height: 1.35;
 }
 
 .badge-list {

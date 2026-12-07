@@ -846,6 +846,201 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertStringNotContainsString('corr-dup-1', $partialAuditorHtml);
     }
 
+    public function testRoleAndAgentTokenPermissionPresetsFixSchemaModifyConfigImportDiscoverEntityTypesAndGroupFieldsets(): void
+    {
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+
+        // 1. Seed multiple entity types (custom_block, taxonomy, content) to verify dynamic discovery & deterministic ordering
+        $adminActor = new \PhrameCms\User\Security\AuthenticatedActor(
+            id: 'usr_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'test-seed-entity-types');
+
+        foreach (
+            [
+                ['id' => 'taxonomy', 'label' => 'Taxonomy', 'bundle' => 'tag', 'bundle_label' => 'Tag'],
+                ['id' => 'custom_block', 'label' => 'Custom Block', 'bundle' => 'hero', 'bundle_label' => 'Hero'],
+                ['id' => 'content', 'label' => 'Content', 'bundle' => 'article', 'bundle_label' => 'Article'],
+            ] as $spec
+        ) {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'entity_type.create',
+                input: ['id' => $spec['id'], 'label' => $spec['label']],
+                context: $adminCtx,
+            ));
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'bundle.create',
+                input: [
+                    'entity_type' => $spec['id'],
+                    'id' => $spec['bundle'],
+                    'label' => $spec['bundle_label'],
+                ],
+                context: $adminCtx,
+            ));
+        }
+
+        // 2. GET /admin/roles renders corrected presets, dynamic entity types, and 6 semantic <fieldset> groups
+        $rolesResp = $this->get('/admin/roles', $adminCookie);
+        self::assertSame(200, $rolesResp->getStatusCode());
+        $rolesHtml = (string) $rolesResp->getBody();
+
+        // Corrected preset values (no invalid schema.write or config.rollback)
+        self::assertStringContainsString('value="schema.modify"', $rolesHtml);
+        self::assertStringContainsString('value="config.import"', $rolesHtml);
+        self::assertStringContainsString('value="config.write"', $rolesHtml);
+        self::assertStringNotContainsString('value="schema.write"', $rolesHtml);
+        self::assertStringNotContainsString('value="config.rollback"', $rolesHtml);
+
+        // Dynamic entity types discovered via entity.schema (content first, then alphabetical: custom_block, taxonomy)
+        foreach (['content', 'custom_block', 'taxonomy'] as $entityType) {
+            foreach (['read', 'create', 'update', 'delete', 'transition'] as $action) {
+                self::assertStringContainsString(
+                    sprintf('value="entity.%s.%s"', $entityType, $action),
+                    $rolesHtml,
+                );
+            }
+        }
+        self::assertStringContainsString('View Custom Block items', $rolesHtml);
+        self::assertStringContainsString('View Taxonomy items', $rolesHtml);
+
+        $contentPos = strpos($rolesHtml, 'value="entity.content.read"');
+        $customBlockPos = strpos($rolesHtml, 'value="entity.custom_block.read"');
+        $taxonomyPos = strpos($rolesHtml, 'value="entity.taxonomy.read"');
+        self::assertNotFalse($contentPos);
+        self::assertNotFalse($customBlockPos);
+        self::assertNotFalse($taxonomyPos);
+        self::assertLessThan($customBlockPos, $contentPos);
+        self::assertLessThan($taxonomyPos, $customBlockPos);
+
+        // All 6 semantic <fieldset> groups with accessible legends & progressive select-all controls
+        foreach (
+            [
+                'content_entities' => 'Content &amp; Entities',
+                'schema_modeling' => 'Schema &amp; Modeling',
+                'config_sync' => 'Configuration Sync',
+                'users_roles' => 'Users &amp; Roles',
+                'ai_audit' => 'AI Governance &amp; Audit',
+                'proposals' => 'Proposals',
+            ] as $groupId => $legendLabel
+        ) {
+            self::assertStringContainsString(sprintf('data-permission-group="%s"', $groupId), $rolesHtml);
+            self::assertStringContainsString(sprintf('<legend class="permission-group-legend">%s</legend>', $legendLabel), $rolesHtml);
+            self::assertStringContainsString(sprintf('data-permission-select-all="%s"', $groupId), $rolesHtml);
+            self::assertStringContainsString(sprintf('data-permission-item="%s"', $groupId), $rolesHtml);
+        }
+        self::assertStringContainsString('data-permission-select-all-wrap hidden', $rolesHtml);
+        self::assertStringContainsString('autocomplete="off"', $rolesHtml);
+
+        // 3. Creating a role with schema.modify checkbox grants /admin/schema mutation access
+        $createSchemaRole = $this->post('/admin/roles/create', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'name' => 'schema_architect',
+            'label' => 'Schema Architect',
+            'permissions' => ['schema.read', 'schema.modify'],
+        ]);
+        self::assertSame(302, $createSchemaRole->getStatusCode());
+
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $userRepo = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+        self::assertInstanceOf(UserRepositoryInterface::class, $userRepo);
+
+        $architectRole = $roleRepo->findByName('schema_architect');
+        self::assertNotNull($architectRole);
+        self::assertSame(['schema.read', 'schema.modify'], $architectRole->permissions);
+
+        $now = new DateTimeImmutable('2026-11-25T09:00:00Z', new DateTimeZone('UTC'));
+        $userRepo->save(new User(
+            id: 'usr_architect',
+            username: 'architect',
+            email: 'architect@example.com',
+            active: true,
+            roleIds: [$architectRole->id],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('architect-pass', PASSWORD_ARGON2ID),
+        ));
+
+        [$architectCookie, $architectCsrf] = $this->login('architect', 'architect-pass');
+        $schemaMutationResp = $this->post('/admin/schema/entity-types', $architectCookie, [
+            '_csrf' => $architectCsrf,
+            'id' => 'media',
+            'label' => 'Media',
+            'revisionable' => '1',
+            'translatable' => '0',
+        ]);
+        self::assertSame(302, $schemaMutationResp->getStatusCode());
+        self::assertSame('/admin/schema?status=entity_type_created', $schemaMutationResp->getHeaderLine('Location'));
+
+        // 4. GET /admin/agent-tokens renders dynamic entity scopes, propose.* scopes, and grouped fieldsets
+        $tokensResp = $this->get('/admin/agent-tokens', $adminCookie);
+        self::assertSame(200, $tokensResp->getStatusCode());
+        $tokensHtml = (string) $tokensResp->getBody();
+
+        foreach (['content', 'custom_block', 'taxonomy'] as $entityType) {
+            self::assertStringContainsString(sprintf('value="entity.%s.read"', $entityType), $tokensHtml);
+            self::assertStringContainsString(sprintf('value="entity.%s.create"', $entityType), $tokensHtml);
+            self::assertStringContainsString(sprintf('value="entity.%s.update"', $entityType), $tokensHtml);
+            self::assertStringContainsString(sprintf('value="entity.%s.transition"', $entityType), $tokensHtml);
+            self::assertStringContainsString(sprintf('value="propose.entity.%s.create"', $entityType), $tokensHtml);
+            self::assertStringContainsString(sprintf('value="propose.entity.%s.update"', $entityType), $tokensHtml);
+        }
+        self::assertStringContainsString('value="propose.schema.modify"', $tokensHtml);
+        self::assertStringContainsString('value="propose.config.write"', $tokensHtml);
+        self::assertStringContainsString('<legend class="permission-group-legend">Content &amp; Entities</legend>', $tokensHtml);
+        self::assertStringContainsString('<legend class="permission-group-legend">Proposals</legend>', $tokensHtml);
+        self::assertStringContainsString('data-permission-select-all="proposals"', $tokensHtml);
+        self::assertStringContainsString('id="token_name"', $tokensHtml);
+        self::assertStringContainsString('autocomplete="off"', $tokensHtml);
+
+        // 5. Actor with role.read + agent_token.read ONLY (no schema.read) gracefully falls back to entity.content.*
+        $roleRepo->save(new Role(
+            id: 'role_access_reader',
+            name: 'access_reader',
+            label: 'Access Reader',
+            permissions: ['role.read', 'agent_token.read'],
+        ));
+        $userRepo->save(new User(
+            id: 'usr_access_reader',
+            username: 'access_reader',
+            email: 'access-reader@example.com',
+            active: true,
+            roleIds: ['role_access_reader'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('reader-pass', PASSWORD_ARGON2ID),
+        ));
+
+        [$readerCookie] = $this->login('access_reader', 'reader-pass');
+        $readerRolesResp = $this->get('/admin/roles', $readerCookie);
+        self::assertSame(200, $readerRolesResp->getStatusCode());
+        $readerRolesHtml = (string) $readerRolesResp->getBody();
+        self::assertStringContainsString('value="entity.content.read"', $readerRolesHtml);
+        self::assertStringNotContainsString('value="entity.taxonomy.read"', $readerRolesHtml);
+
+        $readerTokensResp = $this->get('/admin/agent-tokens', $readerCookie);
+        self::assertSame(200, $readerTokensResp->getStatusCode());
+        $readerTokensHtml = (string) $readerTokensResp->getBody();
+        self::assertStringContainsString('value="entity.content.read"', $readerTokensHtml);
+        self::assertStringContainsString('value="propose.entity.content.create"', $readerTokensHtml);
+        self::assertStringNotContainsString('value="entity.taxonomy.read"', $readerTokensHtml);
+
+        // 6. Verify autocomplete attributes on user creation inputs and progressive JS/CSS assets
+        $usersResp = $this->get('/admin/users', $adminCookie);
+        self::assertSame(200, $usersResp->getStatusCode());
+        $usersHtml = (string) $usersResp->getBody();
+        self::assertStringContainsString('autocomplete="username"', $usersHtml);
+        self::assertStringContainsString('autocomplete="email"', $usersHtml);
+        self::assertStringContainsString('autocomplete="new-password"', $usersHtml);
+
+        $jsResp = $this->httpKernel->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.js'));
+        self::assertStringContainsString('data-permission-select-all', (string) $jsResp->getBody());
+        $cssResp = $this->httpKernel->handle($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'));
+        self::assertStringContainsString('.permission-group', (string) $cssResp->getBody());
+    }
+
     private function seedUsersAndRoles(): void
     {
         $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
