@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use ArrayObject;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -16,15 +17,24 @@ use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Core\Audit\NullAuditLogger;
+use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Event\ListenerProvider;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Operation\OperationResult;
+use PhrameCms\Core\Schema\JsonSchemaValidator;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
+use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Event\BundleSchemaAlterEvent;
+use PhrameCms\Entity\Exception\SchemaConflictException;
 use PhrameCms\Entity\Field\FieldTypeRegistry;
 use PhrameCms\Entity\Field\Type\AbstractFieldType;
 use PhrameCms\Entity\Schema\FieldInstanceDefinition;
@@ -880,10 +890,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $schemaHtml = (string) $schemaResp->getBody();
         self::assertStringContainsString('<th>Weight</th>', $schemaHtml);
         self::assertMatchesRegularExpression(
-            '/<td><code>title<\/code><\/td>\s*<td>Headline<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>-10<\/code><\/td>.*?'
-            . '<td><code>summary<\/code><\/td>\s*<td>Summary<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>0<\/code><\/td>.*?'
-            . '<td><code>tags<\/code><\/td>\s*<td>Tags<\/td>\s*<td><code>string<\/code><\/td>\s*<td><code>0<\/code><\/td>.*?'
-            . '<td><code>body<\/code><\/td>\s*<td>Body<\/td>\s*<td><code>text<\/code><\/td>\s*<td><code>10<\/code><\/td>/s',
+            '/<td><code>title<\/code><\/td>\s*<td>Headline<\/td>\s*<td><code>string<\/code><\/td>.*?name="weights\[title\]"\s*value="-10".*?'
+            . '<td><code>summary<\/code><\/td>\s*<td>Summary<\/td>\s*<td><code>string<\/code><\/td>.*?name="weights\[summary\]"\s*value="0".*?'
+            . '<td><code>tags<\/code><\/td>\s*<td>Tags<\/td>\s*<td><code>string<\/code><\/td>.*?name="weights\[tags\]"\s*value="0".*?'
+            . '<td><code>body<\/code><\/td>\s*<td>Body<\/td>\s*<td><code>text<\/code><\/td>.*?name="weights\[body\]"\s*value="10"/s',
             $schemaHtml,
         );
 
@@ -894,10 +904,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $readerHtml = (string) $readerResp->getBody();
         self::assertStringContainsString('<th>Weight</th>', $readerHtml);
         self::assertMatchesRegularExpression(
-            '/<td><code>title<\/code><\/td>.*?<td><code>-10<\/code><\/td>.*?'
-            . '<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            '/<td><code>title<\/code><\/td>.*?name="weights\[title\]"\s*value="-10".*?'
+            . '<td><code>summary<\/code><\/td>.*?name="weights\[summary\]"\s*value="0".*?'
+            . '<td><code>tags<\/code><\/td>.*?name="weights\[tags\]"\s*value="0".*?'
+            . '<td><code>body<\/code><\/td>.*?name="weights\[body\]"\s*value="10"/s',
             $readerHtml,
         );
 
@@ -945,10 +955,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $alteredAdminResp = $this->get('/admin/schema', $cookie);
         self::assertSame(200, $alteredAdminResp->getStatusCode());
         self::assertMatchesRegularExpression(
-            '/<td><code>title<\/code><\/td>.*?<td><code>-10<\/code><\/td>.*?'
-            . '<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            '/<td><code>title<\/code><\/td>.*?name="weights\[title\]"\s*value="-10".*?'
+            . '<td><code>summary<\/code><\/td>.*?name="weights\[summary\]"\s*value="0".*?'
+            . '<td><code>tags<\/code><\/td>.*?name="weights\[tags\]"\s*value="0".*?'
+            . '<td><code>body<\/code><\/td>.*?name="weights\[body\]"\s*value="10"/s',
             (string) $alteredAdminResp->getBody(),
         );
 
@@ -956,10 +966,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $alteredReaderResp = $this->get('/admin/schema', $schemaReaderCookie);
         self::assertSame(200, $alteredReaderResp->getStatusCode());
         self::assertMatchesRegularExpression(
-            '/<td><code>summary<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>tags<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>title<\/code><\/td>.*?<td><code>0<\/code><\/td>.*?'
-            . '<td><code>body<\/code><\/td>.*?<td><code>10<\/code><\/td>/s',
+            '/<td><code>summary<\/code><\/td>.*?name="weights\[summary\]"\s*value="0".*?'
+            . '<td><code>tags<\/code><\/td>.*?name="weights\[tags\]"\s*value="0".*?'
+            . '<td><code>title<\/code><\/td>.*?name="weights\[title\]"\s*value="0".*?'
+            . '<td><code>body<\/code><\/td>.*?name="weights\[body\]"\s*value="10"/s',
             (string) $alteredReaderResp->getBody(),
         );
     }
@@ -1255,6 +1265,674 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('&quot;format&quot;: &quot;uri&quot;', $schemaHtml);
         self::assertStringContainsString('&quot;format&quot;: &quot;email&quot;', $schemaHtml);
         self::assertStringContainsString('&quot;pattern&quot;: &quot;^#[0-9a-fA-F]{6}$&quot;', $schemaHtml);
+    }
+
+    public function testSchemaBuilderEditPrefillGuidedConstraintsReorderAndOneStepAddField(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // Create two entity types (content + taxonomy) and bundles so selects and entity_reference targets exist
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+            'description' => 'Editorial content',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'taxonomy',
+            'label' => 'Taxonomy',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+            'default_state' => 'draft',
+            'label_template' => '{title}',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'news',
+            'label' => 'News',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'taxonomy',
+            'id' => 'category',
+            'label' => 'Category',
+        ])->getStatusCode());
+
+        // 1. 1-Step "+ Add Field" (Dry-Run via schema.apply) leaves field storage & instance uncreated
+        $dryRunAdd = $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'label' => 'Headline',
+            'description' => 'Primary headline',
+            'weight' => '10',
+            'required' => '1',
+            'api_visible' => '1',
+            'guided_max_length' => '160',
+            'guided_allowed_values' => "Breaking\nFeature",
+        ]);
+        self::assertSame(200, $dryRunAdd->getStatusCode());
+        $dryRunAddHtml = (string) $dryRunAdd->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Add Field &quot;title&quot; to content.article', $dryRunAddHtml);
+        self::assertStringContainsString('Create &amp; Attach Field Live', $dryRunAddHtml);
+        self::assertSame([], $this->listConfigNames('field.storage.'));
+        self::assertSame([], $this->listConfigNames('field.instance.'));
+
+        // 2. Live 1-Step "+ Add Field" creates storage + attaches instance atomically via schema.apply
+        $liveAddTitle = $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'title',
+            'type' => 'string',
+            'cardinality' => '1',
+            'label' => 'Headline',
+            'description' => 'Primary headline',
+            'weight' => '10',
+            'required' => '1',
+            'api_visible' => '1',
+            'guided_max_length' => '160',
+            'guided_allowed_values' => "Breaking\nFeature",
+        ]);
+        self::assertSame(302, $liveAddTitle->getStatusCode());
+        self::assertSame('/admin/schema?status=bundle_field_added', $liveAddTitle->getHeaderLine('Location'));
+
+        // Add markdown text field, integer rating field, and entity_reference category field via 1-step Add Field
+        self::assertSame(302, $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'body',
+            'type' => 'text',
+            'cardinality' => '1',
+            'label' => 'Body',
+            'weight' => '20',
+            'guided_text_format' => 'markdown',
+        ])->getStatusCode());
+
+        self::assertSame(302, $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'rating',
+            'type' => 'integer',
+            'cardinality' => '1',
+            'label' => 'Rating',
+            'weight' => '30',
+            'guided_min' => '1',
+            'guided_max' => '5',
+        ])->getStatusCode());
+
+        self::assertSame(302, $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'category_ref',
+            'type' => 'entity_reference',
+            'cardinality' => '1',
+            'label' => 'Category',
+            'weight' => '40',
+            'guided_target_entity_type' => 'taxonomy',
+            'guided_target_bundles' => 'category',
+        ])->getStatusCode());
+
+        // 3. 1-Step "+ Add Field" Reuse mode attaches existing `title` storage to `content.news`
+        $dryRunReuse = $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'news',
+            'mode' => 'reuse',
+            'existing_field_name' => 'title',
+            'label' => 'News Title',
+            'weight' => '5',
+            'required' => '1',
+        ]);
+        self::assertSame(200, $dryRunReuse->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Reuse Field &quot;title&quot; on content.news', (string) $dryRunReuse->getBody());
+
+        $liveReuse = $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'news',
+            'mode' => 'reuse',
+            'existing_field_name' => 'title',
+            'label' => 'News Title',
+            'weight' => '5',
+            'required' => '1',
+        ]);
+        self::assertSame(302, $liveReuse->getStatusCode());
+        self::assertSame('/admin/schema?status=bundle_field_added', $liveReuse->getHeaderLine('Location'));
+
+        // Verify guided constraints were serialized into compiled JSON Schema & dropdown selects are rendered
+        $schemaPage = $this->get('/admin/schema?status=bundle_field_added', $cookie);
+        self::assertSame(200, $schemaPage->getStatusCode());
+        $schemaHtml = (string) $schemaPage->getBody();
+        self::assertStringContainsString('Field added to bundle successfully.', $schemaHtml);
+        self::assertStringContainsString('&quot;maxLength&quot;: 160', $schemaHtml);
+        self::assertStringContainsString('&quot;Breaking&quot;', $schemaHtml);
+        self::assertStringContainsString('&quot;format&quot;: &quot;markdown&quot;', $schemaHtml);
+        self::assertStringContainsString('&quot;minimum&quot;: 1', $schemaHtml);
+        self::assertStringContainsString('&quot;maximum&quot;: 5', $schemaHtml);
+        self::assertStringContainsString('&quot;x-target-entity-type&quot;: &quot;taxonomy&quot;', $schemaHtml);
+        self::assertStringContainsString('&quot;x-target-bundles&quot;:', $schemaHtml);
+        self::assertStringContainsString('<select class="form-select" id="bundle_entity_type" name="entity_type"', $schemaHtml);
+        self::assertStringContainsString('<select class="form-select" id="fi_bundle" name="bundle"', $schemaHtml);
+        self::assertStringContainsString('Advanced / Manual Schema Forms', $schemaHtml);
+
+        // 4. Edit prefill triggers for Entity Type, Bundle, Field Storage, and Field Instance
+        $editEtHtml = (string) $this->get('/admin/schema?edit_entity_type=content', $cookie)->getBody();
+        self::assertStringContainsString('Editing <strong>Entity Type &quot;Content&quot; (content)</strong>', $editEtHtml);
+        self::assertStringContainsString('value="Editorial content"', $editEtHtml);
+
+        $editBundleHtml = (string) $this->get('/admin/schema?edit_bundle=content.article', $cookie)->getBody();
+        self::assertStringContainsString('Editing <strong>Bundle &quot;Article&quot; (content.article)</strong>', $editBundleHtml);
+        self::assertStringContainsString('value="{title}"', $editBundleHtml);
+
+        $editStorageHtml = (string) $this->get('/admin/schema?edit_field_storage=content.body', $cookie)->getBody();
+        self::assertStringContainsString('Editing <strong>Field Storage &quot;content.body&quot;</strong>', $editStorageHtml);
+        self::assertStringContainsString('value="markdown" selected', $editStorageHtml);
+
+        $editInstanceHtml = (string) $this->get('/admin/schema?edit_field_instance=content.article.title', $cookie)->getBody();
+        self::assertStringContainsString('Editing <strong>Field Instance &quot;Headline&quot; (content.article.title)</strong>', $editInstanceHtml);
+        self::assertStringContainsString('value="160"', $editInstanceHtml);
+        self::assertStringContainsString("Breaking\nFeature", $editInstanceHtml);
+
+        // 5. Inline Field Weight Reordering: Dry-Run preview leaves order unchanged, Live reorder updates weights
+        $dryRunReorder = $this->post('/admin/schema/field-order', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => [
+                'body' => '0',
+                'title' => '25',
+                'rating' => '30',
+                'category_ref' => '40',
+            ],
+        ]);
+        self::assertSame(200, $dryRunReorder->getStatusCode());
+        $dryRunReorderHtml = (string) $dryRunReorder->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Reorder Fields (content.article)', $dryRunReorderHtml);
+        self::assertStringContainsString('Save Field Order Live', $dryRunReorderHtml);
+
+        $liveReorder = $this->post('/admin/schema/field-order', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => [
+                'body' => '0',
+                'title' => '25',
+                'rating' => '30',
+                'category_ref' => '40',
+            ],
+        ]);
+        self::assertSame(302, $liveReorder->getStatusCode());
+        self::assertSame('/admin/schema?status=field_order_saved', $liveReorder->getHeaderLine('Location'));
+
+        $afterReorderHtml = (string) $this->get('/admin/schema?status=field_order_saved', $cookie)->getBody();
+        self::assertStringContainsString('Bundle field order saved successfully.', $afterReorderHtml);
+        // Body (weight 0) now appears before Headline/title (weight 25) in the article field table
+        $bodyRowPos = strpos($afterReorderHtml, 'name="weights[body]"');
+        $titleRowPos = strpos($afterReorderHtml, 'name="weights[title]"');
+        self::assertNotFalse($bodyRowPos);
+        self::assertNotFalse($titleRowPos);
+        self::assertLessThan($titleRowPos, $bodyRowPos);
+
+        // Re-submitting identical weights redirects with field_order_unchanged
+        $unchangedReorder = $this->post('/admin/schema/field-order', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => [
+                'body' => '0',
+                'title' => '25',
+                'rating' => '30',
+                'category_ref' => '40',
+            ],
+        ]);
+        self::assertSame(302, $unchangedReorder->getStatusCode());
+        self::assertSame('/admin/schema?status=field_order_unchanged', $unchangedReorder->getHeaderLine('Location'));
+
+        // Non-integer weight returns 422; schema_reader receives 403
+        $badWeight = $this->post('/admin/schema/field-order', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => ['body' => 'abc'],
+        ]);
+        self::assertSame(422, $badWeight->getStatusCode());
+        self::assertStringContainsString('must be an integer', (string) $badWeight->getBody());
+
+        [$readerCookie, $readerCsrf] = $this->login('schema_reader', 'reader-password');
+        $forbiddenReorder = $this->post('/admin/schema/field-order', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => ['body' => '50'],
+        ]);
+        self::assertSame(403, $forbiddenReorder->getStatusCode());
+    }
+
+    public function testSchemaBuilderReorderUsesAtomicSchemaApplyWhenOperationSupportsWeight(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'title',
+            'type' => 'string',
+            'label' => 'Title',
+        ])->getStatusCode());
+
+        $existingRegistry = $this->kernel->container()->get(OperationRegistry::class);
+        $responder = $this->kernel->container()->get(AdminResponder::class);
+        self::assertInstanceOf(OperationRegistry::class, $existingRegistry);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+
+        /** @var ArrayObject<int, array{input: array<string, mixed>, dry_run: bool}> $capturedInputs */
+        $capturedInputs = new ArrayObject();
+        $weightAwareApply = new class ($capturedInputs) implements OperationInterface {
+            /**
+             * @param ArrayObject<int, array{input: array<string, mixed>, dry_run: bool}> $captured
+             */
+            public function __construct(private readonly ArrayObject $captured) {}
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: 'schema.apply',
+                    description: 'Test weight-aware schema.apply',
+                    inputSchema: [
+                        'type' => 'object',
+                        'properties' => [
+                            'fields' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'entity_type' => ['type' => 'string'],
+                                        'name' => ['type' => 'string'],
+                                        'type' => ['type' => 'string'],
+                                        'cardinality' => ['type' => 'integer'],
+                                        'instances' => [
+                                            'type' => 'array',
+                                            'items' => [
+                                                'type' => 'object',
+                                                'properties' => [
+                                                    'bundle' => ['type' => 'string'],
+                                                    'label' => ['type' => 'string'],
+                                                    'required' => ['type' => 'boolean'],
+                                                    'api_visible' => ['type' => 'boolean'],
+                                                    'weight' => ['type' => 'integer'],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: ['schema.modify'],
+                    mutatesState: true,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                $this->captured->append(['input' => $input, 'dry_run' => $context->dryRun]);
+
+                return new OperationResult(
+                    data: [
+                        'changed' => true,
+                        'snapshot_id' => $context->dryRun ? null : 'snap_atomic_1',
+                        'diff' => [
+                            'added' => [],
+                            'modified' => [
+                                [
+                                    'name' => 'field.instance.content.article.title',
+                                    'before' => ['weight' => 0],
+                                    'after' => ['weight' => 42],
+                                ],
+                            ],
+                            'removed' => [],
+                        ],
+                    ],
+                    dryRun: $context->dryRun,
+                );
+            }
+        };
+
+        $customRegistry = new OperationRegistry();
+        foreach ($existingRegistry->all() as $op) {
+            if ($op->metadata()->name !== 'schema.apply') {
+                $customRegistry->register($op);
+            }
+        }
+        $customRegistry->register($weightAwareApply);
+
+        $customBus = new OperationBus(
+            registry: $customRegistry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $controller = new SchemaAdminController(
+            operationBus: $customBus,
+            responder: $responder,
+            operationRegistry: $customRegistry,
+        );
+
+        $adminActor = new AuthenticatedActor(id: 'user_admin', type: ActorType::Human, roleIds: ['role_admin']);
+
+        $dryRunResp = $controller->reorderBundleFields(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/schema/field-order')
+                ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $adminActor)
+                ->withParsedBody([
+                    'dry_run' => '1',
+                    'entity_type' => 'content',
+                    'bundle' => 'article',
+                    'weights' => ['title' => '42'],
+                ]),
+        );
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        self::assertStringContainsString('Atomically updating 1 field weight(s) on content.article via schema.apply', (string) $dryRunResp->getBody());
+
+        $liveResp = $controller->reorderBundleFields(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/schema/field-order')
+                ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $adminActor)
+                ->withParsedBody([
+                    'entity_type' => 'content',
+                    'bundle' => 'article',
+                    'weights' => ['title' => '42'],
+                ]),
+        );
+        self::assertSame(302, $liveResp->getStatusCode());
+        self::assertSame('/admin/schema?status=field_order_saved', $liveResp->getHeaderLine('Location'));
+
+        $recorded = $capturedInputs->getArrayCopy();
+        self::assertCount(2, $recorded);
+        self::assertTrue($recorded[0]['dry_run']);
+        self::assertFalse($recorded[1]['dry_run']);
+        $fields = $recorded[1]['input']['fields'] ?? null;
+        self::assertIsArray($fields);
+        $firstField = $fields[0] ?? null;
+        self::assertIsArray($firstField);
+        $instances = $firstField['instances'] ?? null;
+        self::assertIsArray($instances);
+        $firstInstance = $instances[0] ?? null;
+        self::assertIsArray($firstInstance);
+        self::assertSame(42, $firstInstance['weight'] ?? null);
+    }
+
+    public function testSchemaBuilderDetachAndDeleteWiringWithDryRunImpactPreviews(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'article',
+            'label' => 'Article',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles/add-field', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'mode' => 'create',
+            'name' => 'title',
+            'type' => 'string',
+            'label' => 'Title',
+        ])->getStatusCode());
+
+        // When entity#9 delete operations are NOT registered, Detach/Delete buttons stay hidden and POST returns 422 cleanly
+        $registry = $this->kernel->container()->get(OperationRegistry::class);
+        self::assertInstanceOf(OperationRegistry::class, $registry);
+        if (!$registry->has('field_instance.detach')) {
+            $htmlBefore = (string) $this->get('/admin/schema', $cookie)->getBody();
+            self::assertStringNotContainsString('/admin/schema/field-instances/detach', $htmlBefore);
+            self::assertStringNotContainsString('/admin/schema/entity-types/delete', $htmlBefore);
+
+            $unavailableResp = $this->post('/admin/schema/field-instances/detach', $cookie, [
+                '_csrf' => $csrf,
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'field_name' => 'title',
+            ]);
+            self::assertSame(422, $unavailableResp->getStatusCode());
+            self::assertStringContainsString('is not available in the installed phramecms/entity version', (string) $unavailableResp->getBody());
+
+            // Register entity#9 contract operations to verify full UI, dry-run impact preview, live delete, and conflict handling
+            $registry->register(self::createStubDeleteOperation(
+                name: 'field_instance.detach',
+                requiredKeys: ['entity_type', 'bundle', 'field_name'],
+                impact: ['entity_count' => 3, 'preserves_revisions' => true],
+                target: 'field.instance.content.article.title',
+            ));
+            $registry->register(self::createStubDeleteOperation(
+                name: 'field_storage.delete',
+                requiredKeys: ['entity_type', 'name'],
+                impact: ['attached_bundles' => [], 'attached_bundle_count' => 0],
+                target: 'field.storage.content.title',
+                conflictOnValue: 'conflict_field',
+            ));
+            $registry->register(self::createStubDeleteOperation(
+                name: 'bundle.delete',
+                requiredKeys: ['entity_type', 'id'],
+                impact: ['entity_count' => 0, 'attached_fields' => [], 'incoming_references' => []],
+                target: 'entity.bundle.content.article',
+            ));
+            $registry->register(self::createStubDeleteOperation(
+                name: 'entity_type.delete',
+                requiredKeys: ['id'],
+                impact: ['bundles' => [], 'field_storages' => [], 'incoming_references' => []],
+                target: 'entity.type.content',
+            ));
+        }
+
+        // Detach/Delete buttons render once operations are registered
+        $htmlWithOps = (string) $this->get('/admin/schema', $cookie)->getBody();
+        self::assertStringContainsString('/admin/schema/field-instances/detach', $htmlWithOps);
+        self::assertStringContainsString('/admin/schema/field-storages/delete', $htmlWithOps);
+        self::assertStringContainsString('/admin/schema/bundles/delete', $htmlWithOps);
+        self::assertStringContainsString('/admin/schema/entity-types/delete', $htmlWithOps);
+
+        // Dry-run impact previews + live executions
+        $detachPreview = $this->post('/admin/schema/field-instances/detach', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+        ]);
+        self::assertSame(200, $detachPreview->getStatusCode());
+        self::assertStringContainsString('Impact check: 3 existing entities', (string) $detachPreview->getBody());
+        self::assertStringContainsString('Detach Field Instance Live', (string) $detachPreview->getBody());
+
+        $detachLive = $this->post('/admin/schema/field-instances/detach', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+        ]);
+        self::assertSame(302, $detachLive->getStatusCode());
+        self::assertSame('/admin/schema?status=field_instance_detached', $detachLive->getHeaderLine('Location'));
+
+        $storagePreview = $this->post('/admin/schema/field-storages/delete', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'name' => 'title',
+        ]);
+        self::assertSame(200, $storagePreview->getStatusCode());
+        self::assertStringContainsString('Impact check: 0 attached bundles remaining', (string) $storagePreview->getBody());
+
+        $storageConflict = $this->post('/admin/schema/field-storages/delete', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'conflict_field',
+        ]);
+        self::assertSame(422, $storageConflict->getStatusCode());
+        self::assertStringContainsString('Still in use', (string) $storageConflict->getBody());
+
+        $storageLive = $this->post('/admin/schema/field-storages/delete', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+        ]);
+        self::assertSame(302, $storageLive->getStatusCode());
+        self::assertSame('/admin/schema?status=field_storage_deleted', $storageLive->getHeaderLine('Location'));
+
+        $bundlePreview = $this->post('/admin/schema/bundles/delete', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'id' => 'article',
+        ]);
+        self::assertSame(200, $bundlePreview->getStatusCode());
+        self::assertStringContainsString('Safe to delete bundle', (string) $bundlePreview->getBody());
+
+        $bundleLive = $this->post('/admin/schema/bundles/delete', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'article',
+        ]);
+        self::assertSame(302, $bundleLive->getStatusCode());
+        self::assertSame('/admin/schema?status=bundle_deleted', $bundleLive->getHeaderLine('Location'));
+
+        $etPreview = $this->post('/admin/schema/entity-types/delete', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'id' => 'content',
+        ]);
+        self::assertSame(200, $etPreview->getStatusCode());
+        self::assertStringContainsString('Safe to delete entity type', (string) $etPreview->getBody());
+
+        $etLive = $this->post('/admin/schema/entity-types/delete', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+        ]);
+        self::assertSame(302, $etLive->getStatusCode());
+        self::assertSame('/admin/schema?status=entity_type_deleted', $etLive->getHeaderLine('Location'));
+
+        // RBAC: schema_reader cannot detach or delete
+        [$readerCookie, $readerCsrf] = $this->login('schema_reader', 'reader-password');
+        self::assertSame(403, $this->post('/admin/schema/entity-types/delete', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'id' => 'content',
+        ])->getStatusCode());
+    }
+
+    /**
+     * @param list<string> $requiredKeys
+     * @param array<string, mixed> $impact
+     */
+    private static function createStubDeleteOperation(
+        string $name,
+        array $requiredKeys,
+        array $impact,
+        string $target,
+        ?string $conflictOnValue = null,
+    ): OperationInterface {
+        $properties = [];
+        foreach ($requiredKeys as $key) {
+            $properties[$key] = ['type' => 'string', 'minLength' => 1];
+        }
+
+        return new class ($name, $requiredKeys, $properties, $impact, $target, $conflictOnValue) implements OperationInterface {
+            /**
+             * @param list<string> $requiredKeys
+             * @param array<string, array<string, mixed>> $properties
+             * @param array<string, mixed> $impact
+             */
+            public function __construct(
+                private readonly string $name,
+                private readonly array $requiredKeys,
+                private readonly array $properties,
+                private readonly array $impact,
+                private readonly string $target,
+                private readonly ?string $conflictOnValue,
+            ) {}
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: $this->name,
+                    description: 'Stub ' . $this->name,
+                    inputSchema: [
+                        'type' => 'object',
+                        'required' => $this->requiredKeys,
+                        'properties' => $this->properties,
+                        'additionalProperties' => false,
+                    ],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: ['schema.modify'],
+                    mutatesState: true,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                if ($this->conflictOnValue !== null && in_array($this->conflictOnValue, $input, true)) {
+                    throw new SchemaConflictException('Still in use by attached bundle.');
+                }
+
+                $diff = [
+                    'before' => $input,
+                    'after' => null,
+                ];
+
+                return new OperationResult(
+                    data: [
+                        'deleted' => !$context->dryRun,
+                        'diff' => $diff,
+                        'impact' => $this->impact,
+                    ],
+                    dryRun: $context->dryRun,
+                    diff: $diff,
+                    target: $this->target,
+                );
+            }
+        };
     }
 
     private function systemContext(): ExecutionContext

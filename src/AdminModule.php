@@ -425,6 +425,9 @@ final readonly class AdminModule implements ModuleInterface
                 responder: self::resolveTyped($container, AdminResponderInterface::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
                 fieldTypeRegistry: self::resolveTyped($container, FieldTypeRegistryInterface::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
             ),
         );
 
