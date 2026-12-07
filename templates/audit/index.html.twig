@@ -87,13 +87,11 @@
                         value="{{ filters.operation }}"
                         placeholder="e.g. entity.update"
                     >
-                    {% if operation_options is not empty %}
-                        <datalist id="audit-operations-list">
-                            {% for option in operation_options %}
-                                <option value="{{ option.value }}">{{ option.label }}</option>
-                            {% endfor %}
-                        </datalist>
-                    {% endif %}
+                    <datalist id="audit-operations-list">
+                        {% for option in operation_options %}
+                            <option value="{{ option.value }}">{{ option.label }}</option>
+                        {% endfor %}
+                    </datalist>
                 </div>
 
                 <div class="form-field">
@@ -167,7 +165,12 @@
         </div>
 
         {% if records is empty %}
-            <p class="muted-text">No audit records match the current filters.</p>
+            <p class="muted-text">
+                No audit records match the current filters.
+                {% if filters.mutations_only %}
+                    Read operations are hidden — <a href="{{ toggle_mutations_url }}">include read operations</a>.
+                {% endif %}
+            </p>
         {% else %}
             <div class="table-wrap">
                 <table class="admin-table">

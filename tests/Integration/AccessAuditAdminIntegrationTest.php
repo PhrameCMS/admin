@@ -443,12 +443,19 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Append-Only', $defaultHtml);
         self::assertStringContainsString('Mutations only', $defaultHtml);
         self::assertStringContainsString('Include read operations', $defaultHtml);
-        self::assertStringContainsString('mutations_only=0', $defaultHtml);
+        self::assertStringContainsString('<a class="btn btn-secondary btn-sm" href="/admin/audit?mutations_only=0">', $defaultHtml);
+        self::assertStringNotContainsString('Reset Filters', $defaultHtml);
         self::assertStringContainsString('placeholder="Username, agent, or ID"', $defaultHtml);
         self::assertStringContainsString('list="audit-operations-list"', $defaultHtml);
         self::assertStringContainsString('<datalist id="audit-operations-list">', $defaultHtml);
         self::assertStringContainsString('<option value="entity.schema">entity.schema (read)</option>', $defaultHtml);
         self::assertStringContainsString('<option value="role.create">role.create (mutation)</option>', $defaultHtml);
+        // Operation options are sorted alphabetically by operation name
+        $agentTokenPos = strpos($defaultHtml, '<option value="agent_token.create">');
+        $roleCreatePos = strpos($defaultHtml, '<option value="role.create">');
+        self::assertIsInt($agentTokenPos);
+        self::assertIsInt($roleCreatePos);
+        self::assertLessThan($roleCreatePos, $agentTokenPos);
         self::assertMatchesRegularExpression('/Showing \d+ records? \(limit 50\)/', $defaultHtml);
         self::assertStringContainsString('corr-agent-denied', $defaultHtml);
         self::assertStringContainsString('agent_token.create', $defaultHtml);
@@ -463,6 +470,8 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         $allHtml = (string) $allResp->getBody();
 
         self::assertStringContainsString('All operations (incl. reads)', $allHtml);
+        self::assertStringContainsString('<a class="btn btn-secondary btn-sm" href="/admin/audit?mutations_only=1">', $allHtml);
+        self::assertStringContainsString('Reset Filters', $allHtml);
         self::assertStringContainsString('AI Agent', $allHtml);
         self::assertStringContainsString('Human', $allHtml);
         self::assertStringContainsString($agentActor->id(), $allHtml);
@@ -514,6 +523,52 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         $targetedHtml = (string) $targetedResp->getBody();
         self::assertStringContainsString('corr-agent-allowed', $targetedHtml);
         self::assertStringNotContainsString('corr-agent-denied', $targetedHtml);
+
+        // Explicit truthy mutations_only with whitespace/uppercase preserves mutations-only mode & toggle preserves filters
+        $explicitTrueResp = $this->get('/admin/audit?actor_type=agent&limit=1&mutations_only=%20TRUE%20', $cookie);
+        self::assertSame(200, $explicitTrueResp->getStatusCode());
+        $explicitTrueHtml = (string) $explicitTrueResp->getBody();
+        self::assertStringContainsString('Showing 1 record (limit 1)', $explicitTrueHtml);
+        self::assertStringContainsString('corr-agent-denied', $explicitTrueHtml);
+        self::assertStringNotContainsString('corr-agent-allowed', $explicitTrueHtml);
+        self::assertStringContainsString('href="/admin/audit?actor_type=agent&amp;limit=1&amp;mutations_only=0"', $explicitTrueHtml);
+        self::assertStringContainsString('Reset Filters', $explicitTrueHtml);
+
+        // Mutating operation filter keeps mutations_only=true by default; unknown operation falls back safely
+        $mutatingOpResp = $this->get('/admin/audit?operation=role.create', $cookie);
+        self::assertSame(200, $mutatingOpResp->getStatusCode());
+        $mutatingOpHtml = (string) $mutatingOpResp->getBody();
+        self::assertStringContainsString('href="/admin/audit?operation=role.create&amp;mutations_only=0"', $mutatingOpHtml);
+        self::assertStringContainsString('corr-agent-denied', $mutatingOpHtml);
+        self::assertStringContainsString('Reset Filters', $mutatingOpHtml);
+
+        $unknownOpResp = $this->get('/admin/audit?operation=nonexistent.op', $cookie);
+        self::assertSame(200, $unknownOpResp->getStatusCode());
+        $unknownOpHtml = (string) $unknownOpResp->getBody();
+        self::assertStringContainsString('No audit records match the current filters.', $unknownOpHtml);
+        self::assertStringContainsString('include read operations', $unknownOpHtml);
+
+        // Individual filter queries activate Reset Filters and over-fetch before client-side filtering even with limit=1
+        $clientFilterQueries = [
+            '/admin/audit?limit=1' => 'corr-agent-denied',
+            '/admin/audit?correlation_id=corr-agent-allowed&mutations_only=0&limit=1' => 'corr-agent-allowed',
+            '/admin/audit?actor_type=agent&mutations_only=0&limit=1' => $agentActor->id(),
+            '/admin/audit?outcome=denied&mutations_only=0&limit=1' => 'corr-agent-denied',
+            '/admin/audit?actor_id=admin' => 'agent_token.create',
+            '/admin/audit?correlation_id=corr-agent-denied' => 'corr-agent-denied',
+        ];
+        foreach ($clientFilterQueries as $url => $expectedSnippet) {
+            $resp = $this->get($url, $cookie);
+            self::assertSame(200, $resp->getStatusCode(), 'Expected 200 for ' . $url);
+            $html = (string) $resp->getBody();
+            self::assertStringContainsString($expectedSnippet, $html, 'Expected match for ' . $url);
+            self::assertStringContainsString('Reset Filters', $html, 'Expected Reset Filters for ' . $url);
+        }
+
+        // Non-string mutations_only (array query param) safely resolves to false (show all)
+        $arrayParamResp = $this->get('/admin/audit?mutations_only[]=1', $cookie);
+        self::assertSame(200, $arrayParamResp->getStatusCode());
+        self::assertStringContainsString('All operations (incl. reads)', (string) $arrayParamResp->getBody());
 
         // Invalid enum/limit query params degrade cleanly to defaults without 500
         $bogusFilterResp = $this->get('/admin/audit?actor_type=invalid&outcome=invalid&limit=notanumber', $cookie);
@@ -823,13 +878,18 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertStringContainsString('<code>agent_token.create</code>', $byHumanLabelHtml);
         self::assertStringNotContainsString('corr-dev-agent-1', $byHumanLabelHtml);
 
-        // 4. Filtering by duplicate label ("shared-worker") matches both agent tokens
+        // 4. Filtering by duplicate label ("shared-worker") matches both agent tokens (and over-fetches when limit=1)
         $byDupLabel = $this->get('/admin/audit?actor_id=shared-worker&mutations_only=0', $cookie);
         self::assertSame(200, $byDupLabel->getStatusCode());
         $byDupHtml = (string) $byDupLabel->getBody();
         self::assertStringContainsString('corr-dup-1', $byDupHtml);
         self::assertStringContainsString('corr-dup-2', $byDupHtml);
         self::assertStringNotContainsString('corr-dev-agent-1', $byDupHtml);
+
+        $byDupLimited = $this->get('/admin/audit?actor_id=shared-worker&mutations_only=0&limit=1', $cookie);
+        self::assertSame(200, $byDupLimited->getStatusCode());
+        self::assertStringContainsString('Showing 1 record (limit 1)', (string) $byDupLimited->getBody());
+        self::assertStringContainsString('corr-dup-', (string) $byDupLimited->getBody());
 
         // 5. Audit-only user (without user.read or agent_token.read) can still view resolved labels and filter by display label
         $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);

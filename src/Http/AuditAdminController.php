@@ -489,17 +489,8 @@ final readonly class AuditAdminController
     {
         if (array_key_exists('mutations_only', $query)) {
             $raw = $query['mutations_only'];
-            if (is_bool($raw)) {
-                return $raw;
-            }
-            if (is_int($raw)) {
-                return $raw !== 0;
-            }
-            if (is_string($raw)) {
-                return in_array(strtolower(trim($raw)), ['1', 'true', 'on', 'yes'], true);
-            }
 
-            return false;
+            return is_string($raw) && in_array(strtolower(trim($raw)), ['1', 'true', 'on', 'yes'], true);
         }
 
         if ($correlationId !== '') {
