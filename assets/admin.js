@@ -1509,6 +1509,7 @@
         for (var j = 0; j < reuseBlocks.length; j += 1) {
             reuseBlocks[j].hidden = mode !== 'reuse';
         }
+        syncGuidedControls(form);
     }
 
     function initSchemaAddFieldModes() {
@@ -1530,12 +1531,24 @@
     }
 
     function syncGuidedControls(form) {
-        var typeSelect = form.querySelector('select[data-guided-field-type]');
-        if (!(typeSelect instanceof HTMLSelectElement)) {
-            return;
+        var selectedType = '';
+        var selectedMode = form.querySelector('input[data-add-field-mode]:checked');
+        var isReuseMode = selectedMode instanceof HTMLInputElement && selectedMode.value === 'reuse';
+
+        if (isReuseMode) {
+            var reuseSelect = form.querySelector('select[data-guided-reuse-select]');
+            if (reuseSelect instanceof HTMLSelectElement && reuseSelect.selectedIndex >= 0) {
+                var opt = reuseSelect.options[reuseSelect.selectedIndex];
+                selectedType = opt ? (opt.getAttribute('data-field-type') || '') : '';
+            }
+        } else {
+            var typeSelect = form.querySelector('select[data-guided-field-type]');
+            if (!(typeSelect instanceof HTMLSelectElement)) {
+                return;
+            }
+            selectedType = typeSelect.value;
         }
 
-        var selectedType = typeSelect.value;
         var blocks = form.querySelectorAll('[data-guided-for]');
         for (var i = 0; i < blocks.length; i += 1) {
             var allowedTypes = (blocks[i].getAttribute('data-guided-for') || '').split(/\s+/);
@@ -1555,7 +1568,10 @@
 
         document.addEventListener('change', function (event) {
             var target = event.target;
-            if (!(target instanceof HTMLSelectElement) || !target.hasAttribute('data-guided-field-type')) {
+            if (
+                !(target instanceof HTMLSelectElement)
+                || (!target.hasAttribute('data-guided-field-type') && !target.hasAttribute('data-guided-reuse-select'))
+            ) {
                 return;
             }
             var form = target.closest('form[data-guided-field-form]');

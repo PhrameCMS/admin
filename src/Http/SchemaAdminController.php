@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Http;
 use JsonException;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Config\Exception\ConfigException;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
@@ -65,6 +66,7 @@ final readonly class SchemaAdminController
         private ?FieldTypeRegistryInterface $fieldTypeRegistry = null,
         private ?OperationRegistry $operationRegistry = null,
         private SchemaGuidedConfigSerializer $guidedSerializer = new SchemaGuidedConfigSerializer(),
+        private ?PolicyEnforcerInterface $policyEnforcer = null,
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -463,6 +465,18 @@ final readonly class SchemaAdminController
     public function reorderBundleFields(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-field-order');
+        if ($this->policyEnforcer !== null) {
+            try {
+                $this->policyEnforcer->assertAllowed(
+                    actor: $context->actor,
+                    operation: 'field_instance.attach',
+                    requiredPermissions: ['schema.modify'],
+                );
+            } catch (AuthorizationException $exception) {
+                return $this->renderForbidden($request, $exception->getMessage());
+            }
+        }
+
         $form = self::extractFormData($request);
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
 
@@ -549,6 +563,13 @@ final readonly class SchemaAdminController
             $afterWeights[$name] = $newWeight;
 
             if ($newWeight !== $currentWeight) {
+                if (!$field['has_config_metadata']) {
+                    return $this->renderForbidden(
+                        $request,
+                        'Reordering bundle fields requires "config.read" permission so existing field constraints, default values, and visibility settings are preserved.',
+                    );
+                }
+
                 $changedFields[] = [
                     'field' => $field,
                     'weight' => $newWeight,
@@ -609,6 +630,9 @@ final readonly class SchemaAdminController
                 ];
                 if ($field['description'] !== '') {
                     $instancePayload['description'] = $field['description'];
+                }
+                if ($field['default_value'] !== null) {
+                    $instancePayload['default_value'] = $field['default_value'];
                 }
                 if ($field['constraints'] !== []) {
                     $instancePayload['constraints'] = $field['constraints'];
@@ -693,6 +717,9 @@ final readonly class SchemaAdminController
                 ];
                 if ($field['description'] !== '') {
                     $attachInput['description'] = $field['description'];
+                }
+                if ($field['default_value'] !== null) {
+                    $attachInput['default_value'] = $field['default_value'];
                 }
                 if ($field['constraints'] !== []) {
                     $attachInput['constraints'] = $field['constraints'];
@@ -1544,7 +1571,9 @@ final readonly class SchemaAdminController
      *                 required: bool,
      *                 cardinality: string,
      *                 api_visible: bool,
+     *                 default_value: mixed,
      *                 constraints: array<string, mixed>,
+     *                 has_config_metadata: bool,
      *             }>,
      *             reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
      *             schema_json: string,
@@ -1622,8 +1651,13 @@ final readonly class SchemaAdminController
             [$etId, $fieldName] = explode('.', $editStorage, 2);
             foreach ($model['field_storages'] as $storage) {
                 if ($storage['entity_type'] === $etId && $storage['name'] === $fieldName) {
-                    $settingsJson = $storage['settings'] !== []
-                        ? $this->diffViewBuilder->encodeCanonicalJson($storage['settings'])
+                    $remainingSettings = $this->guidedSerializer->stripGuidedKeys(
+                        $storage['type'],
+                        $storage['settings'],
+                        isStorage: true,
+                    );
+                    $settingsJson = $remainingSettings !== []
+                        ? $this->diffViewBuilder->encodeCanonicalJson($remainingSettings)
                         : '';
 
                     return [
@@ -1654,8 +1688,13 @@ final readonly class SchemaAdminController
                 if ($bundle !== null) {
                     foreach ($bundle['fields'] as $field) {
                         if ($field['name'] === $fieldName) {
-                            $constraintsJson = $field['constraints'] !== []
-                                ? $this->diffViewBuilder->encodeCanonicalJson($field['constraints'])
+                            $remainingConstraints = $this->guidedSerializer->stripGuidedKeys(
+                                $field['type'],
+                                $field['constraints'],
+                                isStorage: false,
+                            );
+                            $constraintsJson = $remainingConstraints !== []
+                                ? $this->diffViewBuilder->encodeCanonicalJson($remainingConstraints)
                                 : '';
 
                             return [
@@ -1713,7 +1752,9 @@ final readonly class SchemaAdminController
      *                 required: bool,
      *                 cardinality: string,
      *                 api_visible: bool,
+     *                 default_value: mixed,
      *                 constraints: array<string, mixed>,
+     *                 has_config_metadata: bool,
      *             }>,
      *             reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
      *             schema_json: string,
@@ -1825,7 +1866,7 @@ final readonly class SchemaAdminController
             ];
         }
 
-        /** @var array<string, array<string, array<string, array{label: string, description: string, required: bool, api_visible: bool, weight: int, constraints: array<string, mixed>}>>> $instanceMetaMap */
+        /** @var array<string, array<string, array<string, array{label: string, description: string, required: bool, api_visible: bool, weight: int, default_value: mixed, constraints: array<string, mixed>}>>> $instanceMetaMap */
         $instanceMetaMap = [];
         foreach ($configInstances as $data) {
             $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
@@ -1845,6 +1886,7 @@ final readonly class SchemaAdminController
                 'required' => (bool) ($data['required'] ?? false),
                 'api_visible' => is_bool($data['apiVisible'] ?? null) ? $data['apiVisible'] : true,
                 'weight' => is_int($data['weight'] ?? null) ? $data['weight'] : 0,
+                'default_value' => $data['defaultValue'] ?? null,
                 'constraints' => $constraints,
             ];
         }
@@ -1954,7 +1996,9 @@ final readonly class SchemaAdminController
                         'required' => $instMeta !== null ? $instMeta['required'] : isset($requiredLookup[$fieldName]),
                         'cardinality' => $cardinalityLabel,
                         'api_visible' => $instMeta !== null ? $instMeta['api_visible'] : true,
+                        'default_value' => $instMeta !== null ? $instMeta['default_value'] : ($propSchema['default'] ?? null),
                         'constraints' => $instMeta !== null ? $instMeta['constraints'] : [],
+                        'has_config_metadata' => $instMeta !== null && $storageInfo !== null,
                     ];
                 }
 
@@ -2100,7 +2144,9 @@ final readonly class SchemaAdminController
      *             required: bool,
      *             cardinality: string,
      *             api_visible: bool,
+     *             default_value: mixed,
      *             constraints: array<string, mixed>,
+     *             has_config_metadata: bool,
      *         }>,
      *         reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
      *         schema_json: string,
@@ -2122,7 +2168,9 @@ final readonly class SchemaAdminController
      *         required: bool,
      *         cardinality: string,
      *         api_visible: bool,
+     *         default_value: mixed,
      *         constraints: array<string, mixed>,
+     *         has_config_metadata: bool,
      *     }>,
      *     reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
      *     schema_json: string,

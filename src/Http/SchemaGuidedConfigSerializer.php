@@ -229,6 +229,36 @@ final readonly class SchemaGuidedConfigSerializer
     }
 
     /**
+     * Strips keys managed by the guided UI for the given field type so that Advanced JSON
+     * prefill during edit only retains non-guided keys (allowing users to clear guided fields).
+     *
+     * @param array<string, mixed> $config
+     *
+     * @return array<string, mixed>
+     */
+    public function stripGuidedKeys(string $fieldType, array $config, bool $isStorage): array
+    {
+        $remaining = $config;
+
+        if ($fieldType === 'text') {
+            if (is_string($remaining['format'] ?? null) && in_array(trim($remaining['format']), self::ALLOWED_TEXT_FORMATS, true)) {
+                unset($remaining['format']);
+            }
+        } elseif ($fieldType === 'entity_reference') {
+            if ($isStorage) {
+                unset($remaining['target_entity_type']);
+            }
+            unset($remaining['target_bundles']);
+        } elseif ($fieldType === 'string') {
+            unset($remaining['maxLength'], $remaining['enum']);
+        } elseif ($fieldType === 'integer' || $fieldType === 'float') {
+            unset($remaining['minimum'], $remaining['maximum']);
+        }
+
+        return $remaining;
+    }
+
+    /**
      * Collects raw guided form field strings from a submitted form to preserve user input on 422/preview.
      *
      * @param array<array-key, mixed> $form

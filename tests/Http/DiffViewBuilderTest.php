@@ -92,6 +92,33 @@ final class DiffViewBuilderTest extends TestCase
         self::assertSame([], $diff['deleted']);
     }
 
+    public function testBuildConfigDiffSupportsSchemaApplyAddedModifiedRemovedKeys(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $diff = $builder->buildConfigDiff(
+            rawDiff: [
+                'added' => [
+                    ['name' => 'field.storage.content.title', 'before' => null, 'after' => ['type' => 'string']],
+                ],
+                'modified' => [
+                    ['name' => 'field.instance.content.article.title', 'before' => ['weight' => 0], 'after' => ['weight' => 10]],
+                ],
+                'removed' => [
+                    ['name' => 'field.instance.content.article.legacy', 'before' => ['label' => 'Old'], 'after' => null],
+                ],
+            ],
+            title: 'Schema Apply Preview',
+            isDryRun: true,
+        );
+
+        self::assertFalse($diff['is_empty']);
+        self::assertSame(3, $diff['total_changes']);
+        self::assertSame('field.storage.content.title', $diff['created'][0]['name']);
+        self::assertSame('field.instance.content.article.title', $diff['updated'][0]['name']);
+        self::assertSame('field.instance.content.article.legacy', $diff['deleted'][0]['name']);
+    }
+
     public function testBuildObjectDiffFormatsStatusesAndValueTypes(): void
     {
         $builder = new DiffViewBuilder();

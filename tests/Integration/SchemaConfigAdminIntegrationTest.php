@@ -1326,6 +1326,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $dryRunAddHtml = (string) $dryRunAdd->getBody();
         self::assertStringContainsString('Dry-Run Preview — Add Field &quot;title&quot; to content.article', $dryRunAddHtml);
         self::assertStringContainsString('Create &amp; Attach Field Live', $dryRunAddHtml);
+        self::assertStringContainsString('Created: 2', $dryRunAddHtml);
+        self::assertStringContainsString('field.storage.content.title', $dryRunAddHtml);
+        self::assertStringContainsString('field.instance.content.article.title', $dryRunAddHtml);
+        self::assertStringNotContainsString('No configuration differences detected.', $dryRunAddHtml);
         self::assertSame([], $this->listConfigNames('field.storage.'));
         self::assertSame([], $this->listConfigNames('field.instance.'));
 
@@ -1453,6 +1457,45 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('value="160"', $editInstanceHtml);
         self::assertStringContainsString("Breaking\nFeature", $editInstanceHtml);
 
+        // Clearing guided constraints when editing preserves non-guided Advanced JSON constraints (F2 regression)
+        self::assertSame(302, $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Headline',
+            'description' => 'Primary headline',
+            'weight' => '10',
+            'required' => '1',
+            'api_visible' => '1',
+            'guided_field_type' => 'string',
+            'guided_max_length' => '160',
+            'guided_allowed_values' => "Breaking\nFeature",
+            'constraints_json' => '{"minLength": 3}',
+        ])->getStatusCode());
+
+        $editWithNonGuidedHtml = (string) $this->get('/admin/schema?edit_field_instance=content.article.title', $cookie)->getBody();
+        self::assertMatchesRegularExpression('/id="fi_constraints_json"[^>]*>\{\s*&quot;minLength&quot;: 3\s*\}<\/textarea>/s', $editWithNonGuidedHtml);
+
+        // Submit edit clearing guided maxLength & enum while keeping non-guided minLength
+        self::assertSame(302, $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'title',
+            'label' => 'Headline',
+            'description' => 'Primary headline',
+            'weight' => '10',
+            'required' => '1',
+            'api_visible' => '1',
+            'guided_field_type' => 'string',
+            'guided_max_length' => '',
+            'guided_allowed_values' => '',
+            'constraints_json' => '{"minLength": 3}',
+        ])->getStatusCode());
+        $titleCfgAfterClear = $this->getConfig('field.instance.content.article.title');
+        self::assertSame(['minLength' => 3], $titleCfgAfterClear['constraints'] ?? null);
+
         // 5. Inline Field Weight Reordering: Dry-Run preview leaves order unchanged, Live reorder updates weights
         $dryRunReorder = $this->post('/admin/schema/field-order', $cookie, [
             '_csrf' => $csrf,
@@ -1527,6 +1570,114 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             'weights' => ['body' => '50'],
         ]);
         self::assertSame(403, $forbiddenReorder->getStatusCode());
+
+        // Even a no-op reorder POST is rejected with 403 for actors lacking schema.modify (F6)
+        $forbiddenNoOpReorder = $this->post('/admin/schema/field-order', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'weights' => ['body' => '0'],
+        ]);
+        self::assertSame(403, $forbiddenNoOpReorder->getStatusCode());
+    }
+
+    public function testReorderPreservesDefaultValueConstraintsVisibilityAndBlocksIncompleteMetadata(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'memo',
+            'label' => 'Memo',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'secret_code',
+            'type' => 'string',
+            'cardinality' => '1',
+        ])->getStatusCode());
+
+        // Attach field with default_value, constraints, and api_visible=false directly via OperationBus
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'field_instance.attach',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'memo',
+                'field_name' => 'secret_code',
+                'label' => 'Secret Code',
+                'description' => 'Internal only',
+                'weight' => 10,
+                'required' => true,
+                'default_value' => 'DEFAULT-CODE',
+                'constraints' => ['minLength' => 4, 'maxLength' => 32],
+                'api_visible' => false,
+            ],
+            context: $this->systemContext(),
+        ));
+
+        // 1. Admin reorder preserves defaultValue, constraints, and api_visible=false
+        $reorderResp = $this->post('/admin/schema/field-order', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'weights' => ['secret_code' => '0'],
+        ]);
+        self::assertSame(302, $reorderResp->getStatusCode());
+        self::assertSame('/admin/schema?status=field_order_saved', $reorderResp->getHeaderLine('Location'));
+
+        $afterCfg = $this->getConfig('field.instance.content.memo.secret_code');
+        self::assertSame(0, $afterCfg['weight'] ?? null);
+        self::assertSame('DEFAULT-CODE', $afterCfg['defaultValue'] ?? null);
+        self::assertSame(['maxLength' => 32, 'minLength' => 4], $afterCfg['constraints'] ?? null);
+        self::assertFalse($afterCfg['apiVisible'] ?? true);
+
+        // 2. Actor with schema.read + schema.modify but WITHOUT config.read is refused (403) rather than silently wiping metadata
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $roles->save(new Role(
+            id: 'role_schema_only',
+            name: 'schema_only',
+            label: 'Schema Architect Without Config Read',
+            permissions: ['schema.read', 'schema.modify'],
+        ));
+        $now = new DateTimeImmutable('2026-12-07T09:00:00Z', new DateTimeZone('UTC'));
+        $users->save(new User(
+            id: 'user_schema_only',
+            username: 'schema_only',
+            email: 'schema-only@example.test',
+            active: true,
+            roleIds: ['role_schema_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('schema-only-password', PASSWORD_ARGON2ID),
+        ));
+
+        [$schemaOnlyCookie, $schemaOnlyCsrf] = $this->login('schema_only', 'schema-only-password');
+        $blockedResp = $this->post('/admin/schema/field-order', $schemaOnlyCookie, [
+            '_csrf' => $schemaOnlyCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'weights' => ['secret_code' => '50'],
+        ]);
+        self::assertSame(403, $blockedResp->getStatusCode());
+        self::assertStringContainsString('config.read', (string) $blockedResp->getBody());
+
+        // Verify metadata was NOT touched
+        $unchangedCfg = $this->getConfig('field.instance.content.memo.secret_code');
+        self::assertSame(0, $unchangedCfg['weight'] ?? null);
+        self::assertSame('DEFAULT-CODE', $unchangedCfg['defaultValue'] ?? null);
+        self::assertSame(['maxLength' => 32, 'minLength' => 4], $unchangedCfg['constraints'] ?? null);
+        self::assertFalse($unchangedCfg['apiVisible'] ?? true);
     }
 
     public function testSchemaBuilderReorderUsesAtomicSchemaApplyWhenOperationSupportsWeight(): void
@@ -1668,7 +1819,11 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
                 ]),
         );
         self::assertSame(200, $dryRunResp->getStatusCode());
-        self::assertStringContainsString('Atomically updating 1 field weight(s) on content.article via schema.apply', (string) $dryRunResp->getBody());
+        $dryRunBody = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Atomically updating 1 field weight(s) on content.article via schema.apply', $dryRunBody);
+        self::assertStringContainsString('Updated: 1', $dryRunBody);
+        self::assertStringContainsString('field.instance.content.article.title', $dryRunBody);
+        self::assertStringNotContainsString('No configuration differences detected.', $dryRunBody);
 
         $liveResp = $controller->reorderBundleFields(
             $this->psr17

@@ -256,11 +256,13 @@
                                                                 class="form-select"
                                                                 id="af-reuse-{{ et.id }}-{{ bundle.id }}"
                                                                 name="existing_field_name"
+                                                                data-guided-reuse-select
                                                             >
-                                                                <option value="">Select an existing field storage…</option>
+                                                                <option value="" data-field-type="">Select an existing field storage…</option>
                                                                 {% for reusable in bundle.reusable_storages %}
                                                                     <option
                                                                         value="{{ reusable.name }}"
+                                                                        data-field-type="{{ reusable.type }}"
                                                                         {% if af.existing_field_name == reusable.name %}selected{% endif %}
                                                                     >{{ reusable.name }} ({{ reusable.type }}, {{ reusable.cardinality_label }})</option>
                                                                 {% endfor %}
@@ -340,6 +342,7 @@
                                                                 <option value="">Default</option>
                                                                 <option value="plain" {% if af.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
                                                                 <option value="markdown" {% if af.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                                                <option value="html" {% if af.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
                                                             </select>
                                                         </div>
 
@@ -957,6 +960,7 @@
                                 <option value="">Default</option>
                                 <option value="plain" {% if forms.field_storage.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
                                 <option value="markdown" {% if forms.field_storage.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                <option value="html" {% if forms.field_storage.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
                             </select>
                         </div>
 
@@ -1229,6 +1233,7 @@
                                 <option value="">Inherit from storage</option>
                                 <option value="plain" {% if forms.field_instance.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
                                 <option value="markdown" {% if forms.field_instance.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                <option value="html" {% if forms.field_instance.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
                             </select>
                         </div>
 

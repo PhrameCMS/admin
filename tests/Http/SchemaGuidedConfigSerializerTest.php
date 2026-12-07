@@ -202,4 +202,46 @@ final class SchemaGuidedConfigSerializerTest extends TestCase
         self::assertSame('0', $collected['guided_min']);
         self::assertSame('10', $collected['guided_max']);
     }
+
+    public function testStripsGuidedKeysWhilePreservingNonGuidedAdvancedJsonKeys(): void
+    {
+        $serializer = new SchemaGuidedConfigSerializer();
+
+        self::assertSame(
+            ['minLength' => 3, 'pattern' => '^[A-Z]+$'],
+            $serializer->stripGuidedKeys('string', [
+                'minLength' => 3,
+                'maxLength' => 160,
+                'enum' => ['A', 'B'],
+                'pattern' => '^[A-Z]+$',
+            ], isStorage: false),
+        );
+        self::assertSame(
+            ['minLength' => 5],
+            $serializer->stripGuidedKeys('text', ['format' => 'markdown', 'minLength' => 5], isStorage: true),
+        );
+        self::assertSame(
+            ['custom' => true],
+            $serializer->stripGuidedKeys('entity_reference', [
+                'target_entity_type' => 'taxonomy',
+                'target_bundles' => ['category'],
+                'custom' => true,
+            ], isStorage: true),
+        );
+        self::assertSame(
+            ['target_entity_type' => 'taxonomy'],
+            $serializer->stripGuidedKeys('entity_reference', [
+                'target_entity_type' => 'taxonomy',
+                'target_bundles' => ['category'],
+            ], isStorage: false),
+        );
+        self::assertSame(
+            ['unique' => true],
+            $serializer->stripGuidedKeys('integer', ['minimum' => 1, 'maximum' => 10, 'unique' => true], isStorage: false),
+        );
+        self::assertSame(
+            ['unique' => false],
+            $serializer->stripGuidedKeys('float', ['minimum' => 0.5, 'maximum' => 9.5, 'unique' => false], isStorage: false),
+        );
+    }
 }

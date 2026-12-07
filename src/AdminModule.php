@@ -428,6 +428,9 @@ final readonly class AdminModule implements ModuleInterface
                 operationRegistry: $container->has(OperationRegistry::class)
                     ? self::resolveTyped($container, OperationRegistry::class)
                     : null,
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 

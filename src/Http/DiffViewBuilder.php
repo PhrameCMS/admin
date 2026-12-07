@@ -43,9 +43,9 @@ final readonly class DiffViewBuilder
         ?string $confirmLabel = null,
         array $confirmFields = [],
     ): array {
-        $created = $this->normalizeChangeList($rawDiff['created'] ?? null);
-        $updated = $this->normalizeChangeList($rawDiff['updated'] ?? null);
-        $deleted = $this->normalizeChangeList($rawDiff['deleted'] ?? null);
+        $created = $this->normalizeChangeList($rawDiff['created'] ?? $rawDiff['added'] ?? null);
+        $updated = $this->normalizeChangeList($rawDiff['updated'] ?? $rawDiff['modified'] ?? null);
+        $deleted = $this->normalizeChangeList($rawDiff['deleted'] ?? $rawDiff['removed'] ?? null);
         $totalChanges = count($created) + count($updated) + count($deleted);
 
         return [
