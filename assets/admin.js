@@ -414,9 +414,58 @@
         });
     }
 
+    function syncBulkFormState(formId) {
+        if (!formId) {
+            return;
+        }
+
+        var checkboxes = document.querySelectorAll('input[data-bulk-item="' + formId + '"]');
+        var checkedCount = 0;
+        for (var i = 0; i < checkboxes.length; i += 1) {
+            if (checkboxes[i] instanceof HTMLInputElement && checkboxes[i].checked) {
+                checkedCount += 1;
+            }
+        }
+
+        var master = document.querySelector('input[data-bulk-select-all="' + formId + '"]');
+        if (master instanceof HTMLInputElement) {
+            master.checked = checkboxes.length > 0 && checkedCount === checkboxes.length;
+            master.indeterminate = checkedCount > 0 && checkedCount < checkboxes.length;
+        }
+
+        var countBadge = document.querySelector('[data-bulk-count="' + formId + '"]');
+        if (countBadge) {
+            countBadge.textContent = String(checkedCount) + ' selected';
+            countBadge.classList.toggle('badge-primary', checkedCount > 0);
+            countBadge.classList.toggle('badge-neutral', checkedCount === 0);
+        }
+
+        var actionSelect = document.querySelector('select[data-bulk-action="' + formId + '"]');
+        var hasAction = actionSelect instanceof HTMLSelectElement && actionSelect.value !== '';
+        var submitBtn = document.querySelector('button[data-bulk-submit="' + formId + '"]');
+        if (submitBtn instanceof HTMLButtonElement) {
+            submitBtn.disabled = checkedCount === 0 || !hasAction;
+        }
+    }
+
     function initBulkSelection() {
+        var bulkForms = document.querySelectorAll('form[data-bulk-form]');
+        for (var f = 0; f < bulkForms.length; f += 1) {
+            if (bulkForms[f].id) {
+                syncBulkFormState(bulkForms[f].id);
+            }
+        }
+
         document.addEventListener('change', function (event) {
             var target = event.target;
+            if (target instanceof HTMLSelectElement) {
+                var actionFormId = target.getAttribute('data-bulk-action');
+                if (actionFormId) {
+                    syncBulkFormState(actionFormId);
+                }
+                return;
+            }
+
             if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') {
                 return;
             }
@@ -424,31 +473,18 @@
             var selectAllFormId = target.getAttribute('data-bulk-select-all');
             if (selectAllFormId) {
                 var items = document.querySelectorAll('input[data-bulk-item="' + selectAllFormId + '"]');
-                for (var i = 0; i < items.length; i++) {
+                for (var i = 0; i < items.length; i += 1) {
                     if (items[i] instanceof HTMLInputElement) {
                         items[i].checked = target.checked;
                     }
                 }
+                syncBulkFormState(selectAllFormId);
                 return;
             }
 
             var itemFormId = target.getAttribute('data-bulk-item');
             if (itemFormId) {
-                var master = document.querySelector('input[data-bulk-select-all="' + itemFormId + '"]');
-                if (!(master instanceof HTMLInputElement)) {
-                    return;
-                }
-
-                var checkboxes = document.querySelectorAll('input[data-bulk-item="' + itemFormId + '"]');
-                var checkedCount = 0;
-                for (var j = 0; j < checkboxes.length; j++) {
-                    if (checkboxes[j] instanceof HTMLInputElement && checkboxes[j].checked) {
-                        checkedCount++;
-                    }
-                }
-
-                master.checked = checkboxes.length > 0 && checkedCount === checkboxes.length;
-                master.indeterminate = checkedCount > 0 && checkedCount < checkboxes.length;
+                syncBulkFormState(itemFormId);
             }
         });
 
@@ -1267,9 +1303,76 @@
         });
     }
 
+    function initRowActionMenus() {
+        document.addEventListener('click', function (event) {
+            var openMenus = document.querySelectorAll('details[data-row-actions-menu][open]');
+            for (var i = 0; i < openMenus.length; i += 1) {
+                if (!openMenus[i].contains(event.target)) {
+                    openMenus[i].open = false;
+                }
+            }
+        });
+
+        document.addEventListener('toggle', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLDetailsElement) || !target.hasAttribute('data-row-actions-menu') || !target.open) {
+                return;
+            }
+
+            var openMenus = document.querySelectorAll('details[data-row-actions-menu][open]');
+            for (var i = 0; i < openMenus.length; i += 1) {
+                if (openMenus[i] !== target) {
+                    openMenus[i].open = false;
+                }
+            }
+        }, true);
+
+        document.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape' || document.querySelector('dialog[open]')) {
+                return;
+            }
+
+            var openMenus = document.querySelectorAll('details[data-row-actions-menu][open]');
+            for (var i = 0; i < openMenus.length; i += 1) {
+                openMenus[i].open = false;
+                var summary = openMenus[i].querySelector('summary');
+                if (summary && typeof summary.focus === 'function') {
+                    summary.focus();
+                }
+            }
+        });
+    }
+
+    function initAutoSubmitForms() {
+        var fallbacks = document.querySelectorAll('[data-auto-submit-fallback]');
+        for (var i = 0; i < fallbacks.length; i += 1) {
+            fallbacks[i].hidden = true;
+        }
+
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLSelectElement) || !target.hasAttribute('data-auto-submit')) {
+                return;
+            }
+
+            var form = target.form || target.closest('form');
+            if (!(form instanceof HTMLFormElement)) {
+                return;
+            }
+
+            if (typeof form.requestSubmit === 'function') {
+                form.requestSubmit();
+            } else {
+                form.submit();
+            }
+        });
+    }
+
     function bootAdminUi() {
         initSidebarShell();
         initAccountMenus();
+        initRowActionMenus();
+        initAutoSubmitForms();
         initCopyButtons();
         initRepeaters();
         initConfirmPrompts();

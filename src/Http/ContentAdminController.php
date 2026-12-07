@@ -10,6 +10,7 @@ use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Admin\View\AdminPresenter;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
@@ -32,6 +33,11 @@ final readonly class ContentAdminController
     public const int DEFAULT_LIST_LIMIT = 20;
     public const int MAX_LIST_LIMIT = 500;
     public const int MAX_BULK_IDS = 100;
+    public const string DEFAULT_SORT = 'updated';
+    public const string DEFAULT_SORT_DIR = 'desc';
+
+    /** @var list<int> */
+    public const array PER_PAGE_OPTIONS = [20, 50, 100];
 
     /** @var array<string, string> */
     private const array STATUS_NOTICES = [
@@ -110,6 +116,7 @@ final readonly class ContentAdminController
                     'title' => $title,
                     'description' => $description,
                     'field_count' => count($properties),
+                    'item_count' => $this->countBundleItems($entityType, $bundleId, $context),
                 ];
             }
 
@@ -333,6 +340,7 @@ final readonly class ContentAdminController
         $rawState = is_string($returnQuery['state'] ?? null) ? trim($returnQuery['state']) : '';
         $stateFilter = $rawState !== '' ? WorkflowState::tryFrom($rawState) : null;
         $limit = self::parsePositiveInt($returnQuery['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
+        $sortSpec = self::parseSortParams($returnQuery);
 
         /** @var array<string, string|int> $statusParams */
         $statusParams = $parsedAction['type'] === 'transition'
@@ -355,6 +363,8 @@ final readonly class ContentAdminController
                 state: $stateFilter?->value,
                 limit: $limit,
                 extraParams: $statusParams,
+                sort: $sortSpec['key'],
+                dir: $sortSpec['dir'],
             ),
         );
     }
@@ -854,6 +864,37 @@ final readonly class ContentAdminController
         }
 
         if ($returnTo === 'list') {
+            $returnQuery = self::extractBulkReturnQuery($form);
+            if ($returnQuery !== []) {
+                $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
+                $filterState = $this->listFilterResolver->resolve(
+                    bundleSchema: $bundleSchema,
+                    descriptors: $descriptors,
+                    query: $returnQuery,
+                    context: $context,
+                    referenceOptionResolver: $resolver,
+                    resolveReferenceOptions: false,
+                );
+                $rawReturnState = is_string($returnQuery['state'] ?? null) ? trim($returnQuery['state']) : '';
+                $returnStateFilter = $rawReturnState !== '' ? WorkflowState::tryFrom($rawReturnState) : null;
+                $returnLimit = self::parsePositiveInt($returnQuery['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
+                $returnOffset = self::parseNonNegativeInt($returnQuery['offset'] ?? null, 0);
+                $returnSort = self::parseSortParams($returnQuery);
+                $basePath = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
+
+                return $this->responder->redirect(
+                    $filterState->buildListUrl(
+                        basePath: $basePath,
+                        state: $returnStateFilter?->value,
+                        limit: $returnLimit,
+                        offset: $returnOffset > 0 ? $returnOffset : null,
+                        extraParams: ['status' => 'transitioned'],
+                        sort: $returnSort['key'],
+                        dir: $returnSort['dir'],
+                    ),
+                );
+            }
+
             return $this->responder->redirect(
                 sprintf('/admin/content/%s/%s?status=transitioned', $entityType, $bundle),
             );
@@ -1113,7 +1154,7 @@ final readonly class ContentAdminController
         $bundleDefaultState = $this->resolveBundleDefaultState($entityType, $bundle, $bundleSchema);
         $workflowStateLabels = [];
         foreach (WorkflowState::values() as $wfState) {
-            $workflowStateLabels[$wfState] = self::workflowStateLabel($wfState);
+            $workflowStateLabels[$wfState] = AdminPresenter::workflowStateLabel($wfState);
         }
 
         $transitionActions = [];
@@ -1122,11 +1163,11 @@ final readonly class ContentAdminController
         $entityStateLabel = null;
 
         if ($mode === 'edit' && $entity !== null) {
-            $entityStateLabel = self::workflowStateLabel($entity['state']);
+            $entityStateLabel = AdminPresenter::workflowStateLabel($entity['state']);
             foreach ($entity['allowed_transitions'] as $targetState) {
                 $transitionActions[] = [
                     'state' => $targetState,
-                    'label' => self::workflowTransitionVerb($targetState),
+                    'label' => AdminPresenter::workflowTransitionVerb($targetState),
                     'is_primary' => $targetState === WorkflowState::Published->value,
                     'requires_confirm' => $entity['state'] === WorkflowState::Published->value && $targetState !== WorkflowState::Published->value,
                 ];
@@ -1146,7 +1187,7 @@ final readonly class ContentAdminController
                 'bundle' => $bundle,
                 'bundle_title' => $bundleTitle,
                 'bundle_default_state' => $bundleDefaultState->value,
-                'bundle_default_state_label' => self::workflowStateLabel($bundleDefaultState->value),
+                'bundle_default_state_label' => AdminPresenter::workflowStateLabel($bundleDefaultState->value),
                 'action_url' => $actionUrl,
                 'fields' => $fieldViews,
                 'entity' => $entity,
@@ -1511,6 +1552,9 @@ final readonly class ContentAdminController
 
         $limit = self::parsePositiveInt($query['limit'] ?? null, self::DEFAULT_LIST_LIMIT, 1, self::MAX_LIST_LIMIT);
         $offset = self::parseNonNegativeInt($query['offset'] ?? null, 0);
+        $sortSpec = self::parseSortParams($query);
+        $sortKey = $sortSpec['key'];
+        $sortDir = $sortSpec['dir'];
 
         $descriptors = $this->mapBundleFields($bundleSchema, $entityType, $bundle);
         $resolver = $this->referenceOptionResolver ?? new EntityReferenceOptionResolver($this->operationBus);
@@ -1519,9 +1563,7 @@ final readonly class ContentAdminController
         $listInput = [
             'entity_type' => $entityType,
             'bundle' => $bundle,
-            'sort' => [
-                ['field' => 'updated_at', 'direction' => 'desc'],
-            ],
+            'sort' => self::buildEntitySortClauses($sortKey, $sortDir, $filterState->searchFieldName),
             'limit' => $limit,
             'offset' => $offset,
         ];
@@ -1579,18 +1621,45 @@ final readonly class ContentAdminController
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
         $basePath = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
 
+        $stateCounts = $this->resolveStateTabCounts(
+            entityType: $entityType,
+            bundle: $bundle,
+            entityListFilters: $filterState->entityListFilters,
+            activeStateFilter: $stateFilter,
+            activeTotal: $total,
+            context: $context,
+        );
+
         $stateTabs = [
             [
-                'label' => 'All',
+                'label' => sprintf('All (%d)', $stateCounts['all']),
+                'count' => $stateCounts['all'],
                 'active' => $stateFilter === null,
-                'url' => $filterState->buildListUrl($basePath, null, $limit),
+                'url' => $filterState->buildListUrl($basePath, null, $limit, null, [], $sortKey, $sortDir),
             ],
         ];
         foreach (WorkflowState::values() as $wfState) {
+            $count = $stateCounts[$wfState] ?? 0;
             $stateTabs[] = [
-                'label' => $wfState,
+                'label' => sprintf('%s (%d)', AdminPresenter::workflowStateLabel($wfState), $count),
+                'count' => $count,
                 'active' => $stateFilter?->value === $wfState,
-                'url' => $filterState->buildListUrl($basePath, $wfState, $limit),
+                'url' => $filterState->buildListUrl($basePath, $wfState, $limit, null, [], $sortKey, $sortDir),
+            ];
+        }
+
+        $sortColumns = [];
+        foreach (['title', 'state', 'updated'] as $columnKey) {
+            $isActive = $sortKey === $columnKey;
+            $nextDir = $isActive
+                ? ($sortDir === 'asc' ? 'desc' : 'asc')
+                : ($columnKey === self::DEFAULT_SORT ? 'desc' : 'asc');
+
+            $sortColumns[$columnKey] = [
+                'active' => $isActive,
+                'direction' => $isActive ? $sortDir : null,
+                'aria_sort' => $isActive ? ($sortDir === 'asc' ? 'ascending' : 'descending') : 'none',
+                'url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, null, [], $columnKey, $nextDir),
             ];
         }
 
@@ -1598,6 +1667,8 @@ final readonly class ContentAdminController
         $prevOffset = max(0, $offset - $limit);
         $hasNext = ($offset + count($items)) < $total;
         $nextOffset = $offset + $limit;
+        $totalPages = max(1, (int) ceil($total / $limit));
+        $currentPage = min($totalPages, (int) floor($offset / $limit) + 1);
 
         return $this->responder->renderPage(
             request: $request,
@@ -1611,6 +1682,10 @@ final readonly class ContentAdminController
                 'total' => $total,
                 'limit' => $limit,
                 'offset' => $offset,
+                'sort' => $sortKey,
+                'sort_dir' => $sortDir,
+                'sort_columns' => $sortColumns,
+                'per_page_options' => self::PER_PAGE_OPTIONS,
                 'state_filter' => $stateFilter?->value,
                 'state_tabs' => $stateTabs,
                 'workflow_states' => WorkflowState::values(),
@@ -1633,12 +1708,14 @@ final readonly class ContentAdminController
                 'pagination' => [
                     'has_prev' => $hasPrev,
                     'prev_offset' => $prevOffset,
-                    'prev_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $prevOffset),
+                    'prev_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $prevOffset, [], $sortKey, $sortDir),
                     'has_next' => $hasNext,
                     'next_offset' => $nextOffset,
-                    'next_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $nextOffset),
+                    'next_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $nextOffset, [], $sortKey, $sortDir),
                     'showing_from' => $items === [] ? 0 : $offset + 1,
                     'showing_to' => $offset + count($items),
+                    'current_page' => $currentPage,
+                    'total_pages' => $totalPages,
                 ],
             ],
             status: $status,
@@ -1754,6 +1831,14 @@ final readonly class ContentAdminController
             $query['offset'] = $form['return_offset'];
         }
 
+        if (is_string($form['return_sort'] ?? null) && trim($form['return_sort']) !== '') {
+            $query['sort'] = trim($form['return_sort']);
+        }
+
+        if (is_string($form['return_dir'] ?? null) && trim($form['return_dir']) !== '') {
+            $query['dir'] = trim($form['return_dir']);
+        }
+
         return $query;
     }
 
@@ -1768,7 +1853,7 @@ final readonly class ContentAdminController
                 : null;
         }
 
-        $stateLabel = $action['state']->value;
+        $stateLabel = AdminPresenter::workflowStateLabel($action['state']->value);
         if ($succeededCount > 0 && $skippedCount > 0) {
             return sprintf(
                 'Transitioned %d item(s) to %s (%d already in %s, skipped).',
@@ -1816,6 +1901,160 @@ final readonly class ContentAdminController
         }
 
         return $default;
+    }
+
+    private function countBundleItems(string $entityType, string $bundle, ExecutionContext $context): ?int
+    {
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.list',
+                input: [
+                    'entity_type' => $entityType,
+                    'bundle' => $bundle,
+                    'limit' => 1,
+                    'offset' => 0,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException|EntityNotFoundException|ValidationException|EntityException) {
+            return null;
+        }
+
+        return is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+    }
+
+    /**
+     * Resolves workflow state tab counts strictly via OperationBus while respecting
+     * active keyword and field filters.
+     *
+     * @param array<string, mixed> $entityListFilters
+     *
+     * @return array<string, int>
+     */
+    private function resolveStateTabCounts(
+        string $entityType,
+        string $bundle,
+        array $entityListFilters,
+        ?WorkflowState $activeStateFilter,
+        int $activeTotal,
+        ExecutionContext $context,
+    ): array {
+        $counts = [];
+        foreach (WorkflowState::values() as $wfState) {
+            $counts[$wfState] = 0;
+        }
+
+        if ($activeStateFilter === null) {
+            $counts['all'] = $activeTotal;
+            if ($activeTotal === 0) {
+                return $counts;
+            }
+
+            foreach (WorkflowState::values() as $wfState) {
+                $counts[$wfState] = $this->countBundleItemsInState($entityType, $bundle, $wfState, $entityListFilters, $context);
+            }
+
+            return $counts;
+        }
+
+        $counts[$activeStateFilter->value] = $activeTotal;
+        $sum = $activeTotal;
+
+        foreach (WorkflowState::values() as $wfState) {
+            if ($wfState === $activeStateFilter->value) {
+                continue;
+            }
+
+            $stateTotal = $this->countBundleItemsInState($entityType, $bundle, $wfState, $entityListFilters, $context);
+            $counts[$wfState] = $stateTotal;
+            $sum += $stateTotal;
+        }
+
+        $counts['all'] = $sum;
+
+        return $counts;
+    }
+
+    /**
+     * @param array<string, mixed> $entityListFilters
+     */
+    private function countBundleItemsInState(
+        string $entityType,
+        string $bundle,
+        string $state,
+        array $entityListFilters,
+        ExecutionContext $context,
+    ): int {
+        $input = [
+            'entity_type' => $entityType,
+            'bundle' => $bundle,
+            'state' => $state,
+            'limit' => 1,
+            'offset' => 0,
+        ];
+        if ($entityListFilters !== []) {
+            $input['filters'] = $entityListFilters;
+        }
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.list',
+                input: $input,
+                context: $context,
+            ));
+        } catch (AuthorizationException|EntityNotFoundException|ValidationException|EntityException) {
+            return 0;
+        }
+
+        return is_int($result->data['total'] ?? null) ? $result->data['total'] : 0;
+    }
+
+    /**
+     * @param array<array-key, mixed> $query
+     *
+     * @return array{key: 'title'|'state'|'updated', dir: 'asc'|'desc'}
+     */
+    private static function parseSortParams(array $query): array
+    {
+        $rawSort = is_string($query['sort'] ?? null) ? strtolower(trim($query['sort'])) : '';
+        $sortKey = match ($rawSort) {
+            'title', 'state', 'updated' => $rawSort,
+            default => self::DEFAULT_SORT,
+        };
+
+        $rawDir = is_string($query['dir'] ?? null) ? strtolower(trim($query['dir'])) : '';
+        $sortDir = match ($rawDir) {
+            'asc', 'desc' => $rawDir,
+            default => $sortKey === self::DEFAULT_SORT ? self::DEFAULT_SORT_DIR : 'asc',
+        };
+
+        return [
+            'key' => $sortKey,
+            'dir' => $sortDir,
+        ];
+    }
+
+    /**
+     * @param 'title'|'state'|'updated' $sortKey
+     * @param 'asc'|'desc' $sortDir
+     *
+     * @return list<array{field: string, direction: 'asc'|'desc'}>
+     */
+    private static function buildEntitySortClauses(string $sortKey, string $sortDir, ?string $primaryLabelField): array
+    {
+        return match ($sortKey) {
+            'title' => [
+                ['field' => $primaryLabelField ?? 'id', 'direction' => $sortDir],
+                ['field' => 'updated_at', 'direction' => 'desc'],
+            ],
+            'state' => [
+                ['field' => 'state', 'direction' => $sortDir],
+                ['field' => 'updated_at', 'direction' => 'desc'],
+            ],
+            'updated' => [
+                ['field' => 'updated_at', 'direction' => $sortDir],
+            ],
+        };
     }
 
     /**
@@ -1907,7 +2146,7 @@ final readonly class ContentAdminController
                 'source_bundle' => $sourceBundle,
                 'source_label' => $sourceDisplayLabel,
                 'source_state' => $sourceState,
-                'source_state_label' => self::workflowStateLabel($sourceState),
+                'source_state_label' => AdminPresenter::workflowStateLabel($sourceState),
                 'field_name' => $fieldName,
                 'edit_url' => sprintf(
                     '/admin/content/%s/%s/%s/edit',
@@ -1970,28 +2209,6 @@ final readonly class ContentAdminController
         }
 
         return $map;
-    }
-
-    private static function workflowStateLabel(string $state): string
-    {
-        return match (strtolower(trim($state))) {
-            WorkflowState::Draft->value => 'Draft',
-            WorkflowState::InReview->value => 'In Review',
-            WorkflowState::Published->value => 'Published',
-            WorkflowState::Archived->value => 'Archived',
-            default => $state,
-        };
-    }
-
-    private static function workflowTransitionVerb(string $targetState): string
-    {
-        return match (strtolower(trim($targetState))) {
-            WorkflowState::Published->value => 'Publish',
-            WorkflowState::InReview->value => 'Submit for Review',
-            WorkflowState::Draft->value => 'Move to Draft',
-            WorkflowState::Archived->value => 'Archive',
-            default => 'Move to ' . self::workflowStateLabel($targetState),
-        };
     }
 
     /**

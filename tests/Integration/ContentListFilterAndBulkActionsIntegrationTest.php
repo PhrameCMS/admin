@@ -145,7 +145,8 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, new AuthenticatedActor('user_admin', ActorType::Human, roleIds: ['role_admin']));
         $spyResp = $spyController->list($spyReq);
         self::assertSame(200, $spyResp->getStatusCode());
-        self::assertCount(1, $spyListOp->recordedInputs);
+        // 1 primary page query + 3 lightweight count queries for the other workflow states
+        self::assertCount(4, $spyListOp->recordedInputs);
         self::assertSame('published', $spyListOp->recordedInputs[0]['state'] ?? null);
         self::assertSame(['title' => ['contains' => 'Retriever']], $spyListOp->recordedInputs[0]['filters'] ?? null);
 
@@ -260,7 +261,10 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         $catHtml = (string) $catResp->getBody();
 
         self::assertStringContainsString('Article (2)', $catHtml);
-        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Breeds (%s)</option>', $dogBreedsId, $dogBreedsId), $catHtml);
+        self::assertStringContainsString(sprintf('<option value="%s" selected>Dog Breeds</option>', $dogBreedsId), $catHtml);
+        self::assertStringNotContainsString(sprintf('Dog Breeds (%s)', $dogBreedsId), $catHtml);
+        self::assertStringContainsString('<option value="large">Large</option>', $catHtml);
+        self::assertStringContainsString('<option value="small">Small</option>', $catHtml);
         self::assertStringNotContainsString('Large Care Routine', $catHtml);
         self::assertStringContainsString(
             sprintf('filter%%5Bcategory%%5D=%s&amp;limit=1&amp;offset=1', rawurlencode($dogBreedsId)),
@@ -361,7 +365,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         $afterResp = $this->get($location, $cookie);
         self::assertSame(200, $afterResp->getStatusCode());
         self::assertSecurityHeadersPresent($afterResp);
-        self::assertStringContainsString('Transitioned 3 item(s) to published.', (string) $afterResp->getBody());
+        self::assertStringContainsString('Transitioned 3 item(s) to Published.', (string) $afterResp->getBody());
 
         // Verify all 3 articles are now published
         foreach ([$draft1, $draft2, $draft3] as $id) {
@@ -399,7 +403,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         $skipListResp = $this->get($skipResp->getHeaderLine('Location'), $cookie);
         self::assertSame(200, $skipListResp->getStatusCode());
         self::assertStringContainsString(
-            'Transitioned 1 item(s) to published (1 already in published, skipped).',
+            'Transitioned 1 item(s) to Published (1 already in Published, skipped).',
             (string) $skipListResp->getBody(),
         );
 
@@ -411,7 +415,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         ]);
         self::assertSame(302, $allSkippedResp->getStatusCode());
         $allSkippedHtml = (string) $this->get($allSkippedResp->getHeaderLine('Location'), $cookie)->getBody();
-        self::assertStringContainsString('All 1 selected item(s) were already in published (0 changed).', $allSkippedHtml);
+        self::assertStringContainsString('All 1 selected item(s) were already in Published (0 changed).', $allSkippedHtml);
     }
 
     public function testBulkDeleteAndInvalidWorkflowTransitionsHandlePartialAndReferenceFailuresGracefully(): void
@@ -461,7 +465,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         ]);
         self::assertSame(200, $partialTransResp->getStatusCode());
         $partialTransHtml = (string) $partialTransResp->getBody();
-        self::assertStringContainsString('Transitioned 1 item(s) to published.', $partialTransHtml);
+        self::assertStringContainsString('Transitioned 1 item(s) to Published.', $partialTransHtml);
         self::assertStringContainsString('Bulk action reported 1 error(s):', $partialTransHtml);
         self::assertStringContainsString('Archived Article', $partialTransHtml);
         self::assertSame('published', $this->fetchEntityState($article1));
@@ -693,7 +697,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         $partialResp = $partialController->bulk($partialReq);
         self::assertSame(200, $partialResp->getStatusCode());
         $partialHtml = (string) $partialResp->getBody();
-        self::assertStringContainsString('Transitioned 1 item(s) to published.', $partialHtml);
+        self::assertStringContainsString('Transitioned 1 item(s) to Published.', $partialHtml);
         self::assertStringContainsString('Denied transition for protected entity.', $partialHtml);
     }
 
@@ -851,6 +855,111 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
         self::assertSame('category', $listInputs[0]['bundle'] ?? null);
         self::assertSame('content', $listInputs[1]['entity_type'] ?? null);
         self::assertSame('article', $listInputs[1]['bundle'] ?? null);
+    }
+
+    public function testStateTabCountsColumnSortingPaginationPerPageSelectorAndUpgradedBulkBar(): void
+    {
+        [$dogBreedsId] = $this->seedCategoryAndArticleBundles();
+
+        $draftAlpha = $this->createArticle('Alpha Draft Guide', 'draft', 'small', $dogBreedsId, false);
+        $this->createArticle('Charlie Review Guide', 'in_review', 'medium', $dogBreedsId, false);
+        $this->createArticle('Bravo Published Guide', 'published', 'large', $dogBreedsId, true);
+        $this->createArticle('Delta Published Guide', 'published', 'large', $dogBreedsId, true);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. State filter tabs show accurate counts with humanized labels and upgraded bulk action bar
+        $allResp = $this->get('/admin/content/content/article', $cookie);
+        self::assertSame(200, $allResp->getStatusCode());
+        $allHtml = (string) $allResp->getBody();
+
+        self::assertStringContainsString('>All (4)</a>', $allHtml);
+        self::assertStringContainsString('>Draft (1)</a>', $allHtml);
+        self::assertStringContainsString('>In Review (1)</a>', $allHtml);
+        self::assertStringContainsString('>Published (2)</a>', $allHtml);
+        self::assertStringContainsString('>Archived (0)</a>', $allHtml);
+        self::assertStringContainsString('Page 1 of 1', $allHtml);
+        self::assertStringContainsString('name="limit"', $allHtml);
+        self::assertStringContainsString('<option value="20" selected>20</option>', $allHtml);
+        self::assertStringContainsString('<option value="50">50</option>', $allHtml);
+        self::assertStringContainsString('<option value="100">100</option>', $allHtml);
+
+        // Bulk bar live counter badge + humanized Move to options
+        self::assertStringContainsString('data-bulk-count="content-bulk-form"', $allHtml);
+        self::assertStringContainsString('>0 selected</span>', $allHtml);
+        self::assertStringContainsString('data-bulk-submit="content-bulk-form"', $allHtml);
+        self::assertStringContainsString('<option value="transition:in_review">Move to: In Review</option>', $allHtml);
+        self::assertStringContainsString('<option value="transition:published">Move to: Published</option>', $allHtml);
+
+        // 2. State tab counts respect active field filters (?filter[breed_size]=large -> 2 Published, 0 Draft)
+        $filteredResp = $this->get('/admin/content/content/article?filter[breed_size]=large', $cookie);
+        self::assertSame(200, $filteredResp->getStatusCode());
+        $filteredHtml = (string) $filteredResp->getBody();
+        self::assertStringContainsString('>All (2)</a>', $filteredHtml);
+        self::assertStringContainsString('>Draft (0)</a>', $filteredHtml);
+        self::assertStringContainsString('>In Review (0)</a>', $filteredHtml);
+        self::assertStringContainsString('>Published (2)</a>', $filteredHtml);
+
+        // 3. Column sorting by Title ASC and DESC + preservation across pagination, tabs, and per-page selector
+        $ascResp = $this->get('/admin/content/content/article?sort=title&dir=asc&limit=2&offset=0', $cookie);
+        self::assertSame(200, $ascResp->getStatusCode());
+        $ascHtml = (string) $ascResp->getBody();
+        self::assertStringContainsString('aria-sort="ascending"', $ascHtml);
+        self::assertStringContainsString('Page 1 of 2', $ascHtml);
+        $alphaPos = strpos($ascHtml, 'Alpha Draft Guide');
+        $bravoPos = strpos($ascHtml, 'Bravo Published Guide');
+        self::assertNotFalse($alphaPos);
+        self::assertNotFalse($bravoPos);
+        self::assertLessThan($bravoPos, $alphaPos);
+        self::assertStringNotContainsString('Delta Published Guide', $ascHtml);
+        // Next link and state tabs preserve sort=title&dir=asc&limit=2
+        self::assertStringContainsString('sort=title&amp;dir=asc&amp;limit=2&amp;offset=2', $ascHtml);
+        self::assertStringContainsString('state=draft&amp;sort=title&amp;dir=asc&amp;limit=2', $ascHtml);
+        self::assertStringContainsString('<input type="hidden" name="return_sort" value="title">', $ascHtml);
+        self::assertStringContainsString('<input type="hidden" name="return_dir" value="asc">', $ascHtml);
+
+        $descResp = $this->get('/admin/content/content/article?sort=title&dir=desc&limit=2&offset=0', $cookie);
+        self::assertSame(200, $descResp->getStatusCode());
+        $descHtml = (string) $descResp->getBody();
+        self::assertStringContainsString('aria-sort="descending"', $descHtml);
+        $deltaPos = strpos($descHtml, 'Delta Published Guide');
+        $charliePos = strpos($descHtml, 'Charlie Review Guide');
+        self::assertNotFalse($deltaPos);
+        self::assertNotFalse($charliePos);
+        self::assertLessThan($charliePos, $deltaPos);
+
+        // 4. Column sorting by State ASC orders draft -> in_review -> published
+        $stateSortResp = $this->get('/admin/content/content/article?sort=state&dir=asc', $cookie);
+        self::assertSame(200, $stateSortResp->getStatusCode());
+        $stateSortHtml = (string) $stateSortResp->getBody();
+        $draftPos = strpos($stateSortHtml, 'Alpha Draft Guide');
+        $reviewPos = strpos($stateSortHtml, 'Charlie Review Guide');
+        $pubPos = strpos($stateSortHtml, 'Bravo Published Guide');
+        self::assertNotFalse($draftPos);
+        self::assertNotFalse($reviewPos);
+        self::assertNotFalse($pubPos);
+        self::assertLessThan($reviewPos, $draftPos);
+        self::assertLessThan($pubPos, $reviewPos);
+
+        // 5. Bulk action redirect preserves sort, dir, limit, and humanizes In Review notice
+        $bulkResp = $this->post('/admin/content/content/article/bulk', $cookie, [
+            '_csrf' => $csrf,
+            'action' => 'transition:in_review',
+            'ids' => [$draftAlpha],
+            'return_sort' => 'title',
+            'return_dir' => 'asc',
+            'return_limit' => '50',
+        ]);
+        self::assertSame(302, $bulkResp->getStatusCode());
+        $bulkLocation = $bulkResp->getHeaderLine('Location');
+        self::assertStringContainsString('sort=title', $bulkLocation);
+        self::assertStringContainsString('dir=asc', $bulkLocation);
+        self::assertStringContainsString('limit=50', $bulkLocation);
+
+        $afterBulkHtml = (string) $this->get($bulkLocation, $cookie)->getBody();
+        self::assertStringContainsString('Transitioned 1 item(s) to In Review.', $afterBulkHtml);
+        self::assertStringContainsString('>Draft (0)</a>', $afterBulkHtml);
+        self::assertStringContainsString('>In Review (2)</a>', $afterBulkHtml);
     }
 
     /**

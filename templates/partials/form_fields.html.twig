@@ -63,7 +63,7 @@
                                 >
                                     <option value="">— Select —</option>
                                     {% for option in field.enum_options %}
-                                        <option value="{{ option }}"{% if item_value == option %} selected{% endif %}>{{ option }}</option>
+                                        <option value="{{ option }}"{% if item_value == option %} selected{% endif %}>{{ option|admin_enum_label }}</option>
                                     {% endfor %}
                                 </select>
                             {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
@@ -175,7 +175,7 @@
                             <select class="form-select" name="fields[{{ field.name }}][]" aria-label="{{ field.label }} item">
                                 <option value="">— Select —</option>
                                 {% for option in field.enum_options %}
-                                    <option value="{{ option }}">{{ option }}</option>
+                                    <option value="{{ option }}">{{ option|admin_enum_label }}</option>
                                 {% endfor %}
                             </select>
                         {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
@@ -316,7 +316,7 @@
                 >
                     <option value="">— Select —</option>
                     {% for option in field.enum_options %}
-                        <option value="{{ option }}"{% if field.value == option %} selected{% endif %}>{{ option }}</option>
+                        <option value="{{ option }}"{% if field.value == option %} selected{% endif %}>{{ option|admin_enum_label }}</option>
                     {% endfor %}
                 </select>
             {% elseif field.field_type == 'entity_reference' and field.reference_mode == 'select' %}
