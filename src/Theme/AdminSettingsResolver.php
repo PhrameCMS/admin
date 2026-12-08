@@ -14,18 +14,31 @@ final readonly class AdminSettingsResolver
 {
     private string $defaultTheme;
     private string $defaultBrandName;
+    private string $defaultColorScheme;
+    private string $defaultAccent;
 
     public function __construct(
         private AdminThemeRegistry $themeRegistry,
         private ?ConfigStorageInterface $configStorage = null,
         string $defaultTheme = DefaultAdminTheme::ID,
         string $defaultBrandName = AdminResponder::DEFAULT_BRAND_NAME,
+        string $defaultColorScheme = AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
+        string $defaultAccent = AdminSettingsSchemaProvider::DEFAULT_ACCENT,
     ) {
         $trimmedTheme = trim($defaultTheme);
         $this->defaultTheme = $trimmedTheme !== '' ? $trimmedTheme : DefaultAdminTheme::ID;
 
         $trimmedBrand = trim($defaultBrandName);
         $this->defaultBrandName = $trimmedBrand !== '' ? $trimmedBrand : AdminResponder::DEFAULT_BRAND_NAME;
+
+        $this->defaultColorScheme = AdminSettingsSchemaProvider::normalizeColorScheme(
+            $defaultColorScheme,
+            AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
+        );
+        $this->defaultAccent = AdminSettingsSchemaProvider::normalizeAccent(
+            $defaultAccent,
+            AdminSettingsSchemaProvider::DEFAULT_ACCENT,
+        );
     }
 
     public function settings(): AdminSettings
@@ -52,9 +65,21 @@ final readonly class AdminSettingsResolver
             ? trim($stored['brand_name'])
             : $this->defaultBrandName;
 
+        $colorScheme = AdminSettingsSchemaProvider::normalizeColorScheme(
+            $stored['color_scheme'] ?? null,
+            $this->defaultColorScheme,
+        );
+
+        $accent = AdminSettingsSchemaProvider::normalizeAccent(
+            $stored['accent'] ?? null,
+            $this->defaultAccent,
+        );
+
         return new AdminSettings(
             theme: $theme,
             brandName: $brandName,
+            colorScheme: $colorScheme,
+            accent: $accent,
         );
     }
 
@@ -73,11 +98,23 @@ final readonly class AdminSettingsResolver
         return $this->settings()->brandName;
     }
 
+    public function colorScheme(): string
+    {
+        return $this->settings()->colorScheme;
+    }
+
+    public function accent(): string
+    {
+        return $this->settings()->accent;
+    }
+
     private function fallbackSettings(): AdminSettings
     {
         return new AdminSettings(
             theme: $this->defaultTheme,
             brandName: $this->defaultBrandName,
+            colorScheme: $this->defaultColorScheme,
+            accent: $this->defaultAccent,
         );
     }
 }
