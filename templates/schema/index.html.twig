@@ -66,6 +66,24 @@
                                 {% if et.translatable %}
                                     <span class="badge badge-actor-human">Translatable</span>
                                 {% endif %}
+                                <a
+                                    class="btn btn-secondary btn-sm"
+                                    href="/admin/schema?edit_entity_type={{ et.id|url_encode }}#form-entity-type"
+                                >Edit</a>
+                                {% if capabilities.delete_entity_type %}
+                                    <form class="inline-form" method="post" action="/admin/schema/entity-types/delete">
+                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                        <input type="hidden" name="id" value="{{ et.id }}">
+                                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
+                                        <button
+                                            type="submit"
+                                            class="btn btn-danger-outline btn-sm"
+                                            data-confirm="Delete entity type {{ et.label }} ({{ et.id }})? This only succeeds when zero bundles, field storages, and incoming references remain."
+                                            data-confirm-title="Delete Entity Type"
+                                            data-confirm-label="Delete Entity Type"
+                                        >Delete</button>
+                                    </form>
+                                {% endif %}
                             </div>
                         </div>
 
@@ -74,6 +92,30 @@
                         {% else %}
                             <div class="schema-bundle-list">
                                 {% for bundle in et.bundles %}
+                                    {% set bundle_key = et.id ~ '.' ~ bundle.id %}
+                                    {% set reorder_form_id = 'reorder-' ~ et.id ~ '-' ~ bundle.id %}
+                                    {% set is_active_add_field = active_add_field_bundle == bundle_key %}
+                                    {% set af = is_active_add_field ? add_field_form : {
+                                        mode: 'create',
+                                        name: '',
+                                        existing_field_name: '',
+                                        type: 'string',
+                                        cardinality: '1',
+                                        label: '',
+                                        description: '',
+                                        weight: (bundle.fields|length) * 10,
+                                        required: false,
+                                        api_visible: true,
+                                        settings_json: '',
+                                        constraints_json: '',
+                                        guided_text_format: '',
+                                        guided_target_entity_type: '',
+                                        guided_target_bundles: '',
+                                        guided_max_length: '',
+                                        guided_allowed_values: '',
+                                        guided_min: '',
+                                        guided_max: '',
+                                    } %}
                                     <div class="schema-bundle-card">
                                         <div class="card-header">
                                             <div>
@@ -92,16 +134,347 @@
                                                 <span class="badge badge-{{ bundle.default_state }}">Default: {{ bundle.default_state }}</span>
                                                 <a
                                                     class="btn btn-secondary btn-sm"
+                                                    href="/admin/schema?edit_bundle={{ bundle_key|url_encode }}#form-bundle"
+                                                >Edit</a>
+                                                <a
+                                                    class="btn btn-secondary btn-sm"
                                                     href="/admin/content/{{ et.id|url_encode }}/{{ bundle.id|url_encode }}"
                                                 >View Content</a>
+                                                {% if capabilities.delete_bundle %}
+                                                    <form class="inline-form" method="post" action="/admin/schema/bundles/delete">
+                                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                        <input type="hidden" name="entity_type" value="{{ et.id }}">
+                                                        <input type="hidden" name="id" value="{{ bundle.id }}">
+                                                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
+                                                        <button
+                                                            type="submit"
+                                                            class="btn btn-danger-outline btn-sm"
+                                                            data-confirm="Delete bundle {{ bundle.label }} ({{ et.id }}.{{ bundle.id }})? Only empty bundles with zero entities, zero attached fields, and zero incoming references can be deleted."
+                                                            data-confirm-title="Delete Bundle"
+                                                            data-confirm-label="Delete Bundle"
+                                                        >Delete</button>
+                                                    </form>
+                                                {% endif %}
                                             </div>
                                         </div>
+
+                                        <details
+                                            class="schema-add-field-panel"
+                                            id="add-field-{{ et.id }}-{{ bundle.id }}"
+                                            {% if is_active_add_field %}open{% endif %}
+                                        >
+                                            <summary class="btn btn-primary btn-sm">+ Add Field</summary>
+                                            <div class="schema-add-field-body">
+                                                <form
+                                                    class="form-stack"
+                                                    method="post"
+                                                    action="/admin/schema/bundles/add-field"
+                                                    data-add-field-form
+                                                    data-guided-field-form
+                                                >
+                                                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                    <input type="hidden" name="entity_type" value="{{ et.id }}">
+                                                    <input type="hidden" name="bundle" value="{{ bundle.id }}">
+
+                                                    <fieldset class="schema-mode-fieldset">
+                                                        <legend class="form-label">Field Source</legend>
+                                                        <div class="inline-actions">
+                                                            <label class="form-checkbox">
+                                                                <input
+                                                                    type="radio"
+                                                                    name="mode"
+                                                                    value="create"
+                                                                    data-add-field-mode
+                                                                    {% if af.mode != 'reuse' %}checked{% endif %}
+                                                                >
+                                                                <span>Create new field storage &amp; attach</span>
+                                                            </label>
+                                                            <label class="form-checkbox">
+                                                                <input
+                                                                    type="radio"
+                                                                    name="mode"
+                                                                    value="reuse"
+                                                                    data-add-field-mode
+                                                                    {% if af.mode == 'reuse' %}checked{% endif %}
+                                                                >
+                                                                <span>Reuse existing field storage ({{ bundle.reusable_storages|length }} available)</span>
+                                                            </label>
+                                                        </div>
+                                                    </fieldset>
+
+                                                    <div class="schema-add-field-grid" data-add-field-create-only>
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-name-{{ et.id }}-{{ bundle.id }}">Field Machine Name<span class="form-required">*</span></label>
+                                                            <input
+                                                                class="form-input"
+                                                                id="af-name-{{ et.id }}-{{ bundle.id }}"
+                                                                type="text"
+                                                                name="name"
+                                                                value="{{ af.name }}"
+                                                                placeholder="e.g. subtitle"
+                                                            >
+                                                        </div>
+
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-type-{{ et.id }}-{{ bundle.id }}">Field Type<span class="form-required">*</span></label>
+                                                            <select
+                                                                class="form-select"
+                                                                id="af-type-{{ et.id }}-{{ bundle.id }}"
+                                                                name="type"
+                                                                data-guided-field-type
+                                                            >
+                                                                {% for option in field_types %}
+                                                                    <option
+                                                                        value="{{ option.type }}"
+                                                                        {% if af.type == option.type %}selected{% endif %}
+                                                                    >{{ option.label }} ({{ option.type }})</option>
+                                                                {% endfor %}
+                                                            </select>
+                                                        </div>
+
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-card-{{ et.id }}-{{ bundle.id }}">Cardinality</label>
+                                                            <input
+                                                                class="form-input"
+                                                                id="af-card-{{ et.id }}-{{ bundle.id }}"
+                                                                type="number"
+                                                                name="cardinality"
+                                                                value="{{ af.cardinality }}"
+                                                                min="-1"
+                                                                step="1"
+                                                            >
+                                                            <span class="form-help">1 = single, &gt;1 = fixed max, -1 = unlimited.</span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="form-field" data-add-field-reuse-only>
+                                                        <label class="form-label" for="af-reuse-{{ et.id }}-{{ bundle.id }}">Existing Field Storage</label>
+                                                        {% if bundle.reusable_storages is empty %}
+                                                            <p class="muted-text">All existing field storages on <code>{{ et.id }}</code> are already attached to this bundle.</p>
+                                                        {% else %}
+                                                            <select
+                                                                class="form-select"
+                                                                id="af-reuse-{{ et.id }}-{{ bundle.id }}"
+                                                                name="existing_field_name"
+                                                                data-guided-reuse-select
+                                                            >
+                                                                <option value="" data-field-type="">Select an existing field storage…</option>
+                                                                {% for reusable in bundle.reusable_storages %}
+                                                                    <option
+                                                                        value="{{ reusable.name }}"
+                                                                        data-field-type="{{ reusable.type }}"
+                                                                        {% if af.existing_field_name == reusable.name %}selected{% endif %}
+                                                                    >{{ reusable.name }} ({{ reusable.type }}, {{ reusable.cardinality_label }})</option>
+                                                                {% endfor %}
+                                                            </select>
+                                                        {% endif %}
+                                                    </div>
+
+                                                    <div class="schema-add-field-grid">
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-label-{{ et.id }}-{{ bundle.id }}">Display Label<span class="form-required">*</span></label>
+                                                            <input
+                                                                class="form-input"
+                                                                id="af-label-{{ et.id }}-{{ bundle.id }}"
+                                                                type="text"
+                                                                name="label"
+                                                                value="{{ af.label }}"
+                                                                placeholder="e.g. Subtitle"
+                                                                required
+                                                            >
+                                                        </div>
+
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-desc-{{ et.id }}-{{ bundle.id }}">Help Text</label>
+                                                            <input
+                                                                class="form-input"
+                                                                id="af-desc-{{ et.id }}-{{ bundle.id }}"
+                                                                type="text"
+                                                                name="description"
+                                                                value="{{ af.description }}"
+                                                                placeholder="Optional editor guidance"
+                                                            >
+                                                        </div>
+
+                                                        <div class="form-field">
+                                                            <label class="form-label" for="af-weight-{{ et.id }}-{{ bundle.id }}">Weight</label>
+                                                            <input
+                                                                class="form-input"
+                                                                id="af-weight-{{ et.id }}-{{ bundle.id }}"
+                                                                type="number"
+                                                                name="weight"
+                                                                value="{{ af.weight }}"
+                                                                step="1"
+                                                            >
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="inline-actions">
+                                                        <input type="hidden" name="required" value="0">
+                                                        <label class="form-checkbox">
+                                                            <input
+                                                                type="checkbox"
+                                                                name="required"
+                                                                value="1"
+                                                                {% if af.required %}checked{% endif %}
+                                                            >
+                                                            <span>Required field</span>
+                                                        </label>
+
+                                                        <input type="hidden" name="api_visible" value="0">
+                                                        <label class="form-checkbox">
+                                                            <input
+                                                                type="checkbox"
+                                                                name="api_visible"
+                                                                value="1"
+                                                                {% if af.api_visible %}checked{% endif %}
+                                                            >
+                                                            <span>Visible in HTTP API &amp; MCP schemas</span>
+                                                        </label>
+                                                    </div>
+
+                                                    <div class="schema-guided-box" data-guided-container>
+                                                        <p class="form-label">Guided Settings &amp; Constraints</p>
+
+                                                        <div class="form-field" data-guided-for="text">
+                                                            <label class="form-label" for="af-text-fmt-{{ et.id }}-{{ bundle.id }}">Text Format</label>
+                                                            <select class="form-select" id="af-text-fmt-{{ et.id }}-{{ bundle.id }}" name="guided_text_format">
+                                                                <option value="">Default</option>
+                                                                <option value="plain" {% if af.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
+                                                                <option value="markdown" {% if af.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                                                <option value="html" {% if af.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
+                                                            </select>
+                                                        </div>
+
+                                                        <div class="schema-add-field-grid" data-guided-for="entity_reference">
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-ref-et-{{ et.id }}-{{ bundle.id }}">Target Entity Type</label>
+                                                                <select class="form-select" id="af-ref-et-{{ et.id }}-{{ bundle.id }}" name="guided_target_entity_type">
+                                                                    <option value="">Select target entity type…</option>
+                                                                    {% for target_et in entity_types %}
+                                                                        <option
+                                                                            value="{{ target_et.id }}"
+                                                                            {% if af.guided_target_entity_type == target_et.id %}selected{% endif %}
+                                                                        >{{ target_et.label }} ({{ target_et.id }})</option>
+                                                                    {% endfor %}
+                                                                </select>
+                                                            </div>
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-ref-bundles-{{ et.id }}-{{ bundle.id }}">Target Bundles (optional, comma-separated)</label>
+                                                                <input
+                                                                    class="form-input"
+                                                                    id="af-ref-bundles-{{ et.id }}-{{ bundle.id }}"
+                                                                    type="text"
+                                                                    name="guided_target_bundles"
+                                                                    value="{{ af.guided_target_bundles }}"
+                                                                    list="schema-bundles-list"
+                                                                    placeholder="e.g. category, tag"
+                                                                >
+                                                            </div>
+                                                        </div>
+
+                                                        <div class="schema-add-field-grid" data-guided-for="string">
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-max-len-{{ et.id }}-{{ bundle.id }}">Max Length</label>
+                                                                <input
+                                                                    class="form-input"
+                                                                    id="af-max-len-{{ et.id }}-{{ bundle.id }}"
+                                                                    type="number"
+                                                                    name="guided_max_length"
+                                                                    value="{{ af.guided_max_length }}"
+                                                                    min="0"
+                                                                    step="1"
+                                                                    placeholder="255"
+                                                                >
+                                                            </div>
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-enum-{{ et.id }}-{{ bundle.id }}">Allowed Values (one per line)</label>
+                                                                <textarea
+                                                                    class="form-textarea"
+                                                                    id="af-enum-{{ et.id }}-{{ bundle.id }}"
+                                                                    name="guided_allowed_values"
+                                                                    rows="2"
+                                                                    placeholder="draft&#10;featured&#10;archived"
+                                                                >{{ af.guided_allowed_values }}</textarea>
+                                                            </div>
+                                                        </div>
+
+                                                        <div class="schema-add-field-grid" data-guided-for="integer float">
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-min-{{ et.id }}-{{ bundle.id }}">Minimum Value</label>
+                                                                <input
+                                                                    class="form-input"
+                                                                    id="af-min-{{ et.id }}-{{ bundle.id }}"
+                                                                    type="text"
+                                                                    name="guided_min"
+                                                                    value="{{ af.guided_min }}"
+                                                                    placeholder="e.g. 0"
+                                                                >
+                                                            </div>
+                                                            <div class="form-field">
+                                                                <label class="form-label" for="af-max-{{ et.id }}-{{ bundle.id }}">Maximum Value</label>
+                                                                <input
+                                                                    class="form-input"
+                                                                    id="af-max-{{ et.id }}-{{ bundle.id }}"
+                                                                    type="text"
+                                                                    name="guided_max"
+                                                                    value="{{ af.guided_max }}"
+                                                                    placeholder="e.g. 100"
+                                                                >
+                                                            </div>
+                                                        </div>
+
+                                                        <details class="schema-details">
+                                                            <summary>Advanced JSON (optional override)</summary>
+                                                            <div class="schema-add-field-grid">
+                                                                <div class="form-field" data-add-field-create-only>
+                                                                    <label class="form-label" for="af-settings-json-{{ et.id }}-{{ bundle.id }}">Settings JSON</label>
+                                                                    <textarea
+                                                                        class="form-textarea form-textarea-mono"
+                                                                        id="af-settings-json-{{ et.id }}-{{ bundle.id }}"
+                                                                        name="settings_json"
+                                                                        rows="2"
+                                                                        placeholder='{"format": "markdown"}'
+                                                                    >{{ af.settings_json }}</textarea>
+                                                                </div>
+                                                                <div class="form-field">
+                                                                    <label class="form-label" for="af-constraints-json-{{ et.id }}-{{ bundle.id }}">Constraints JSON</label>
+                                                                    <textarea
+                                                                        class="form-textarea form-textarea-mono"
+                                                                        id="af-constraints-json-{{ et.id }}-{{ bundle.id }}"
+                                                                        name="constraints_json"
+                                                                        rows="2"
+                                                                        placeholder='{"minLength": 1}'
+                                                                    >{{ af.constraints_json }}</textarea>
+                                                                </div>
+                                                            </div>
+                                                        </details>
+                                                    </div>
+
+                                                    <div class="form-actions">
+                                                        <button type="submit" class="btn btn-primary btn-sm">Add Field to {{ bundle.label }}</button>
+                                                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview (Dry Run)</button>
+                                                    </div>
+                                                </form>
+                                            </div>
+                                        </details>
 
                                         {% if bundle.fields is empty %}
                                             <p class="muted-text">No fields attached to this bundle yet.</p>
                                         {% else %}
+                                            <form
+                                                id="{{ reorder_form_id }}"
+                                                method="post"
+                                                action="/admin/schema/field-order"
+                                                data-schema-reorder-form
+                                            >
+                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                <input type="hidden" name="entity_type" value="{{ et.id }}">
+                                                <input type="hidden" name="bundle" value="{{ bundle.id }}">
+                                            </form>
+
                                             <div class="table-wrap">
-                                                <table class="admin-table">
+                                                <table class="admin-table" data-reorder-table="{{ reorder_form_id }}">
                                                     <thead>
                                                         <tr>
                                                             <th>Field</th>
@@ -111,15 +484,42 @@
                                                             <th>Cardinality</th>
                                                             <th>Required</th>
                                                             <th>API Visible</th>
+                                                            <th>Actions</th>
                                                         </tr>
                                                     </thead>
-                                                    <tbody>
+                                                    <tbody data-reorder-tbody>
                                                         {% for field in bundle.fields %}
-                                                            <tr>
+                                                            <tr data-reorder-row>
                                                                 <td><code>{{ field.name }}</code></td>
                                                                 <td>{{ field.label }}</td>
                                                                 <td><code>{{ field.type }}</code></td>
-                                                                <td><code>{{ field.weight }}</code></td>
+                                                                <td class="schema-reorder-cell">
+                                                                    <span class="reorder-handle" data-reorder-handle aria-hidden="true" title="Drag to reorder" hidden>&#8942;&#8942;</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        class="btn btn-secondary btn-xs"
+                                                                        data-reorder-up
+                                                                        aria-label="Move {{ field.label }} up"
+                                                                        hidden
+                                                                    >&uarr;</button>
+                                                                    <button
+                                                                        type="button"
+                                                                        class="btn btn-secondary btn-xs"
+                                                                        data-reorder-down
+                                                                        aria-label="Move {{ field.label }} down"
+                                                                        hidden
+                                                                    >&darr;</button>
+                                                                    <input
+                                                                        class="form-input form-input-weight"
+                                                                        type="number"
+                                                                        form="{{ reorder_form_id }}"
+                                                                        name="weights[{{ field.name }}]"
+                                                                        value="{{ field.weight }}"
+                                                                        step="1"
+                                                                        aria-label="Weight for {{ field.label }}"
+                                                                        data-reorder-weight
+                                                                    >
+                                                                </td>
                                                                 <td>{{ field.cardinality }}</td>
                                                                 <td>
                                                                     <span class="badge {{ field.required ? 'badge-in_review' : 'badge-draft' }}">
@@ -131,10 +531,39 @@
                                                                         {{ field.api_visible ? 'Visible' : 'Hidden' }}
                                                                     </span>
                                                                 </td>
+                                                                <td>
+                                                                    <div class="inline-actions">
+                                                                        <a
+                                                                            class="btn btn-secondary btn-sm"
+                                                                            href="/admin/schema?edit_field_instance={{ (et.id ~ '.' ~ bundle.id ~ '.' ~ field.name)|url_encode }}#form-field-instance"
+                                                                        >Edit</a>
+                                                                        {% if capabilities.detach_field_instance %}
+                                                                            <form class="inline-form" method="post" action="/admin/schema/field-instances/detach">
+                                                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                                                <input type="hidden" name="entity_type" value="{{ et.id }}">
+                                                                                <input type="hidden" name="bundle" value="{{ bundle.id }}">
+                                                                                <input type="hidden" name="field_name" value="{{ field.name }}">
+                                                                                <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Detach</button>
+                                                                                <button
+                                                                                    type="submit"
+                                                                                    class="btn btn-danger-outline btn-sm"
+                                                                                    data-confirm="Detach field {{ field.label }} ({{ field.name }}) from {{ et.id }}.{{ bundle.id }}? Immutable historical revisions will be preserved."
+                                                                                    data-confirm-title="Detach Field Instance"
+                                                                                    data-confirm-label="Detach Field"
+                                                                                >Detach</button>
+                                                                            </form>
+                                                                        {% endif %}
+                                                                    </div>
+                                                                </td>
                                                             </tr>
                                                         {% endfor %}
                                                     </tbody>
                                                 </table>
+                                            </div>
+
+                                            <div class="form-actions schema-reorder-actions">
+                                                <button type="submit" form="{{ reorder_form_id }}" class="btn btn-secondary btn-sm">Save Field Order</button>
+                                                <button type="submit" form="{{ reorder_form_id }}" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Order (Dry Run)</button>
                                             </div>
                                         {% endif %}
 
@@ -176,6 +605,7 @@
                             <th>Field Name</th>
                             <th>Field Type</th>
                             <th>Cardinality</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -185,6 +615,29 @@
                                 <td><code>{{ storage.name }}</code></td>
                                 <td><code>{{ storage.type }}</code></td>
                                 <td>{{ storage.cardinality_label }}</td>
+                                <td>
+                                    <div class="inline-actions">
+                                        <a
+                                            class="btn btn-secondary btn-sm"
+                                            href="/admin/schema?edit_field_storage={{ (storage.entity_type ~ '.' ~ storage.name)|url_encode }}#form-field-storage"
+                                        >Edit</a>
+                                        {% if capabilities.delete_field_storage %}
+                                            <form class="inline-form" method="post" action="/admin/schema/field-storages/delete">
+                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                <input type="hidden" name="entity_type" value="{{ storage.entity_type }}">
+                                                <input type="hidden" name="name" value="{{ storage.name }}">
+                                                <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
+                                                <button
+                                                    type="submit"
+                                                    class="btn btn-danger-outline btn-sm"
+                                                    data-confirm="Delete field storage {{ storage.entity_type }}.{{ storage.name }}? All bundle field instances must be detached first."
+                                                    data-confirm-title="Delete Field Storage"
+                                                    data-confirm-label="Delete Storage"
+                                                >Delete</button>
+                                            </form>
+                                        {% endif %}
+                                    </div>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -211,385 +664,662 @@
         {% endfor %}
     </datalist>
 
-    <div class="builder-grid">
-        <section class="card" aria-labelledby="form-entity-type-heading">
-            <div class="card-header">
-                <h2 id="form-entity-type-heading" class="card-title">1. Create Entity Type</h2>
+    <details class="card schema-advanced-forms" id="advanced-schema-forms" {% if advanced_forms_open %}open{% endif %}>
+        <summary class="schema-advanced-summary">
+            <span class="card-title">Advanced / Manual Schema Forms</span>
+            {% if editing is not null %}
+                <span class="badge badge-primary">Editing {{ editing.label }}</span>
+            {% else %}
+                <span class="muted-text">Create or edit entity types, bundles, field storages, and field instances directly</span>
+            {% endif %}
+        </summary>
+
+        {% if editing is not null %}
+            <div class="alert alert-info schema-edit-banner" role="status">
+                <span>Editing <strong>{{ editing.label }}</strong>. Preview changes with Dry Run or save live below.</span>
+                <a class="btn btn-secondary btn-sm" href="/admin/schema">Cancel Edit</a>
             </div>
-            <form class="form-stack" method="post" action="/admin/schema/entity-types">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% endif %}
 
-                <div class="form-field">
-                    <label class="form-label" for="et_id">Machine Name<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="et_id"
-                        type="text"
-                        name="id"
-                        value="{{ forms.entity_type.id }}"
-                        placeholder="e.g. content"
-                        required
-                    >
-                    <span class="form-help">Lowercase letters, digits, and underscores (starts with a letter).</span>
+        <div class="builder-grid">
+            <section class="card" id="form-entity-type" aria-labelledby="form-entity-type-heading">
+                <div class="card-header">
+                    <h2 id="form-entity-type-heading" class="card-title">1. {{ editing is not null and editing.type == 'entity_type' ? 'Edit' : 'Create' }} Entity Type</h2>
                 </div>
+                <form class="form-stack" method="post" action="/admin/schema/entity-types">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
 
-                <div class="form-field">
-                    <label class="form-label" for="et_label">Label<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="et_label"
-                        type="text"
-                        name="label"
-                        value="{{ forms.entity_type.label }}"
-                        placeholder="e.g. Content"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="et_description">Description</label>
-                    <input
-                        class="form-input"
-                        id="et_description"
-                        type="text"
-                        name="description"
-                        value="{{ forms.entity_type.description }}"
-                        placeholder="Optional description"
-                    >
-                </div>
-
-                <div class="form-field">
-                    <input type="hidden" name="revisionable" value="0">
-                    <label class="form-checkbox">
+                    <div class="form-field">
+                        <label class="form-label" for="et_id">Machine Name<span class="form-required">*</span></label>
                         <input
-                            type="checkbox"
-                            name="revisionable"
-                            value="1"
-                            {% if forms.entity_type.revisionable %}checked{% endif %}
+                            class="form-input"
+                            id="et_id"
+                            type="text"
+                            name="id"
+                            value="{{ forms.entity_type.id }}"
+                            placeholder="e.g. content"
+                            required
                         >
-                        <span>Revisionable (keep immutable revision history)</span>
-                    </label>
-                </div>
+                        <span class="form-help">Lowercase letters, digits, and underscores (starts with a letter).</span>
+                    </div>
 
-                <div class="form-field">
-                    <input type="hidden" name="translatable" value="0">
-                    <label class="form-checkbox">
+                    <div class="form-field">
+                        <label class="form-label" for="et_label">Label<span class="form-required">*</span></label>
                         <input
-                            type="checkbox"
-                            name="translatable"
-                            value="1"
-                            {% if forms.entity_type.translatable %}checked{% endif %}
+                            class="form-input"
+                            id="et_label"
+                            type="text"
+                            name="label"
+                            value="{{ forms.entity_type.label }}"
+                            placeholder="e.g. Content"
+                            required
                         >
-                        <span>Translatable</span>
-                    </label>
-                </div>
+                    </div>
 
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Save Entity Type</button>
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
-                </div>
-            </form>
-        </section>
-
-        <section class="card" aria-labelledby="form-bundle-heading">
-            <div class="card-header">
-                <h2 id="form-bundle-heading" class="card-title">2. Create Bundle</h2>
-            </div>
-            <form class="form-stack" method="post" action="/admin/schema/bundles">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_entity_type">Entity Type<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="bundle_entity_type"
-                        type="text"
-                        name="entity_type"
-                        list="schema-entity-types-list"
-                        value="{{ forms.bundle.entity_type }}"
-                        placeholder="e.g. content"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_id">Bundle Machine Name<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="bundle_id"
-                        type="text"
-                        name="id"
-                        value="{{ forms.bundle.id }}"
-                        placeholder="e.g. article"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_label">Label<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="bundle_label"
-                        type="text"
-                        name="label"
-                        value="{{ forms.bundle.label }}"
-                        placeholder="e.g. Article"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_description">Description</label>
-                    <input
-                        class="form-input"
-                        id="bundle_description"
-                        type="text"
-                        name="description"
-                        value="{{ forms.bundle.description }}"
-                        placeholder="Optional description"
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_default_state">Default Workflow State</label>
-                    <select class="form-select" id="bundle_default_state" name="default_state">
-                        {% for wf_state in workflow_states %}
-                            <option
-                                value="{{ wf_state }}"
-                                {% if forms.bundle.default_state == wf_state %}selected{% endif %}
-                            >{{ wf_state }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="bundle_label_template">Display Label Template (optional)</label>
-                    <input
-                        class="form-input"
-                        id="bundle_label_template"
-                        type="text"
-                        name="label_template"
-                        maxlength="255"
-                        value="{{ forms.bundle.label_template }}"
-                        placeholder="e.g. {title} or {first_name} {last_name}"
-                    >
-                    <span class="form-help">Optional composite template using <code>{field_name}</code> placeholders (defaults to title, name, label, or slug).</span>
-                </div>
-
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Save Bundle</button>
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
-                </div>
-            </form>
-        </section>
-
-        <section class="card" aria-labelledby="form-field-storage-heading">
-            <div class="card-header">
-                <h2 id="form-field-storage-heading" class="card-title">3. Create Field Storage</h2>
-            </div>
-            <form class="form-stack" method="post" action="/admin/schema/field-storages">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-
-                <div class="form-field">
-                    <label class="form-label" for="fs_entity_type">Entity Type<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fs_entity_type"
-                        type="text"
-                        name="entity_type"
-                        list="schema-entity-types-list"
-                        value="{{ forms.field_storage.entity_type }}"
-                        placeholder="e.g. content"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fs_name">Field Name<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fs_name"
-                        type="text"
-                        name="name"
-                        value="{{ forms.field_storage.name }}"
-                        placeholder="e.g. title"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fs_type">Field Type<span class="form-required">*</span></label>
-                    <select class="form-select" id="fs_type" name="type" required>
-                        {% for option in field_types %}
-                            <option
-                                value="{{ option.type }}"
-                                {% if forms.field_storage.type == option.type %}selected{% endif %}
-                            >{{ option.label }} ({{ option.type }})</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fs_cardinality">Cardinality</label>
-                    <input
-                        class="form-input"
-                        id="fs_cardinality"
-                        type="number"
-                        name="cardinality"
-                        value="{{ forms.field_storage.cardinality }}"
-                        min="-1"
-                        step="1"
-                    >
-                    <span class="form-help">1 = single value, &gt;1 = fixed max items, -1 = unlimited.</span>
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fs_settings_json">Settings JSON (optional)</label>
-                    <textarea
-                        class="form-textarea form-textarea-mono"
-                        id="fs_settings_json"
-                        name="settings_json"
-                        rows="2"
-                        placeholder='{"maxLength": 255}'
-                    >{{ forms.field_storage.settings_json }}</textarea>
-                </div>
-
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Save Field Storage</button>
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
-                </div>
-            </form>
-        </section>
-
-        <section class="card" aria-labelledby="form-field-instance-heading">
-            <div class="card-header">
-                <h2 id="form-field-instance-heading" class="card-title">4. Attach Field Instance</h2>
-            </div>
-            <form class="form-stack" method="post" action="/admin/schema/field-instances">
-                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_entity_type">Entity Type<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fi_entity_type"
-                        type="text"
-                        name="entity_type"
-                        list="schema-entity-types-list"
-                        value="{{ forms.field_instance.entity_type }}"
-                        placeholder="e.g. content"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_bundle">Bundle<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fi_bundle"
-                        type="text"
-                        name="bundle"
-                        list="schema-bundles-list"
-                        value="{{ forms.field_instance.bundle }}"
-                        placeholder="e.g. article"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_field_name">Field Name<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fi_field_name"
-                        type="text"
-                        name="field_name"
-                        list="schema-field-storages-list"
-                        value="{{ forms.field_instance.field_name }}"
-                        placeholder="e.g. title"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_label">Display Label<span class="form-required">*</span></label>
-                    <input
-                        class="form-input"
-                        id="fi_label"
-                        type="text"
-                        name="label"
-                        value="{{ forms.field_instance.label }}"
-                        placeholder="e.g. Title"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_description">Description</label>
-                    <input
-                        class="form-input"
-                        id="fi_description"
-                        type="text"
-                        name="description"
-                        value="{{ forms.field_instance.description }}"
-                        placeholder="Optional help text"
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="fi_weight">Weight</label>
-                    <input
-                        class="form-input"
-                        id="fi_weight"
-                        type="number"
-                        name="weight"
-                        value="{{ forms.field_instance.weight }}"
-                        step="1"
-                    >
-                    <span class="form-help">Display order in content forms and schemas (lower values appear first; default: 0).</span>
-                </div>
-
-                <div class="form-field">
-                    <input type="hidden" name="required" value="0">
-                    <label class="form-checkbox">
+                    <div class="form-field">
+                        <label class="form-label" for="et_description">Description</label>
                         <input
-                            type="checkbox"
-                            name="required"
-                            value="1"
-                            {% if forms.field_instance.required %}checked{% endif %}
+                            class="form-input"
+                            id="et_description"
+                            type="text"
+                            name="description"
+                            value="{{ forms.entity_type.description }}"
+                            placeholder="Optional description"
                         >
-                        <span>Required field</span>
-                    </label>
-                </div>
+                    </div>
 
-                <div class="form-field">
-                    <input type="hidden" name="api_visible" value="0">
-                    <label class="form-checkbox">
+                    <div class="form-field">
+                        <input type="hidden" name="revisionable" value="0">
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="revisionable"
+                                value="1"
+                                {% if forms.entity_type.revisionable %}checked{% endif %}
+                            >
+                            <span>Revisionable (keep immutable revision history)</span>
+                        </label>
+                    </div>
+
+                    <div class="form-field">
+                        <input type="hidden" name="translatable" value="0">
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="translatable"
+                                value="1"
+                                {% if forms.entity_type.translatable %}checked{% endif %}
+                            >
+                            <span>Translatable</span>
+                        </label>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Entity Type</button>
+                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="card" id="form-bundle" aria-labelledby="form-bundle-heading">
+                <div class="card-header">
+                    <h2 id="form-bundle-heading" class="card-title">2. {{ editing is not null and editing.type == 'bundle' ? 'Edit' : 'Create' }} Bundle</h2>
+                </div>
+                <form class="form-stack" method="post" action="/admin/schema/bundles">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_entity_type">Entity Type<span class="form-required">*</span></label>
+                        {% if entity_types is not empty %}
+                            <select class="form-select" id="bundle_entity_type" name="entity_type" required>
+                                <option value="">Select entity type…</option>
+                                {% set bundle_et_matched = false %}
+                                {% for et_opt in entity_types %}
+                                    {% if forms.bundle.entity_type == et_opt.id %}
+                                        {% set bundle_et_matched = true %}
+                                    {% endif %}
+                                    <option
+                                        value="{{ et_opt.id }}"
+                                        {% if forms.bundle.entity_type == et_opt.id %}selected{% endif %}
+                                    >{{ et_opt.label }} ({{ et_opt.id }})</option>
+                                {% endfor %}
+                                {% if forms.bundle.entity_type != '' and not bundle_et_matched %}
+                                    <option value="{{ forms.bundle.entity_type }}" selected>{{ forms.bundle.entity_type }}</option>
+                                {% endif %}
+                            </select>
+                        {% else %}
+                            <input
+                                class="form-input"
+                                id="bundle_entity_type"
+                                type="text"
+                                name="entity_type"
+                                list="schema-entity-types-list"
+                                value="{{ forms.bundle.entity_type }}"
+                                placeholder="e.g. content"
+                                required
+                            >
+                        {% endif %}
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_id">Bundle Machine Name<span class="form-required">*</span></label>
                         <input
-                            type="checkbox"
-                            name="api_visible"
-                            value="1"
-                            {% if forms.field_instance.api_visible %}checked{% endif %}
+                            class="form-input"
+                            id="bundle_id"
+                            type="text"
+                            name="id"
+                            value="{{ forms.bundle.id }}"
+                            placeholder="e.g. article"
+                            required
                         >
-                        <span>Visible in HTTP API &amp; MCP schemas</span>
-                    </label>
-                </div>
+                    </div>
 
-                <div class="form-field">
-                    <label class="form-label" for="fi_constraints_json">Constraints JSON (optional)</label>
-                    <textarea
-                        class="form-textarea form-textarea-mono"
-                        id="fi_constraints_json"
-                        name="constraints_json"
-                        rows="2"
-                        placeholder='{"minLength": 1}'
-                    >{{ forms.field_instance.constraints_json }}</textarea>
-                </div>
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_label">Label<span class="form-required">*</span></label>
+                        <input
+                            class="form-input"
+                            id="bundle_label"
+                            type="text"
+                            name="label"
+                            value="{{ forms.bundle.label }}"
+                            placeholder="e.g. Article"
+                            required
+                        >
+                    </div>
 
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Attach Field Instance</button>
-                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_description">Description</label>
+                        <input
+                            class="form-input"
+                            id="bundle_description"
+                            type="text"
+                            name="description"
+                            value="{{ forms.bundle.description }}"
+                            placeholder="Optional description"
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_default_state">Default Workflow State</label>
+                        <select class="form-select" id="bundle_default_state" name="default_state">
+                            {% for wf_state in workflow_states %}
+                                <option
+                                    value="{{ wf_state }}"
+                                    {% if forms.bundle.default_state == wf_state %}selected{% endif %}
+                                >{{ wf_state }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="bundle_label_template">Display Label Template (optional)</label>
+                        <input
+                            class="form-input"
+                            id="bundle_label_template"
+                            type="text"
+                            name="label_template"
+                            maxlength="255"
+                            value="{{ forms.bundle.label_template }}"
+                            placeholder="e.g. {title} or {first_name} {last_name}"
+                        >
+                        <span class="form-help">Optional composite template using <code>{field_name}</code> placeholders (defaults to title, name, label, or slug).</span>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Bundle</button>
+                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="card" id="form-field-storage" aria-labelledby="form-field-storage-heading">
+                <div class="card-header">
+                    <h2 id="form-field-storage-heading" class="card-title">3. {{ editing is not null and editing.type == 'field_storage' ? 'Edit' : 'Create' }} Field Storage</h2>
                 </div>
-            </form>
-        </section>
-    </div>
+                <form class="form-stack" method="post" action="/admin/schema/field-storages" data-guided-field-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                    <div class="form-field">
+                        <label class="form-label" for="fs_entity_type">Entity Type<span class="form-required">*</span></label>
+                        {% if entity_types is not empty %}
+                            <select class="form-select" id="fs_entity_type" name="entity_type" required>
+                                <option value="">Select entity type…</option>
+                                {% set fs_et_matched = false %}
+                                {% for et_opt in entity_types %}
+                                    {% if forms.field_storage.entity_type == et_opt.id %}
+                                        {% set fs_et_matched = true %}
+                                    {% endif %}
+                                    <option
+                                        value="{{ et_opt.id }}"
+                                        {% if forms.field_storage.entity_type == et_opt.id %}selected{% endif %}
+                                    >{{ et_opt.label }} ({{ et_opt.id }})</option>
+                                {% endfor %}
+                                {% if forms.field_storage.entity_type != '' and not fs_et_matched %}
+                                    <option value="{{ forms.field_storage.entity_type }}" selected>{{ forms.field_storage.entity_type }}</option>
+                                {% endif %}
+                            </select>
+                        {% else %}
+                            <input
+                                class="form-input"
+                                id="fs_entity_type"
+                                type="text"
+                                name="entity_type"
+                                list="schema-entity-types-list"
+                                value="{{ forms.field_storage.entity_type }}"
+                                placeholder="e.g. content"
+                                required
+                            >
+                        {% endif %}
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fs_name">Field Name<span class="form-required">*</span></label>
+                        <input
+                            class="form-input"
+                            id="fs_name"
+                            type="text"
+                            name="name"
+                            value="{{ forms.field_storage.name }}"
+                            placeholder="e.g. title"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fs_type">Field Type<span class="form-required">*</span></label>
+                        <select class="form-select" id="fs_type" name="type" data-guided-field-type required>
+                            {% for option in field_types %}
+                                <option
+                                    value="{{ option.type }}"
+                                    {% if forms.field_storage.type == option.type %}selected{% endif %}
+                                >{{ option.label }} ({{ option.type }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fs_cardinality">Cardinality</label>
+                        <input
+                            class="form-input"
+                            id="fs_cardinality"
+                            type="number"
+                            name="cardinality"
+                            value="{{ forms.field_storage.cardinality }}"
+                            min="-1"
+                            step="1"
+                        >
+                        <span class="form-help">1 = single value, &gt;1 = fixed max items, -1 = unlimited.</span>
+                    </div>
+
+                    <div class="schema-guided-box" data-guided-container>
+                        <p class="form-label">Guided Field Settings</p>
+
+                        <div class="form-field" data-guided-for="text">
+                            <label class="form-label" for="fs_guided_text_format">Text Format</label>
+                            <select class="form-select" id="fs_guided_text_format" name="guided_text_format">
+                                <option value="">Default</option>
+                                <option value="plain" {% if forms.field_storage.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
+                                <option value="markdown" {% if forms.field_storage.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                <option value="html" {% if forms.field_storage.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
+                            </select>
+                        </div>
+
+                        <div class="form-field" data-guided-for="entity_reference">
+                            <label class="form-label" for="fs_guided_target_entity_type">Target Entity Type</label>
+                            <select class="form-select" id="fs_guided_target_entity_type" name="guided_target_entity_type">
+                                <option value="">Select target entity type…</option>
+                                {% for target_et in entity_types %}
+                                    <option
+                                        value="{{ target_et.id }}"
+                                        {% if forms.field_storage.guided_target_entity_type == target_et.id %}selected{% endif %}
+                                    >{{ target_et.label }} ({{ target_et.id }})</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="form-field" data-guided-for="entity_reference">
+                            <label class="form-label" for="fs_guided_target_bundles">Target Bundles (optional, comma-separated)</label>
+                            <input
+                                class="form-input"
+                                id="fs_guided_target_bundles"
+                                type="text"
+                                name="guided_target_bundles"
+                                list="schema-bundles-list"
+                                value="{{ forms.field_storage.guided_target_bundles }}"
+                                placeholder="e.g. category, tag"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="string">
+                            <label class="form-label" for="fs_guided_max_length">Max Length</label>
+                            <input
+                                class="form-input"
+                                id="fs_guided_max_length"
+                                type="number"
+                                name="guided_max_length"
+                                value="{{ forms.field_storage.guided_max_length }}"
+                                min="0"
+                                step="1"
+                                placeholder="255"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="string">
+                            <label class="form-label" for="fs_guided_allowed_values">Allowed Values (one per line)</label>
+                            <textarea
+                                class="form-textarea"
+                                id="fs_guided_allowed_values"
+                                name="guided_allowed_values"
+                                rows="2"
+                                placeholder="news&#10;opinion&#10;guide"
+                            >{{ forms.field_storage.guided_allowed_values }}</textarea>
+                        </div>
+
+                        <div class="form-field" data-guided-for="integer float">
+                            <label class="form-label" for="fs_guided_min">Minimum Value</label>
+                            <input
+                                class="form-input"
+                                id="fs_guided_min"
+                                type="text"
+                                name="guided_min"
+                                value="{{ forms.field_storage.guided_min }}"
+                                placeholder="e.g. 0"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="integer float">
+                            <label class="form-label" for="fs_guided_max">Maximum Value</label>
+                            <input
+                                class="form-input"
+                                id="fs_guided_max"
+                                type="text"
+                                name="guided_max"
+                                value="{{ forms.field_storage.guided_max }}"
+                                placeholder="e.g. 100"
+                            >
+                        </div>
+
+                        <details class="schema-details">
+                            <summary>Advanced JSON (optional)</summary>
+                            <div class="form-field">
+                                <label class="form-label" for="fs_settings_json">Settings JSON (optional)</label>
+                                <textarea
+                                    class="form-textarea form-textarea-mono"
+                                    id="fs_settings_json"
+                                    name="settings_json"
+                                    rows="2"
+                                    placeholder='{"maxLength": 255}'
+                                >{{ forms.field_storage.settings_json }}</textarea>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Field Storage</button>
+                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                    </div>
+                </form>
+            </section>
+
+            <section class="card" id="form-field-instance" aria-labelledby="form-field-instance-heading">
+                <div class="card-header">
+                    <h2 id="form-field-instance-heading" class="card-title">4. {{ editing is not null and editing.type == 'field_instance' ? 'Edit' : 'Attach' }} Field Instance</h2>
+                </div>
+                <form class="form-stack" method="post" action="/admin/schema/field-instances" data-guided-field-form>
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_entity_type">Entity Type<span class="form-required">*</span></label>
+                        {% if entity_types is not empty %}
+                            <select class="form-select" id="fi_entity_type" name="entity_type" required>
+                                <option value="">Select entity type…</option>
+                                {% set fi_et_matched = false %}
+                                {% for et_opt in entity_types %}
+                                    {% if forms.field_instance.entity_type == et_opt.id %}
+                                        {% set fi_et_matched = true %}
+                                    {% endif %}
+                                    <option
+                                        value="{{ et_opt.id }}"
+                                        {% if forms.field_instance.entity_type == et_opt.id %}selected{% endif %}
+                                    >{{ et_opt.label }} ({{ et_opt.id }})</option>
+                                {% endfor %}
+                                {% if forms.field_instance.entity_type != '' and not fi_et_matched %}
+                                    <option value="{{ forms.field_instance.entity_type }}" selected>{{ forms.field_instance.entity_type }}</option>
+                                {% endif %}
+                            </select>
+                        {% else %}
+                            <input
+                                class="form-input"
+                                id="fi_entity_type"
+                                type="text"
+                                name="entity_type"
+                                list="schema-entity-types-list"
+                                value="{{ forms.field_instance.entity_type }}"
+                                placeholder="e.g. content"
+                                required
+                            >
+                        {% endif %}
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_bundle">Bundle<span class="form-required">*</span></label>
+                        {% if bundle_names is not empty %}
+                            <select class="form-select" id="fi_bundle" name="bundle" required>
+                                <option value="">Select bundle…</option>
+                                {% set fi_bundle_matched = false %}
+                                {% for bundle_opt in bundle_names %}
+                                    {% if forms.field_instance.bundle == bundle_opt %}
+                                        {% set fi_bundle_matched = true %}
+                                    {% endif %}
+                                    <option
+                                        value="{{ bundle_opt }}"
+                                        {% if forms.field_instance.bundle == bundle_opt %}selected{% endif %}
+                                    >{{ bundle_opt }}</option>
+                                {% endfor %}
+                                {% if forms.field_instance.bundle != '' and not fi_bundle_matched %}
+                                    <option value="{{ forms.field_instance.bundle }}" selected>{{ forms.field_instance.bundle }}</option>
+                                {% endif %}
+                            </select>
+                        {% else %}
+                            <input
+                                class="form-input"
+                                id="fi_bundle"
+                                type="text"
+                                name="bundle"
+                                list="schema-bundles-list"
+                                value="{{ forms.field_instance.bundle }}"
+                                placeholder="e.g. article"
+                                required
+                            >
+                        {% endif %}
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_field_name">Field Name<span class="form-required">*</span></label>
+                        <input
+                            class="form-input"
+                            id="fi_field_name"
+                            type="text"
+                            name="field_name"
+                            list="schema-field-storages-list"
+                            value="{{ forms.field_instance.field_name }}"
+                            placeholder="e.g. title"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_label">Display Label<span class="form-required">*</span></label>
+                        <input
+                            class="form-input"
+                            id="fi_label"
+                            type="text"
+                            name="label"
+                            value="{{ forms.field_instance.label }}"
+                            placeholder="e.g. Title"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_description">Description</label>
+                        <input
+                            class="form-input"
+                            id="fi_description"
+                            type="text"
+                            name="description"
+                            value="{{ forms.field_instance.description }}"
+                            placeholder="Optional help text"
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label class="form-label" for="fi_weight">Weight</label>
+                        <input
+                            class="form-input"
+                            id="fi_weight"
+                            type="number"
+                            name="weight"
+                            value="{{ forms.field_instance.weight }}"
+                            step="1"
+                        >
+                        <span class="form-help">Display order in content forms and schemas (lower values appear first; default: 0).</span>
+                    </div>
+
+                    <div class="form-field">
+                        <input type="hidden" name="required" value="0">
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="required"
+                                value="1"
+                                {% if forms.field_instance.required %}checked{% endif %}
+                            >
+                            <span>Required field</span>
+                        </label>
+                    </div>
+
+                    <div class="form-field">
+                        <input type="hidden" name="api_visible" value="0">
+                        <label class="form-checkbox">
+                            <input
+                                type="checkbox"
+                                name="api_visible"
+                                value="1"
+                                {% if forms.field_instance.api_visible %}checked{% endif %}
+                            >
+                            <span>Visible in HTTP API &amp; MCP schemas</span>
+                        </label>
+                    </div>
+
+                    <div class="schema-guided-box" data-guided-container>
+                        <p class="form-label">Guided Constraints</p>
+
+                        <div class="form-field">
+                            <label class="form-label" for="fi_guided_field_type">Constraint Field Type</label>
+                            <select class="form-select" id="fi_guided_field_type" name="guided_field_type" data-guided-field-type>
+                                <option value="">Auto-detect from field storage</option>
+                                <option value="string" {% if forms.field_instance.guided_field_type == 'string' %}selected{% endif %}>String (Max Length / Allowed Values)</option>
+                                <option value="text" {% if forms.field_instance.guided_field_type == 'text' %}selected{% endif %}>Text (Plain / Markdown)</option>
+                                <option value="integer" {% if forms.field_instance.guided_field_type == 'integer' %}selected{% endif %}>Integer (Min / Max)</option>
+                                <option value="float" {% if forms.field_instance.guided_field_type == 'float' %}selected{% endif %}>Float (Min / Max)</option>
+                                <option value="entity_reference" {% if forms.field_instance.guided_field_type == 'entity_reference' %}selected{% endif %}>Entity Reference (Target Bundles)</option>
+                            </select>
+                        </div>
+
+                        <div class="form-field" data-guided-for="text">
+                            <label class="form-label" for="fi_guided_text_format">Text Format</label>
+                            <select class="form-select" id="fi_guided_text_format" name="guided_text_format">
+                                <option value="">Inherit from storage</option>
+                                <option value="plain" {% if forms.field_instance.guided_text_format == 'plain' %}selected{% endif %}>Plain text</option>
+                                <option value="markdown" {% if forms.field_instance.guided_text_format == 'markdown' %}selected{% endif %}>Markdown</option>
+                                <option value="html" {% if forms.field_instance.guided_text_format == 'html' %}selected{% endif %}>HTML</option>
+                            </select>
+                        </div>
+
+                        <div class="form-field" data-guided-for="entity_reference">
+                            <label class="form-label" for="fi_guided_target_bundles">Target Bundles (optional, comma-separated)</label>
+                            <input
+                                class="form-input"
+                                id="fi_guided_target_bundles"
+                                type="text"
+                                name="guided_target_bundles"
+                                list="schema-bundles-list"
+                                value="{{ forms.field_instance.guided_target_bundles }}"
+                                placeholder="e.g. category, tag"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="string">
+                            <label class="form-label" for="fi_guided_max_length">Max Length</label>
+                            <input
+                                class="form-input"
+                                id="fi_guided_max_length"
+                                type="number"
+                                name="guided_max_length"
+                                value="{{ forms.field_instance.guided_max_length }}"
+                                min="0"
+                                step="1"
+                                placeholder="255"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="string">
+                            <label class="form-label" for="fi_guided_allowed_values">Allowed Values (one per line)</label>
+                            <textarea
+                                class="form-textarea"
+                                id="fi_guided_allowed_values"
+                                name="guided_allowed_values"
+                                rows="2"
+                                placeholder="news&#10;opinion&#10;guide"
+                            >{{ forms.field_instance.guided_allowed_values }}</textarea>
+                        </div>
+
+                        <div class="form-field" data-guided-for="integer float">
+                            <label class="form-label" for="fi_guided_min">Minimum Value</label>
+                            <input
+                                class="form-input"
+                                id="fi_guided_min"
+                                type="text"
+                                name="guided_min"
+                                value="{{ forms.field_instance.guided_min }}"
+                                placeholder="e.g. 0"
+                            >
+                        </div>
+
+                        <div class="form-field" data-guided-for="integer float">
+                            <label class="form-label" for="fi_guided_max">Maximum Value</label>
+                            <input
+                                class="form-input"
+                                id="fi_guided_max"
+                                type="text"
+                                name="guided_max"
+                                value="{{ forms.field_instance.guided_max }}"
+                                placeholder="e.g. 100"
+                            >
+                        </div>
+
+                        <details class="schema-details">
+                            <summary>Advanced JSON (optional)</summary>
+                            <div class="form-field">
+                                <label class="form-label" for="fi_constraints_json">Constraints JSON (optional)</label>
+                                <textarea
+                                    class="form-textarea form-textarea-mono"
+                                    id="fi_constraints_json"
+                                    name="constraints_json"
+                                    rows="2"
+                                    placeholder='{"minLength": 1}'
+                                >{{ forms.field_instance.constraints_json }}</textarea>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Attach Field Instance</button>
+                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview (Dry Run)</button>
+                    </div>
+                </form>
+            </section>
+        </div>
+    </details>
 {% endblock %}

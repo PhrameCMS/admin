@@ -1368,6 +1368,219 @@
         });
     }
 
+    function syncReorderTable(tbody) {
+        var rows = tbody.querySelectorAll('tr[data-reorder-row]');
+        for (var i = 0; i < rows.length; i += 1) {
+            var upBtn = rows[i].querySelector('[data-reorder-up]');
+            var downBtn = rows[i].querySelector('[data-reorder-down]');
+            if (upBtn instanceof HTMLButtonElement) {
+                upBtn.disabled = i === 0;
+            }
+            if (downBtn instanceof HTMLButtonElement) {
+                downBtn.disabled = i === rows.length - 1;
+            }
+        }
+    }
+
+    function assignSequentialWeights(tbody) {
+        var rows = tbody.querySelectorAll('tr[data-reorder-row]');
+        for (var i = 0; i < rows.length; i += 1) {
+            var weightInput = rows[i].querySelector('input[data-reorder-weight]');
+            if (weightInput instanceof HTMLInputElement) {
+                weightInput.value = String(i * 10);
+            }
+        }
+        syncReorderTable(tbody);
+    }
+
+    function initSchemaReorder() {
+        var tables = document.querySelectorAll('table[data-reorder-table]');
+        for (var t = 0; t < tables.length; t += 1) {
+            (function (table) {
+                var tbody = table.querySelector('tbody[data-reorder-tbody]');
+                if (!tbody) {
+                    return;
+                }
+
+                var rows = tbody.querySelectorAll('tr[data-reorder-row]');
+                if (rows.length < 2) {
+                    return;
+                }
+
+                for (var i = 0; i < rows.length; i += 1) {
+                    rows[i].setAttribute('draggable', 'true');
+                    var handle = rows[i].querySelector('[data-reorder-handle]');
+                    var upBtn = rows[i].querySelector('[data-reorder-up]');
+                    var downBtn = rows[i].querySelector('[data-reorder-down]');
+                    if (handle) {
+                        handle.hidden = false;
+                    }
+                    if (upBtn) {
+                        upBtn.hidden = false;
+                    }
+                    if (downBtn) {
+                        downBtn.hidden = false;
+                    }
+                }
+                syncReorderTable(tbody);
+
+                var draggedRow = null;
+
+                tbody.addEventListener('click', function (event) {
+                    var upTrigger = event.target.closest('[data-reorder-up]');
+                    if (upTrigger) {
+                        var rowUp = upTrigger.closest('tr[data-reorder-row]');
+                        if (rowUp && rowUp.previousElementSibling) {
+                            tbody.insertBefore(rowUp, rowUp.previousElementSibling);
+                            assignSequentialWeights(tbody);
+                        }
+                        return;
+                    }
+
+                    var downTrigger = event.target.closest('[data-reorder-down]');
+                    if (downTrigger) {
+                        var rowDown = downTrigger.closest('tr[data-reorder-row]');
+                        if (rowDown && rowDown.nextElementSibling) {
+                            tbody.insertBefore(rowDown.nextElementSibling, rowDown);
+                            assignSequentialWeights(tbody);
+                        }
+                    }
+                });
+
+                tbody.addEventListener('dragstart', function (event) {
+                    var row = event.target.closest('tr[data-reorder-row]');
+                    if (!row) {
+                        return;
+                    }
+                    draggedRow = row;
+                    row.classList.add('is-dragging');
+                    if (event.dataTransfer) {
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', '');
+                    }
+                });
+
+                tbody.addEventListener('dragover', function (event) {
+                    if (!draggedRow) {
+                        return;
+                    }
+                    var targetRow = event.target.closest('tr[data-reorder-row]');
+                    if (!targetRow || targetRow === draggedRow) {
+                        return;
+                    }
+                    event.preventDefault();
+                    var rect = targetRow.getBoundingClientRect();
+                    var insertAfter = event.clientY > rect.top + rect.height / 2;
+                    if (insertAfter) {
+                        tbody.insertBefore(draggedRow, targetRow.nextElementSibling);
+                    } else {
+                        tbody.insertBefore(draggedRow, targetRow);
+                    }
+                });
+
+                tbody.addEventListener('drop', function (event) {
+                    if (!draggedRow) {
+                        return;
+                    }
+                    event.preventDefault();
+                    assignSequentialWeights(tbody);
+                });
+
+                tbody.addEventListener('dragend', function () {
+                    if (draggedRow) {
+                        draggedRow.classList.remove('is-dragging');
+                        draggedRow = null;
+                        assignSequentialWeights(tbody);
+                    }
+                });
+            })(tables[t]);
+        }
+    }
+
+    function syncAddFieldMode(form) {
+        var selected = form.querySelector('input[data-add-field-mode]:checked');
+        var mode = selected instanceof HTMLInputElement ? selected.value : 'create';
+        var createBlocks = form.querySelectorAll('[data-add-field-create-only]');
+        var reuseBlocks = form.querySelectorAll('[data-add-field-reuse-only]');
+
+        for (var i = 0; i < createBlocks.length; i += 1) {
+            createBlocks[i].hidden = mode !== 'create';
+        }
+        for (var j = 0; j < reuseBlocks.length; j += 1) {
+            reuseBlocks[j].hidden = mode !== 'reuse';
+        }
+        syncGuidedControls(form);
+    }
+
+    function initSchemaAddFieldModes() {
+        var forms = document.querySelectorAll('form[data-add-field-form]');
+        for (var i = 0; i < forms.length; i += 1) {
+            syncAddFieldMode(forms[i]);
+        }
+
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (!(target instanceof HTMLInputElement) || !target.hasAttribute('data-add-field-mode')) {
+                return;
+            }
+            var form = target.closest('form[data-add-field-form]');
+            if (form) {
+                syncAddFieldMode(form);
+            }
+        });
+    }
+
+    function syncGuidedControls(form) {
+        var selectedType = '';
+        var selectedMode = form.querySelector('input[data-add-field-mode]:checked');
+        var isReuseMode = selectedMode instanceof HTMLInputElement && selectedMode.value === 'reuse';
+
+        if (isReuseMode) {
+            var reuseSelect = form.querySelector('select[data-guided-reuse-select]');
+            if (reuseSelect instanceof HTMLSelectElement && reuseSelect.selectedIndex >= 0) {
+                var opt = reuseSelect.options[reuseSelect.selectedIndex];
+                selectedType = opt ? (opt.getAttribute('data-field-type') || '') : '';
+            }
+        } else {
+            var typeSelect = form.querySelector('select[data-guided-field-type]');
+            if (!(typeSelect instanceof HTMLSelectElement)) {
+                return;
+            }
+            selectedType = typeSelect.value;
+        }
+
+        var blocks = form.querySelectorAll('[data-guided-for]');
+        for (var i = 0; i < blocks.length; i += 1) {
+            var allowedTypes = (blocks[i].getAttribute('data-guided-for') || '').split(/\s+/);
+            if (selectedType === '') {
+                blocks[i].hidden = false;
+            } else {
+                blocks[i].hidden = allowedTypes.indexOf(selectedType) === -1;
+            }
+        }
+    }
+
+    function initSchemaGuidedControls() {
+        var forms = document.querySelectorAll('form[data-guided-field-form]');
+        for (var i = 0; i < forms.length; i += 1) {
+            syncGuidedControls(forms[i]);
+        }
+
+        document.addEventListener('change', function (event) {
+            var target = event.target;
+            if (
+                !(target instanceof HTMLSelectElement)
+                || (!target.hasAttribute('data-guided-field-type') && !target.hasAttribute('data-guided-reuse-select'))
+            ) {
+                return;
+            }
+            var form = target.closest('form[data-guided-field-form]');
+            if (form) {
+                syncGuidedControls(form);
+            }
+        });
+    }
+
     function initAgentScopePresets() {
         document.addEventListener('click', function (event) {
             var trigger = event.target.closest('button[data-scope-preset]');
@@ -1421,6 +1634,9 @@
         initColorFields();
         initPasswordToggles();
         initPermissionGroups();
+        initSchemaReorder();
+        initSchemaAddFieldModes();
+        initSchemaGuidedControls();
         initAgentScopePresets();
     }
 

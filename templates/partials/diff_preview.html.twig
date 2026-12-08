@@ -85,7 +85,9 @@
     {% elseif diff.mode == 'object_diff' %}
         <div class="alert alert-info">
             Target: <code>{{ diff.target }}</code>
-            {% if diff.changed %}
+            {% if diff.summary is defined and diff.summary is not null %}
+                — {{ diff.summary }}
+            {% elseif diff.changed %}
                 — Proposed changes validated successfully. Review below before applying live.
             {% else %}
                 — No changes relative to current configuration.

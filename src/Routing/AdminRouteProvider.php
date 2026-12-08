@@ -188,6 +188,42 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->attachFieldInstance($request),
         ));
 
+        $routes->add($this->post(
+            'admin.schema.field_order',
+            '/admin/schema/field-order',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->reorderBundleFields($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.schema.bundle.add_field',
+            '/admin/schema/bundles/add-field',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->addBundleField($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.schema.field_instance.detach',
+            '/admin/schema/field-instances/detach',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->detachFieldInstance($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.schema.field_storage.delete',
+            '/admin/schema/field-storages/delete',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->deleteFieldStorage($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.schema.bundle.delete',
+            '/admin/schema/bundles/delete',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->deleteBundle($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.schema.entity_type.delete',
+            '/admin/schema/entity-types/delete',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(SchemaAdminController::class)->deleteEntityType($request),
+        ));
+
         $routes->add($this->get(
             'admin.config.index',
             '/admin/config',
