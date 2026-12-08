@@ -2225,6 +2225,161 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertSame('Article V2', $afterDeniedEntity['fields']['title'] ?? null);
     }
 
+    public function testCrlfTextareaSubmissionDoesNotMutateLfStoredTextFieldOrProduceSpuriousDiffs(): void
+    {
+        $this->seedArticleBundle();
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'summary',
+            'type' => 'string',
+            'cardinality' => 1,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'summary',
+            'label' => 'Summary',
+            'required' => false,
+        ], $ctx));
+
+        $lfBody = "# Heading\n\nParagraph one.\nLine two.\n\n- Bullet A\n- Bullet B";
+        $crlfBody = str_replace("\n", "\r\n", $lfBody);
+
+        // 1. Seed article via OperationBus (API/MCP/JSON style) with LF line endings
+        $createRes = $this->operationBus->execute(new OperationRequest('entity.create', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'fields' => [
+                'title' => 'CRLF Normalization Test',
+                'slug' => 'crlf-normalization-test',
+                'summary' => 'Original summary',
+                'body' => $lfBody,
+            ],
+            'log_message' => 'Seeded via API',
+        ], $ctx));
+        $createdEntity = $createRes->data['entity'] ?? null;
+        self::assertIsArray($createdEntity);
+        $entityId = is_string($createdEntity['id'] ?? null) ? $createdEntity['id'] : '';
+        self::assertNotSame('', $entityId);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 2. Dry-Run Preview with zero real edits (only CRLF line endings from HTML <textarea>) reports no changed fields
+        $noOpDryRunResp = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => [
+                'title' => 'CRLF Normalization Test',
+                'slug' => 'crlf-normalization-test',
+                'summary' => 'Original summary',
+                'body' => $crlfBody,
+            ],
+        ]);
+        self::assertSame(200, $noOpDryRunResp->getStatusCode());
+        $noOpDryRunHtml = (string) $noOpDryRunResp->getBody();
+        self::assertStringContainsString('No field values changed.', $noOpDryRunHtml);
+        self::assertStringContainsString('Show 4 unchanged fields', $noOpDryRunHtml);
+
+        // 3. Dry-Run Preview editing ONLY summary while submitting CRLF body shows only Summary as changed
+        $dryRunResp = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'fields' => [
+                'title' => 'CRLF Normalization Test',
+                'slug' => 'crlf-normalization-test',
+                'summary' => 'Updated summary',
+                'body' => $crlfBody,
+            ],
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+
+        self::assertStringContainsString('Dry-Run Preview — Update', $dryRunHtml);
+        self::assertStringContainsString('Show 3 unchanged fields', $dryRunHtml);
+
+        $unchangedDetailsPos = strpos($dryRunHtml, '<details class="diff-unchanged-details">');
+        self::assertNotFalse($unchangedDetailsPos);
+        $changedSection = substr($dryRunHtml, 0, $unchangedDetailsPos);
+        $unchangedSection = substr($dryRunHtml, $unchangedDetailsPos);
+
+        self::assertStringContainsString('<strong>Summary</strong>', $changedSection);
+        self::assertStringContainsString('Original summary', $changedSection);
+        self::assertStringContainsString('Updated summary', $changedSection);
+        self::assertStringNotContainsString('<strong>Body</strong>', $changedSection);
+        self::assertStringContainsString('<span>Body</span>', $unchangedSection);
+
+        // 4. Live Save editing ONLY summary with CRLF body keeps stored body byte-identical (canonical LF)
+        $saveResp = $this->post("/admin/content/content/article/{$entityId}/edit", $cookie, [
+            '_csrf' => $csrf,
+            'log_message' => 'Edited summary only',
+            'fields' => [
+                'title' => 'CRLF Normalization Test',
+                'slug' => 'crlf-normalization-test',
+                'summary' => 'Updated summary',
+                'body' => $crlfBody,
+            ],
+        ]);
+        self::assertSame(302, $saveResp->getStatusCode());
+        self::assertSame(
+            "/admin/content/content/article/{$entityId}/edit?status=updated",
+            $saveResp->getHeaderLine('Location'),
+        );
+
+        $afterSave = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $afterSaveEntity = $afterSave->data['entity'] ?? null;
+        self::assertIsArray($afterSaveEntity);
+        $afterSaveFields = $afterSaveEntity['fields'] ?? null;
+        self::assertIsArray($afterSaveFields);
+        self::assertSame('Updated summary', $afterSaveFields['summary'] ?? null);
+        self::assertSame($lfBody, $afterSaveFields['body'] ?? null);
+
+        // 5. Revision History diff view for Revision #2 lists ONLY Summary as changed (never Body)
+        $revResp = $this->get("/admin/content/content/article/{$entityId}/revisions", $cookie);
+        self::assertSame(200, $revResp->getStatusCode());
+        $revHtml = (string) $revResp->getBody();
+
+        self::assertStringContainsString('Revision History (2)', $revHtml);
+        self::assertStringContainsString('Edited summary only', $revHtml);
+
+        $matched = preg_match(
+            '/<table class="admin-table revision-diff-table">.*?<\/table>/s',
+            $revHtml,
+            $diffTableMatches,
+        );
+        self::assertSame(1, $matched, 'Expected a single revision diff table for Revision #2.');
+        $diffTableHtml = $diffTableMatches[0];
+
+        self::assertStringContainsString('<strong>Summary</strong>', $diffTableHtml);
+        self::assertStringContainsString('Original summary', $diffTableHtml);
+        self::assertStringContainsString('Updated summary', $diffTableHtml);
+        self::assertStringNotContainsString('<strong>Body</strong>', $diffTableHtml);
+
+        // 6. Creating a new article via HTML form with CRLF and lone CR also persists canonical LF
+        $formCreateResp = $this->post('/admin/content/content/article/create', $cookie, [
+            '_csrf' => $csrf,
+            'fields' => [
+                'title' => 'Created Via Form',
+                'slug' => 'created-via-form',
+                'body' => "First\r\nSecond\rThird",
+            ],
+        ]);
+        self::assertSame(302, $formCreateResp->getStatusCode());
+        $createLocation = $formCreateResp->getHeaderLine('Location');
+        if (preg_match('#^/admin/content/content/article/([^/]+)/edit\?status=created$#', $createLocation, $idMatch) !== 1) {
+            self::fail(sprintf('Unexpected redirect location: %s', $createLocation));
+        }
+        $createdId = rawurldecode($idMatch[1]);
+
+        $createdRes = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $createdId], $ctx));
+        $createdFormEntity = $createdRes->data['entity'] ?? null;
+        self::assertIsArray($createdFormEntity);
+        $createdFormFields = $createdFormEntity['fields'] ?? null;
+        self::assertIsArray($createdFormFields);
+        self::assertSame("First\nSecond\nThird", $createdFormFields['body'] ?? null);
+    }
+
     /**
      * @param list<string> $expectedFields
      */

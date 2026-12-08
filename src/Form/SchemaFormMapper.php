@@ -1479,7 +1479,7 @@ final readonly class SchemaFormMapper
             return null;
         }
 
-        return trim($rawValue);
+        return trim(self::normalizeLineEndings($rawValue));
     }
 
     /**
@@ -1501,6 +1501,11 @@ final readonly class SchemaFormMapper
             return null;
         }
 
-        return $rawValue;
+        return self::normalizeLineEndings($rawValue);
+    }
+
+    private static function normalizeLineEndings(string $value): string
+    {
+        return str_replace(["\r\n", "\r"], "\n", $value);
     }
 }
