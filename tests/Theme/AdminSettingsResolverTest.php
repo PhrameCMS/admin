@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Tests\Theme;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Http\AssetController;
@@ -40,19 +41,38 @@ final class AdminSettingsResolverTest extends TestCase
         $nullResolver = new AdminSettingsResolver($registry);
         self::assertSame('default', $nullResolver->settings()->theme);
         self::assertSame('PhrameCMS', $nullResolver->settings()->brandName);
+        self::assertSame('light', $nullResolver->settings()->colorScheme);
+        self::assertSame('blue', $nullResolver->settings()->accent);
         self::assertSame('default', $nullResolver->activeTheme()->id());
         self::assertSame('PhrameCMS', $nullResolver->brandName());
+        self::assertSame('light', $nullResolver->colorScheme());
+        self::assertSame('blue', $nullResolver->accent());
 
-        // 2. Empty storage (admin.settings not created yet)
+        // 2. Empty storage (admin.settings not created yet) + invalid defaults fall back cleanly
         $emptyStorage = new InMemoryConfigStorage();
         $emptyResolver = new AdminSettingsResolver(
             themeRegistry: $registry,
             configStorage: $emptyStorage,
             defaultTheme: '   ',
             defaultBrandName: '   ',
+            defaultColorScheme: 'neon',
+            defaultAccent: '#123456',
         );
         self::assertSame('default', $emptyResolver->settings()->theme);
         self::assertSame('PhrameCMS', $emptyResolver->settings()->brandName);
+        self::assertSame('light', $emptyResolver->settings()->colorScheme);
+        self::assertSame('blue', $emptyResolver->settings()->accent);
+
+        $customDefaultResolver = new AdminSettingsResolver(
+            themeRegistry: $registry,
+            configStorage: $emptyStorage,
+            defaultTheme: 'default',
+            defaultBrandName: 'Custom Default',
+            defaultColorScheme: 'auto',
+            defaultAccent: 'emerald',
+        );
+        self::assertSame('auto', $customDefaultResolver->colorScheme());
+        self::assertSame('emerald', $customDefaultResolver->accent());
 
         // 3. Throwing storage (simulating fresh uninstalled DB without phrame_config table)
         $throwingStorage = new class implements ConfigStorageInterface {
@@ -115,7 +135,7 @@ final class AdminSettingsResolverTest extends TestCase
         self::assertSame('default', $resolver->activeTheme()->id());
         self::assertSame('Default Brand', $resolver->brandName());
 
-        // Write valid admin.settings -> takes effect immediately
+        // Write legacy {theme, brand_name} admin.settings -> backward compatible with default color_scheme & accent
         $storage->write('admin.settings', [
             'theme' => ' custom_dark ',
             'brand_name' => ' Acme Studio ',
@@ -123,22 +143,69 @@ final class AdminSettingsResolverTest extends TestCase
         self::assertSame($darkTheme, $resolver->activeTheme());
         self::assertSame('custom_dark', $resolver->settings()->theme);
         self::assertSame('Acme Studio', $resolver->brandName());
+        self::assertSame('light', $resolver->colorScheme());
+        self::assertSame('blue', $resolver->accent());
 
-        // Unknown theme in storage falls back safely to default theme while preserving brand_name
+        // Write valid color_scheme & accent -> takes effect immediately
+        $storage->write('admin.settings', [
+            'theme' => 'custom_dark',
+            'brand_name' => 'Acme Studio',
+            'color_scheme' => ' dark ',
+            'accent' => ' violet ',
+        ]);
+        self::assertSame('dark', $resolver->settings()->colorScheme);
+        self::assertSame('violet', $resolver->settings()->accent);
+        self::assertSame('dark', $resolver->colorScheme());
+        self::assertSame('violet', $resolver->accent());
+
+        // Unknown theme in storage falls back safely to default theme while preserving brand_name, color_scheme, accent
         $storage->write('admin.settings', [
             'theme' => 'uninstalled_theme',
             'brand_name' => 'Still Custom Brand',
+            'color_scheme' => 'auto',
+            'accent' => 'rose',
         ]);
         self::assertSame('default', $resolver->activeTheme()->id());
         self::assertSame('Still Custom Brand', $resolver->brandName());
+        self::assertSame('auto', $resolver->colorScheme());
+        self::assertSame('rose', $resolver->accent());
 
-        // Blank/invalid field types fall back to defaults per field
+        // Blank/invalid field types & out-of-enum values fall back to defaults per field
         $storage->write('admin.settings', [
             'theme' => '   ',
             'brand_name' => 12345,
+            'color_scheme' => 'midnight',
+            'accent' => 999,
         ]);
         self::assertSame('default', $resolver->settings()->theme);
         self::assertSame('Default Brand', $resolver->settings()->brandName);
+        self::assertSame('light', $resolver->settings()->colorScheme);
+        self::assertSame('blue', $resolver->settings()->accent);
+    }
+
+    public function testSchemaProviderExposesColorSchemeAndAccentEnumsAsOptionalProperties(): void
+    {
+        $provider = new AdminSettingsSchemaProvider();
+        self::assertSame('admin.settings', $provider->prefix());
+
+        $schema = $provider->schema();
+        self::assertArrayNotHasKey('required', $schema);
+        self::assertFalse($schema['additionalProperties'] ?? true);
+
+        $properties = $schema['properties'] ?? null;
+        self::assertIsArray($properties);
+
+        $colorScheme = $properties['color_scheme'] ?? null;
+        self::assertIsArray($colorScheme);
+        self::assertSame('string', $colorScheme['type'] ?? null);
+        self::assertSame(['auto', 'light', 'dark'], $colorScheme['enum'] ?? null);
+        self::assertSame('light', $colorScheme['default'] ?? null);
+
+        $accent = $properties['accent'] ?? null;
+        self::assertIsArray($accent);
+        self::assertSame('string', $accent['type'] ?? null);
+        self::assertSame(['blue', 'indigo', 'teal', 'emerald', 'violet', 'amber', 'rose'], $accent['enum'] ?? null);
+        self::assertSame('blue', $accent['default'] ?? null);
     }
 
     public function testDynamicTwigRendererAndAssetControllerReactImmediatelyToConfigChanges(): void

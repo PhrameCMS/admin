@@ -20,7 +20,15 @@ use Psr\Http\Message\ServerRequestInterface;
 
 final readonly class ConfigAdminController
 {
-    private const int SNAPSHOT_LIMIT = 50;
+    private const int SNAPSHOT_FETCH_LIMIT = 500;
+    private const int SNAPSHOTS_PER_PAGE = 20;
+
+    /** @var list<array{prefix: string, label: string}> */
+    private const array QUICK_PREFIX_CHIPS = [
+        ['prefix' => '', 'label' => 'All'],
+        ['prefix' => 'entity.', 'label' => 'entity.*'],
+        ['prefix' => 'admin.', 'label' => 'admin.*'],
+    ];
 
     /** @var array<string, string> */
     private const array STATUS_NOTICES = [
@@ -41,11 +49,13 @@ final readonly class ConfigAdminController
         $context = $this->createExecutionContext($request, 'admin-config-index');
         $query = $request->getQueryParams();
         $prefix = is_string($query['prefix'] ?? null) ? trim($query['prefix']) : '';
+        $snapshotPage = self::parsePositivePage($query['snapshot_page'] ?? null);
 
         return $this->renderConfigPage(
             request: $request,
             context: $context,
             prefix: $prefix,
+            snapshotPage: $snapshotPage,
             statusNotice: self::resolveStatusNotice($query),
             enforceReadPermission: true,
         );
@@ -98,8 +108,7 @@ final readonly class ConfigAdminController
         $form = self::extractFormData($request);
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
         $prefix = self::stringParam($form, 'prefix');
-        $hasDeleteExtra = array_key_exists('delete_extra', $form);
-        $deleteExtra = $hasDeleteExtra ? self::isTruthyFlag($form['delete_extra']) : true;
+        $deleteExtra = self::isTruthyFlag($form['delete_extra'] ?? null);
 
         $input = [
             'delete_extra' => $deleteExtra,
@@ -190,8 +199,7 @@ final readonly class ConfigAdminController
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
         $prefix = self::stringParam($form, 'prefix');
         $reason = self::stringParam($form, 'reason');
-        $hasDeleteMissing = array_key_exists('delete_missing', $form);
-        $deleteMissing = $hasDeleteMissing ? self::isTruthyFlag($form['delete_missing']) : true;
+        $deleteMissing = self::isTruthyFlag($form['delete_missing'] ?? null);
 
         $input = [
             'delete_missing' => $deleteMissing,
@@ -356,6 +364,7 @@ final readonly class ConfigAdminController
         ServerRequestInterface $request,
         ExecutionContext $context,
         string $prefix = '',
+        int $snapshotPage = 1,
         ?string $statusNotice = null,
         array $formErrors = [],
         ?array $dryRunPreview = null,
@@ -408,11 +417,11 @@ final readonly class ConfigAdminController
             $syncConfigured = false;
         }
 
-        $snapshots = [];
+        $allSnapshots = [];
         try {
             $snapshotsResult = $this->operationBus->execute(new OperationRequest(
                 operation: 'config.snapshots',
-                input: ['limit' => self::SNAPSHOT_LIMIT],
+                input: ['limit' => self::SNAPSHOT_FETCH_LIMIT],
                 context: $context,
             ));
             $rawSnapshots = is_array($snapshotsResult->data['snapshots'] ?? null) ? $snapshotsResult->data['snapshots'] : [];
@@ -423,7 +432,7 @@ final readonly class ConfigAdminController
 
                 $hash = is_string($rawSnapshot['hash'] ?? null) ? $rawSnapshot['hash'] : '';
                 $actorId = is_string($rawSnapshot['actor_id'] ?? null) ? $rawSnapshot['actor_id'] : '';
-                $snapshots[] = [
+                $allSnapshots[] = [
                     'id' => is_string($rawSnapshot['id'] ?? null) ? $rawSnapshot['id'] : '',
                     'created_at' => is_string($rawSnapshot['created_at'] ?? null) ? $rawSnapshot['created_at'] : '',
                     'actor_id' => $actorId,
@@ -435,7 +444,36 @@ final readonly class ConfigAdminController
                 ];
             }
         } catch (AuthorizationException|OperationNotFoundException|ConfigException) {
-            $snapshots = [];
+            $allSnapshots = [];
+        }
+
+        $totalSnapshots = count($allSnapshots);
+        $totalSnapshotPages = max(1, (int) ceil($totalSnapshots / self::SNAPSHOTS_PER_PAGE));
+        $currentSnapshotPage = min(max(1, $snapshotPage), $totalSnapshotPages);
+        $snapshotOffset = ($currentSnapshotPage - 1) * self::SNAPSHOTS_PER_PAGE;
+        $snapshots = array_slice($allSnapshots, $snapshotOffset, self::SNAPSHOTS_PER_PAGE);
+        $shownSnapshotCount = count($snapshots);
+
+        $snapshotWindowLabel = $totalSnapshots === 0
+            ? 'No snapshots recorded'
+            : ($currentSnapshotPage === 1
+                ? sprintf('Showing latest %d of %d snapshots', $shownSnapshotCount, $totalSnapshots)
+                : sprintf(
+                    'Showing %d–%d of %d snapshots',
+                    $snapshotOffset + 1,
+                    $snapshotOffset + $shownSnapshotCount,
+                    $totalSnapshots,
+                ));
+
+        $prefixChips = [];
+        foreach (self::QUICK_PREFIX_CHIPS as $chip) {
+            $chipPrefix = $chip['prefix'];
+            $prefixChips[] = [
+                'prefix' => $chipPrefix,
+                'label' => $chip['label'],
+                'href' => $chipPrefix === '' ? '/admin/config' : '/admin/config?prefix=' . rawurlencode($chipPrefix),
+                'active' => $prefix === $chipPrefix,
+            ];
         }
 
         return $this->responder->renderPage(
@@ -444,6 +482,7 @@ final readonly class ConfigAdminController
             pageTitle: 'Config Sync',
             context: [
                 'prefix' => $prefix,
+                'prefix_chips' => $prefixChips,
                 'status_notice' => $statusNotice,
                 'form_errors' => $formErrors,
                 'dry_run_preview' => $dryRunPreview,
@@ -453,7 +492,17 @@ final readonly class ConfigAdminController
                 'sync_notice' => $syncNotice,
                 'sync_diff' => $syncDiff,
                 'snapshots' => $snapshots,
-                'snapshot_count' => count($snapshots),
+                'snapshot_count' => $totalSnapshots,
+                'snapshot_shown_count' => $shownSnapshotCount,
+                'snapshot_window_label' => $snapshotWindowLabel,
+                'snapshot_page' => $currentSnapshotPage,
+                'snapshot_total_pages' => $totalSnapshotPages,
+                'snapshot_prev_url' => $currentSnapshotPage > 1
+                    ? self::buildConfigUrl($prefix, $currentSnapshotPage - 1)
+                    : null,
+                'snapshot_next_url' => $currentSnapshotPage < $totalSnapshotPages
+                    ? self::buildConfigUrl($prefix, $currentSnapshotPage + 1)
+                    : null,
             ],
             status: $status,
         );
@@ -528,5 +577,31 @@ final readonly class ConfigAdminController
         return $this->actorLabelResolver !== null
             ? $this->actorLabelResolver->resolve($actorId)
             : $actorId;
+    }
+
+    private static function parsePositivePage(mixed $raw): int
+    {
+        if (is_int($raw)) {
+            return max(1, $raw);
+        }
+
+        if (!is_string($raw) || !ctype_digit(trim($raw))) {
+            return 1;
+        }
+
+        return max(1, (int) trim($raw));
+    }
+
+    private static function buildConfigUrl(string $prefix, int $snapshotPage): string
+    {
+        $params = [];
+        if ($prefix !== '') {
+            $params['prefix'] = $prefix;
+        }
+        if ($snapshotPage > 1) {
+            $params['snapshot_page'] = (string) $snapshotPage;
+        }
+
+        return $params === [] ? '/admin/config' : '/admin/config?' . http_build_query($params);
     }
 }

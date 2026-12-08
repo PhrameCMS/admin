@@ -453,6 +453,10 @@ final readonly class AdminModule implements ModuleInterface
                     ? self::resolveTyped($container, ClockInterface::class)
                     : new SystemClock(),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
             ),
         );
 

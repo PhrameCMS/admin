@@ -26,12 +26,19 @@
             <p class="kpi-value">{{ active_theme.label }}</p>
         </div>
         <div class="kpi-card">
-            <p class="kpi-label">Brand Name</p>
-            <p class="kpi-value">{{ current_brand_name }}</p>
+            <p class="kpi-label">Color Scheme</p>
+            <p class="kpi-value">{{ current_color_scheme_label }}</p>
         </div>
         <div class="kpi-card">
-            <p class="kpi-label">Installed Themes</p>
-            <p class="kpi-value">{{ themes|length }}</p>
+            <p class="kpi-label">Accent Color</p>
+            <p class="kpi-value kpi-value-accent">
+                <span class="accent-swatch-dot accent-swatch-{{ current_accent }}" aria-hidden="true"></span>
+                {{ current_accent_label }}
+            </p>
+        </div>
+        <div class="kpi-card">
+            <p class="kpi-label">Brand Name</p>
+            <p class="kpi-value">{{ current_brand_name }}</p>
         </div>
     </section>
 
@@ -46,7 +53,7 @@
         </div>
 
         <p class="muted-text card-intro">
-            Manage the active admin theme and brand title stored in <code>admin.settings</code>.
+            Manage the active admin theme, Light/Dark/Auto color scheme, curated WCAG-AA accent palette, and brand title stored in <code>admin.settings</code>.
             Every live save validates against the JSON Schema, creates an immutable configuration snapshot, and records an audit log entry.
         </p>
 
@@ -64,6 +71,49 @@
                     {% endfor %}
                 </select>
             </div>
+
+            <fieldset class="appearance-fieldset">
+                <legend class="form-label">Color Scheme</legend>
+                <div class="appearance-option-grid" role="radiogroup" aria-label="Color Scheme">
+                    {% for scheme in color_scheme_options %}
+                        <label class="appearance-option-card">
+                            <input
+                                class="appearance-option-input"
+                                type="radio"
+                                name="color_scheme"
+                                value="{{ scheme.id }}"
+                                {% if scheme.id == form_values.color_scheme %}checked{% endif %}
+                            >
+                            <span class="appearance-option-body">
+                                <span class="appearance-option-title">{{ scheme.label }}</span>
+                                <span class="appearance-option-desc">{{ scheme.description }}</span>
+                            </span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
+            <fieldset class="appearance-fieldset">
+                <legend class="form-label">Accent Palette</legend>
+                <p class="form-help">Curated WCAG-AA color presets styled with pure CSS tokens (zero inline styles, strict CSP compliant).</p>
+                <div class="accent-swatch-grid" role="radiogroup" aria-label="Accent Palette">
+                    {% for accent_option in accent_options %}
+                        <label class="accent-swatch-card">
+                            <input
+                                class="appearance-option-input"
+                                type="radio"
+                                name="accent"
+                                value="{{ accent_option.id }}"
+                                {% if accent_option.id == form_values.accent %}checked{% endif %}
+                            >
+                            <span class="accent-swatch-content">
+                                <span class="accent-swatch-dot accent-swatch-{{ accent_option.id }}" aria-hidden="true"></span>
+                                <span class="accent-swatch-label">{{ accent_option.label }}</span>
+                            </span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
 
             <div class="form-field">
                 <label class="form-label" for="appearance-brand-name">Brand Name<span class="form-required" aria-hidden="true">*</span></label>
@@ -86,7 +136,7 @@
                     type="text"
                     name="reason"
                     value="{{ form_values.reason }}"
-                    placeholder="e.g. Switch to dark editorial theme"
+                    placeholder="e.g. Switch to dark mode with emerald accent"
                 >
             </div>
 

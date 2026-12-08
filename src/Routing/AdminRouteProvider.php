@@ -272,6 +272,36 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->assignRole($request),
         ));
 
+        $routes->add($this->post(
+            'admin.users.revoke_role',
+            '/admin/users/revoke-role',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->revokeRole($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.users.update',
+            '/admin/users/update',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateUser($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.users.set_password',
+            '/admin/users/set-password',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->setUserPassword($request),
+        ));
+
+        $routes->add($this->get(
+            'admin.account.index',
+            '/admin/account',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->account($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.account.password',
+            '/admin/account',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateAccountPassword($request),
+        ));
+
         $routes->add($this->get(
             'admin.roles.index',
             '/admin/roles',
@@ -282,6 +312,18 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             'admin.roles.create',
             '/admin/roles/create',
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createRole($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.roles.update',
+            '/admin/roles/update',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateRole($request),
+        ));
+
+        $routes->add($this->post(
+            'admin.roles.delete',
+            '/admin/roles/delete',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->deleteRole($request),
         ));
 
         $routes->add($this->get(

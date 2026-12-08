@@ -7,13 +7,17 @@
 
     {% if form_errors is not empty %}
         <div class="alert alert-error" role="alert">
-            <strong>Role creation failed:</strong>
+            <strong>Role action failed:</strong>
             <ul>
                 {% for error in form_errors %}
                     <li>{{ error }}</li>
                 {% endfor %}
             </ul>
         </div>
+    {% endif %}
+
+    {% if dry_run_preview is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview, csrf_token: csrf_token } only %}
     {% endif %}
 
     <section class="card" aria-labelledby="roles-table-heading">
@@ -33,6 +37,9 @@
                             <th>Machine Name</th>
                             <th>Role ID</th>
                             <th>Permissions</th>
+                            {% if capabilities.role_update or capabilities.role_delete %}
+                                <th>Actions</th>
+                            {% endif %}
                         </tr>
                     </thead>
                     <tbody>
@@ -52,6 +59,32 @@
                                         </div>
                                     {% endif %}
                                 </td>
+                                {% if capabilities.role_update or capabilities.role_delete %}
+                                    <td>
+                                        <div class="inline-actions">
+                                            {% if capabilities.role_update %}
+                                                <a
+                                                    class="btn btn-secondary btn-sm"
+                                                    href="/admin/roles?edit_role={{ role.id|url_encode }}#edit-role-card"
+                                                >Edit</a>
+                                            {% endif %}
+                                            {% if capabilities.role_delete %}
+                                                <form class="inline-form" method="post" action="/admin/roles/delete">
+                                                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                    <input type="hidden" name="role_id" value="{{ role.id }}">
+                                                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
+                                                    <button
+                                                        type="submit"
+                                                        class="btn btn-danger-outline btn-sm"
+                                                        data-confirm="Delete role {{ role.label }} ({{ role.name }})? Unassigned roles only."
+                                                        data-confirm-title="Delete Role"
+                                                        data-confirm-label="Delete Role"
+                                                    >Delete</button>
+                                                </form>
+                                            {% endif %}
+                                        </div>
+                                    </td>
+                                {% endif %}
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -59,6 +92,92 @@
             </div>
         {% endif %}
     </section>
+
+    {% if capabilities.role_update and edit_form is not null %}
+        <section class="card" id="edit-role-card" aria-labelledby="edit-role-heading">
+            <div class="card-header">
+                <h2 id="edit-role-heading" class="card-title">
+                    Edit RBAC Role{% if editing_role is not null %}: {{ editing_role.label }} (<code>{{ editing_role.name }}</code>){% endif %}
+                </h2>
+                <a class="btn btn-secondary btn-sm" href="/admin/roles">Cancel Edit</a>
+            </div>
+
+            <form class="form-stack" method="post" action="/admin/roles/update">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="role_id" value="{{ edit_form.role_id }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="edit_role_label">
+                        Display Label<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="edit_role_label"
+                        type="text"
+                        name="label"
+                        value="{{ edit_form.label }}"
+                        autocomplete="off"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <span class="form-label">Permissions</span>
+                    <div class="permission-groups">
+                        {% for group in permission_groups %}
+                            <fieldset class="permission-group" data-permission-group="edit-{{ group.id }}">
+                                <legend class="permission-group-legend">{{ group.label }}</legend>
+                                <div class="permission-group-header">
+                                    <p class="muted-text permission-group-description">{{ group.description }}</p>
+                                    <label class="form-checkbox permission-select-all" data-permission-select-all-wrap hidden>
+                                        <input
+                                            type="checkbox"
+                                            data-permission-select-all="edit-{{ group.id }}"
+                                            aria-label="Select all {{ group.label }} permissions"
+                                        >
+                                        <span>Select all</span>
+                                    </label>
+                                </div>
+                                <div class="checkbox-grid">
+                                    {% for item in group.items %}
+                                        <label class="form-checkbox permission-option">
+                                            <input
+                                                type="checkbox"
+                                                name="permissions[]"
+                                                value="{{ item.value }}"
+                                                data-permission-item="edit-{{ group.id }}"
+                                                {% if item.value in edit_form.permissions %} checked{% endif %}
+                                            >
+                                            <span class="permission-option-text">
+                                                <code>{{ item.value }}</code>
+                                                <span class="permission-option-desc">{{ item.description }}</span>
+                                            </span>
+                                        </label>
+                                    {% endfor %}
+                                </div>
+                            </fieldset>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="edit_role_custom_permissions">Additional Permissions (comma or newline separated)</label>
+                    <textarea
+                        class="form-textarea form-textarea-mono"
+                        id="edit_role_custom_permissions"
+                        name="custom_permissions"
+                        rows="3"
+                        placeholder="e.g. entity.content.article.read"
+                    >{{ edit_form.custom_permissions }}</textarea>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save Role Changes</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Changes (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+    {% endif %}
 
     <section class="card" aria-labelledby="create-role-heading">
         <div class="card-header">

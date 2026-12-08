@@ -1,0 +1,110 @@
+{% extends 'layout.html.twig' %}
+
+{% block content %}
+    {% if status_notice is not null %}
+        <div class="alert alert-success" role="status">{{ status_notice }}</div>
+    {% endif %}
+
+    {% if form_errors is not empty %}
+        <div class="alert alert-error" role="alert">
+            <strong>Password update failed:</strong>
+            <ul>
+                {% for error in form_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="card" aria-labelledby="account-overview-heading">
+        <div class="card-header">
+            <h2 id="account-overview-heading" class="card-title">Signed-In Account</h2>
+            <span class="badge badge-actor-human">Active Session</span>
+        </div>
+        <div class="entity-meta-bar">
+            <span>Account: <strong>{{ account.display_name }}</strong></span>
+            <span>User ID: <code>{{ account.id }}</code></span>
+        </div>
+    </section>
+
+    <section class="card" aria-labelledby="change-password-heading">
+        <div class="card-header">
+            <h2 id="change-password-heading" class="card-title">Change Password</h2>
+        </div>
+
+        <p class="muted-text card-intro">
+            Update the password for your account. Passwords must be at least 8 characters long and are never displayed again after saving.
+        </p>
+
+        <form class="form-stack" method="post" action="/admin/account">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="form-field">
+                <label class="form-label" for="account_new_password">
+                    New Password<span class="form-required" aria-hidden="true">*</span>
+                </label>
+                <div class="password-field" data-password-field>
+                    <input
+                        class="form-input"
+                        id="account_new_password"
+                        name="new_password"
+                        type="password"
+                        minlength="8"
+                        autocomplete="new-password"
+                        required
+                        data-password-input
+                    >
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm password-toggle-btn"
+                        data-password-toggle
+                        aria-label="Show password"
+                        aria-pressed="false"
+                        aria-controls="account_new_password"
+                        hidden
+                    >Show</button>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="account_confirm_password">
+                    Confirm New Password<span class="form-required" aria-hidden="true">*</span>
+                </label>
+                <div class="password-field" data-password-field>
+                    <input
+                        class="form-input"
+                        id="account_confirm_password"
+                        name="confirm_password"
+                        type="password"
+                        minlength="8"
+                        autocomplete="new-password"
+                        required
+                        data-password-input
+                    >
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm password-toggle-btn"
+                        data-password-toggle
+                        aria-label="Show password"
+                        aria-pressed="false"
+                        aria-controls="account_confirm_password"
+                        hidden
+                    >Show</button>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <input type="hidden" name="revoke_sessions" value="0">
+                <label class="form-checkbox">
+                    <input type="checkbox" name="revoke_sessions" value="1">
+                    <span>Sign out all active sessions (including this browser)</span>
+                </label>
+                <span class="form-help">If checked, you will be redirected to sign in again using your new password.</span>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Update Password</button>
+            </div>
+        </form>
+    </section>
+{% endblock %}

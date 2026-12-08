@@ -1581,6 +1581,43 @@
         });
     }
 
+    function initAgentScopePresets() {
+        document.addEventListener('click', function (event) {
+            var trigger = event.target.closest('button[data-scope-preset]');
+            if (!(trigger instanceof HTMLButtonElement)) {
+                return;
+            }
+
+            var form = trigger.closest('form[data-agent-token-form]');
+            if (!form) {
+                return;
+            }
+
+            var rawScopes = trigger.getAttribute('data-preset-scopes') || '';
+            var presetScopes = rawScopes === '' ? [] : rawScopes.split(',');
+            var lookup = Object.create(null);
+            for (var i = 0; i < presetScopes.length; i += 1) {
+                var trimmed = presetScopes[i].trim();
+                if (trimmed !== '') {
+                    lookup[trimmed] = true;
+                }
+            }
+
+            var checkboxes = form.querySelectorAll('input[type="checkbox"][name="scopes[]"]');
+            for (var j = 0; j < checkboxes.length; j += 1) {
+                if (checkboxes[j] instanceof HTMLInputElement) {
+                    checkboxes[j].checked = Boolean(lookup[checkboxes[j].value]);
+                    checkboxes[j].dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+
+            var allPresetButtons = form.querySelectorAll('button[data-scope-preset]');
+            for (var k = 0; k < allPresetButtons.length; k += 1) {
+                allPresetButtons[k].classList.toggle('is-active', allPresetButtons[k] === trigger);
+            }
+        });
+    }
+
     function bootAdminUi() {
         initSidebarShell();
         initAccountMenus();
@@ -1600,6 +1637,7 @@
         initSchemaReorder();
         initSchemaAddFieldModes();
         initSchemaGuidedControls();
+        initAgentScopePresets();
     }
 
     if (document.readyState === 'loading') {
