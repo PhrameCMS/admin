@@ -52,8 +52,10 @@ final readonly class AuditAdminController
         $outcome = self::normalizeEnumQuery($query['outcome'] ?? null, self::ALLOWED_OUTCOMES);
         $correlationId = AdminRequestHelper::stringParam($query, 'correlation_id');
         $limit = self::normalizeLimit($query['limit'] ?? null);
+        $offset = self::normalizeOffset($query['offset'] ?? null);
         $mutationsOnly = $this->resolveMutationsOnly($query, $operation, $correlationId);
 
+        $capabilities = AuditListQueryHelper::inspectCapabilities($this->operationRegistry);
         $knownActors = $this->loadKnownActors($context);
         $operationOptions = $this->loadOperationOptions();
 
@@ -80,24 +82,54 @@ final readonly class AuditAdminController
             }
         }
 
-        $needsClientFilter = $mutationsOnly
-            || $correlationId !== ''
-            || $actorType !== ''
-            || $outcome !== ''
+        $pushActorType = $actorType !== '' && $capabilities->actorType;
+        $pushSuccess = $outcome !== '' && $capabilities->success;
+        $pushCorrelationId = $correlationId !== '' && $capabilities->correlationId;
+        $pushExcludeOperations = $mutationsOnly && $operation === '' && $capabilities->excludeOperations;
+
+        $needsMutationsClientFilter = $mutationsOnly
+            && ($operation !== '' ? !$this->isMutatingOperation($operation) : !$pushExcludeOperations);
+        $needsClientFilter = $needsMutationsClientFilter
+            || ($correlationId !== '' && !$pushCorrelationId)
+            || ($actorType !== '' && !$pushActorType)
+            || ($outcome !== '' && !$pushSuccess)
             || $filterActorIds !== null;
+
+        /** @var array<string, mixed> $serverFilters */
+        $serverFilters = [];
+        if ($operation !== '') {
+            $serverFilters['operation'] = $operation;
+        }
+        if ($pushActorType) {
+            $serverFilters['actor_type'] = $actorType;
+        }
+        if ($pushSuccess) {
+            $serverFilters['success'] = $outcome === 'success';
+        }
+        if ($pushCorrelationId) {
+            $serverFilters['correlation_id'] = $correlationId;
+        }
+        if ($pushExcludeOperations) {
+            $serverFilters['exclude_operations'] = AuditListQueryHelper::readOnlyOperations($this->operationRegistry);
+        }
+
+        $usedServerOffset = !$needsClientFilter && $capabilities->offset;
         $input = [
             'limit' => $needsClientFilter ? self::MAX_LIMIT : $limit,
+            ...$serverFilters,
         ];
         if ($queryActorId !== null) {
             $input['actor_id'] = $queryActorId;
         }
-        if ($operation !== '') {
-            $input['operation'] = $operation;
+        if ($usedServerOffset && $offset > 0) {
+            $input['offset'] = $offset;
         }
 
         $formErrors = [];
         $status = 200;
         $records = [];
+        $totalCount = null;
+        $effectiveOffset = $usedServerOffset ? $offset : 0;
 
         try {
             $result = $this->operationBus->execute(new OperationRequest(
@@ -107,18 +139,24 @@ final readonly class AuditAdminController
             ));
 
             $rawRecords = is_array($result->data['records'] ?? null) ? $result->data['records'] : [];
+            $serverTotal = is_int($result->data['total'] ?? null) ? $result->data['total'] : null;
+            $usedDisplayLabelFallback = false;
 
-            if ($rawRecords === [] && $fallbackDisplayLabel !== null) {
-                $fallbackInput = ['limit' => self::MAX_LIMIT];
-                if ($operation !== '') {
-                    $fallbackInput['operation'] = $operation;
-                }
+            if ($rawRecords === [] && $fallbackDisplayLabel !== null && ($serverTotal === null || $serverTotal === 0)) {
+                $fallbackInput = [
+                    'limit' => self::MAX_LIMIT,
+                    ...$serverFilters,
+                ];
                 $fallbackResult = $this->operationBus->execute(new OperationRequest(
                     operation: 'audit.list',
                     input: $fallbackInput,
                     context: $context,
                 ));
                 $rawRecords = is_array($fallbackResult->data['records'] ?? null) ? $fallbackResult->data['records'] : [];
+                $serverTotal = null;
+                $usedDisplayLabelFallback = true;
+                $usedServerOffset = false;
+                $effectiveOffset = 0;
             } else {
                 $fallbackDisplayLabel = null;
             }
@@ -163,6 +201,10 @@ final readonly class AuditAdminController
                     break;
                 }
             }
+
+            if (!$needsClientFilter && !$usedDisplayLabelFallback) {
+                $totalCount = $serverTotal;
+            }
         } catch (AuthorizationException $exception) {
             return $this->responder->forbidden(
                 request: $request,
@@ -173,6 +215,8 @@ final readonly class AuditAdminController
         } catch (ValidationException $exception) {
             $formErrors = AdminRequestHelper::extractValidationMessages($exception);
             $status = 422;
+            $usedServerOffset = false;
+            $effectiveOffset = 0;
         }
 
         $agentCount = 0;
@@ -198,15 +242,35 @@ final readonly class AuditAdminController
             || !$mutationsOnly
             || $limit !== self::DEFAULT_LIMIT;
 
-        $toggleMutationsUrl = self::buildAuditUrl([
+        $baseFilterParams = [
             'actor_type' => $actorType,
             'actor_id' => $actorFilter,
             'operation' => $operation,
             'outcome' => $outcome,
             'correlation_id' => $correlationId,
             'limit' => $limit !== self::DEFAULT_LIMIT ? (string) $limit : '',
+        ];
+
+        $toggleMutationsUrl = self::buildAuditUrl([
+            ...$baseFilterParams,
             'mutations_only' => $mutationsOnly ? '0' : '1',
         ]);
+
+        $canPaginate = $usedServerOffset && $totalCount !== null;
+        $hasPrev = $canPaginate && $effectiveOffset > 0;
+        $prevOffset = max(0, $effectiveOffset - $limit);
+        $hasNext = $canPaginate && ($effectiveOffset + count($records)) < $totalCount;
+        $nextOffset = $effectiveOffset + $limit;
+        $totalPages = $totalCount !== null ? max(1, (int) ceil($totalCount / $limit)) : 1;
+        $currentPage = min($totalPages, intdiv($effectiveOffset, $limit) + 1);
+        $showingFrom = $records !== [] ? $effectiveOffset + 1 : 0;
+        $showingTo = $records !== []
+            ? ($totalCount !== null ? min($totalCount, $effectiveOffset + count($records)) : $effectiveOffset + count($records))
+            : 0;
+        $paginationParams = [
+            ...$baseFilterParams,
+            'mutations_only' => $mutationsOnly ? '1' : '0',
+        ];
 
         return $this->responder->renderPage(
             request: $request,
@@ -222,6 +286,7 @@ final readonly class AuditAdminController
                     'correlation_id' => $correlationId,
                     'mutations_only' => $mutationsOnly,
                     'limit' => $limit,
+                    'offset' => $effectiveOffset,
                 ],
                 'actor_options' => $knownActors['options'],
                 'operation_options' => $operationOptions,
@@ -229,9 +294,32 @@ final readonly class AuditAdminController
                 'has_active_filters' => $hasActiveFilters,
                 'records' => $records,
                 'record_count' => count($records),
+                'total_count' => $totalCount,
                 'agent_count' => $agentCount,
                 'denied_count' => $deniedCount,
                 'dry_run_count' => $dryRunCount,
+                'pagination' => [
+                    'has_prev' => $hasPrev,
+                    'prev_offset' => $prevOffset,
+                    'prev_url' => $hasPrev
+                        ? self::buildAuditUrl([
+                            ...$paginationParams,
+                            'offset' => $prevOffset > 0 ? (string) $prevOffset : '',
+                        ])
+                        : null,
+                    'has_next' => $hasNext,
+                    'next_offset' => $nextOffset,
+                    'next_url' => $hasNext
+                        ? self::buildAuditUrl([
+                            ...$paginationParams,
+                            'offset' => (string) $nextOffset,
+                        ])
+                        : null,
+                    'showing_from' => $showingFrom,
+                    'showing_to' => $showingTo,
+                    'current_page' => $currentPage,
+                    'total_pages' => $totalPages,
+                ],
             ],
             status: $status,
         );
@@ -506,11 +594,7 @@ final readonly class AuditAdminController
 
     private function isMutatingOperation(string $operationName): bool
     {
-        if ($this->operationRegistry !== null && $this->operationRegistry->has($operationName)) {
-            return $this->operationRegistry->get($operationName)->metadata()->mutatesState;
-        }
-
-        return true;
+        return AuditListQueryHelper::isMutatingOperation($operationName, $this->operationRegistry);
     }
 
     /**
@@ -563,5 +647,18 @@ final readonly class AuditAdminController
         }
 
         return self::DEFAULT_LIMIT;
+    }
+
+    private static function normalizeOffset(mixed $value): int
+    {
+        if (is_int($value)) {
+            return max(0, $value);
+        }
+
+        if (is_string($value) && trim($value) !== '' && ctype_digit(trim($value))) {
+            return max(0, (int) trim($value));
+        }
+
+        return 0;
     }
 }

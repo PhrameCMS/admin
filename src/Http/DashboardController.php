@@ -520,6 +520,12 @@ final readonly class DashboardController
      */
     private function loadAuditSummary(ExecutionContext $context): array
     {
+        $capabilities = AuditListQueryHelper::inspectCapabilities($this->operationRegistry);
+
+        if ($capabilities->actorType && $capabilities->success) {
+            return $this->loadServerFilteredAuditSummary($context, $capabilities);
+        }
+
         try {
             $result = $this->operationBus->execute(new OperationRequest(
                 operation: 'audit.list',
@@ -529,13 +535,7 @@ final readonly class DashboardController
                 context: $context,
             ));
         } catch (AuthorizationException|OperationNotFoundException) {
-            return [
-                'permitted' => false,
-                'agent_count' => 0,
-                'denied_count' => 0,
-                'agent_activity' => [],
-                'denied_attempts' => [],
-            ];
+            return self::unpermittedAuditSummary();
         }
 
         $rawRecords = is_array($result->data['records'] ?? null) ? $result->data['records'] : [];
@@ -548,18 +548,188 @@ final readonly class DashboardController
                 continue;
             }
 
-            $metadata = is_array($rawRecord['metadata'] ?? null) ? $rawRecord['metadata'] : [];
-            $error = is_string($metadata['error'] ?? null) ? $metadata['error'] : null;
-            $stage = is_string($metadata['stage'] ?? null) ? $metadata['stage'] : null;
-            $exception = is_string($metadata['exception'] ?? null) ? $metadata['exception'] : null;
+            $normalized = $this->normalizeAuditRecord($rawRecord);
+            $entry = $normalized['entry'];
 
-            $actorId = is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '';
-            $actorType = is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '';
-            $onBehalfOf = is_string($rawRecord['on_behalf_of'] ?? null) && $rawRecord['on_behalf_of'] !== ''
-                ? $rawRecord['on_behalf_of']
-                : null;
+            if ($entry['actor_type'] === ActorType::Agent->value && $this->isMutatingOperation($entry['operation'])) {
+                $agentActivity[] = $entry;
+            }
 
-            $entry = [
+            if (!$entry['success'] && $normalized['is_authorization_denial']) {
+                $deniedAttempts[] = $entry;
+            }
+        }
+
+        return [
+            'permitted' => true,
+            'agent_count' => count($agentActivity),
+            'denied_count' => count($deniedAttempts),
+            'agent_activity' => array_slice($agentActivity, 0, self::AUDIT_DISPLAY_LIMIT),
+            'denied_attempts' => array_slice($deniedAttempts, 0, self::AUDIT_DISPLAY_LIMIT),
+        ];
+    }
+
+    /**
+     * @return array{
+     *     permitted: bool,
+     *     agent_count: int,
+     *     denied_count: int,
+     *     agent_activity: list<array{
+     *         id: string,
+     *         occurred_at: string,
+     *         actor_id: string,
+     *         actor_display_name: string,
+     *         actor_type: string,
+     *         on_behalf_of: ?string,
+     *         on_behalf_of_label: ?string,
+     *         operation: string,
+     *         target: ?string,
+     *         success: bool,
+     *         dry_run: bool,
+     *         error: ?string,
+     *     }>,
+     *     denied_attempts: list<array{
+     *         id: string,
+     *         occurred_at: string,
+     *         actor_id: string,
+     *         actor_display_name: string,
+     *         actor_type: string,
+     *         on_behalf_of: ?string,
+     *         on_behalf_of_label: ?string,
+     *         operation: string,
+     *         target: ?string,
+     *         success: bool,
+     *         dry_run: bool,
+     *         error: ?string,
+     *     }>,
+     * }
+     */
+    private function loadServerFilteredAuditSummary(ExecutionContext $context, AuditListCapabilities $capabilities): array
+    {
+        $agentInput = [
+            'actor_type' => ActorType::Agent->value,
+            'limit' => $capabilities->excludeOperations ? self::AUDIT_DISPLAY_LIMIT : self::AUDIT_FETCH_LIMIT,
+        ];
+        if ($capabilities->excludeOperations) {
+            $agentInput['exclude_operations'] = AuditListQueryHelper::readOnlyOperations($this->operationRegistry);
+        }
+
+        try {
+            $agentResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'audit.list',
+                input: $agentInput,
+                context: $context,
+            ));
+            $deniedResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'audit.list',
+                input: [
+                    'success' => false,
+                    'limit' => self::AUDIT_FETCH_LIMIT,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return self::unpermittedAuditSummary();
+        }
+
+        $rawAgentRecords = is_array($agentResult->data['records'] ?? null) ? $agentResult->data['records'] : [];
+        $agentActivity = [];
+        foreach ($rawAgentRecords as $rawRecord) {
+            if (!is_array($rawRecord)) {
+                continue;
+            }
+
+            $entry = $this->normalizeAuditRecord($rawRecord)['entry'];
+            if ($entry['actor_type'] === ActorType::Agent->value && $this->isMutatingOperation($entry['operation'])) {
+                $agentActivity[] = $entry;
+            }
+        }
+
+        $agentCount = $capabilities->excludeOperations && is_int($agentResult->data['total'] ?? null)
+            ? $agentResult->data['total']
+            : count($agentActivity);
+
+        $rawDeniedRecords = is_array($deniedResult->data['records'] ?? null) ? $deniedResult->data['records'] : [];
+        $deniedAttempts = [];
+        foreach ($rawDeniedRecords as $rawRecord) {
+            if (!is_array($rawRecord)) {
+                continue;
+            }
+
+            $normalized = $this->normalizeAuditRecord($rawRecord);
+            if (!$normalized['entry']['success'] && $normalized['is_authorization_denial']) {
+                $deniedAttempts[] = $normalized['entry'];
+            }
+        }
+
+        return [
+            'permitted' => true,
+            'agent_count' => $agentCount,
+            'denied_count' => count($deniedAttempts),
+            'agent_activity' => array_slice($agentActivity, 0, self::AUDIT_DISPLAY_LIMIT),
+            'denied_attempts' => array_slice($deniedAttempts, 0, self::AUDIT_DISPLAY_LIMIT),
+        ];
+    }
+
+    /**
+     * @return array{
+     *     permitted: false,
+     *     agent_count: int,
+     *     denied_count: int,
+     *     agent_activity: list<never>,
+     *     denied_attempts: list<never>,
+     * }
+     */
+    private static function unpermittedAuditSummary(): array
+    {
+        return [
+            'permitted' => false,
+            'agent_count' => 0,
+            'denied_count' => 0,
+            'agent_activity' => [],
+            'denied_attempts' => [],
+        ];
+    }
+
+    /**
+     * @param array<array-key, mixed> $rawRecord
+     *
+     * @return array{
+     *     entry: array{
+     *         id: string,
+     *         occurred_at: string,
+     *         actor_id: string,
+     *         actor_display_name: string,
+     *         actor_type: string,
+     *         on_behalf_of: ?string,
+     *         on_behalf_of_label: ?string,
+     *         operation: string,
+     *         target: ?string,
+     *         success: bool,
+     *         dry_run: bool,
+     *         error: ?string,
+     *     },
+     *     is_authorization_denial: bool,
+     * }
+     */
+    private function normalizeAuditRecord(array $rawRecord): array
+    {
+        $metadata = is_array($rawRecord['metadata'] ?? null) ? $rawRecord['metadata'] : [];
+        $error = is_string($metadata['error'] ?? null) ? $metadata['error'] : null;
+        $stage = is_string($metadata['stage'] ?? null) ? $metadata['stage'] : null;
+        $exception = is_string($metadata['exception'] ?? null) ? $metadata['exception'] : null;
+
+        $actorId = is_string($rawRecord['actor_id'] ?? null) ? $rawRecord['actor_id'] : '';
+        $actorType = is_string($rawRecord['actor_type'] ?? null) ? $rawRecord['actor_type'] : '';
+        $onBehalfOf = is_string($rawRecord['on_behalf_of'] ?? null) && $rawRecord['on_behalf_of'] !== ''
+            ? $rawRecord['on_behalf_of']
+            : null;
+
+        $isAuthorizationDenial = $stage === 'authorization'
+            || ($exception !== null && is_a($exception, AuthorizationException::class, true));
+
+        return [
+            'entry' => [
                 'id' => is_string($rawRecord['id'] ?? null) ? $rawRecord['id'] : '',
                 'occurred_at' => is_string($rawRecord['occurred_at'] ?? null) ? $rawRecord['occurred_at'] : '',
                 'actor_id' => $actorId,
@@ -574,26 +744,8 @@ final readonly class DashboardController
                 'success' => (bool) ($rawRecord['success'] ?? false),
                 'dry_run' => (bool) ($rawRecord['dry_run'] ?? false),
                 'error' => $error,
-            ];
-
-            if ($entry['actor_type'] === ActorType::Agent->value && $this->isMutatingOperation($entry['operation'])) {
-                $agentActivity[] = $entry;
-            }
-
-            $isAuthorizationDenial = $stage === 'authorization'
-                || ($exception !== null && is_a($exception, AuthorizationException::class, true));
-
-            if (!$entry['success'] && $isAuthorizationDenial) {
-                $deniedAttempts[] = $entry;
-            }
-        }
-
-        return [
-            'permitted' => true,
-            'agent_count' => count($agentActivity),
-            'denied_count' => count($deniedAttempts),
-            'agent_activity' => array_slice($agentActivity, 0, self::AUDIT_DISPLAY_LIMIT),
-            'denied_attempts' => array_slice($deniedAttempts, 0, self::AUDIT_DISPLAY_LIMIT),
+            ],
+            'is_authorization_denial' => $isAuthorizationDenial,
         ];
     }
 
@@ -688,11 +840,7 @@ final readonly class DashboardController
 
     private function isMutatingOperation(string $operationName): bool
     {
-        if ($this->operationRegistry !== null && $this->operationRegistry->has($operationName)) {
-            return $this->operationRegistry->get($operationName)->metadata()->mutatesState;
-        }
-
-        return true;
+        return AuditListQueryHelper::isMutatingOperation($operationName, $this->operationRegistry);
     }
 
     private function resolveActorLabel(string $actorId, ?string $actorType = null): string
