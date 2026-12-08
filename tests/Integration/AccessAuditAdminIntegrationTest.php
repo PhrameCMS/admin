@@ -16,11 +16,15 @@ use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Audit\AuditRecord;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
+use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
@@ -31,6 +35,7 @@ use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\TokenAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
@@ -1194,6 +1199,405 @@ final class AccessAuditAdminIntegrationTest extends TestCase
             updatedAt: $now,
             passwordHash: password_hash('partial-password', PASSWORD_ARGON2ID),
         ));
+    }
+
+    public function testUsersSetPasswordRoleFilteringAccountSelfServiceAndAgentTokenDefaults(): void
+    {
+        // Unauthenticated GET /admin/account redirects to login
+        $unauthAccount = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/account'),
+        );
+        self::assertSame(302, $unauthAccount->getStatusCode());
+        self::assertSame('/admin/login', $unauthAccount->getHeaderLine('Location'));
+
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+        [$partialCookie] = $this->login('partial', 'partial-password');
+
+        // 1. Topbar account popover links to /admin/account; /admin/users filters out already-assigned roles & simplifies help copy
+        $usersResp = $this->get('/admin/users', $adminCookie);
+        self::assertSame(200, $usersResp->getStatusCode());
+        $usersHtml = (string) $usersResp->getBody();
+        self::assertStringContainsString('href="/admin/account"', $usersHtml);
+        self::assertStringContainsString('Account &amp; Password', $usersHtml);
+        self::assertStringContainsString('Set Password', $usersHtml);
+        self::assertStringNotContainsString('via <code>user.create</code>', $usersHtml);
+
+        // Assign all remaining roles to partial so "All roles assigned" renders for partial
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+        foreach ($roleRepo->list(100, 0) as $role) {
+            if ($role->id !== 'role_partial') {
+                self::assertSame(302, $this->post('/admin/users/assign-role', $adminCookie, [
+                    '_csrf' => $adminCsrf,
+                    'user_id' => 'usr_partial',
+                    'role_id' => $role->id,
+                ])->getStatusCode());
+            }
+        }
+        $usersAfterAllRolesHtml = (string) $this->get('/admin/users', $adminCookie)->getBody();
+        self::assertStringContainsString('All roles assigned', $usersAfterAllRolesHtml);
+
+        // 2. Admin Set Password resets another user's password via OperationBus (user.set_password) and revokes active sessions
+        $mismatchResp = $this->post('/admin/users/set-password', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'user_id' => 'usr_partial',
+            'password' => 'SecretNewPass123!',
+            'password_confirm' => 'DifferentPass999!',
+            'revoke_sessions' => '1',
+        ]);
+        self::assertSame(422, $mismatchResp->getStatusCode());
+        $mismatchHtml = (string) $mismatchResp->getBody();
+        self::assertStringContainsString('do not match', $mismatchHtml);
+        self::assertStringNotContainsString('SecretNewPass123!', $mismatchHtml);
+        self::assertStringNotContainsString('DifferentPass999!', $mismatchHtml);
+
+        $shortPwResp = $this->post('/admin/users/set-password', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'user_id' => 'usr_partial',
+            'password' => 'short',
+            'password_confirm' => 'short',
+            'revoke_sessions' => '1',
+        ]);
+        self::assertSame(422, $shortPwResp->getStatusCode());
+
+        $resetResp = $this->post('/admin/users/set-password', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'user_id' => 'usr_partial',
+            'password' => 'NewAdminSetPass123!',
+            'password_confirm' => 'NewAdminSetPass123!',
+            'revoke_sessions' => '1',
+        ]);
+        self::assertSame(302, $resetResp->getStatusCode());
+        self::assertSame('/admin/users?status=password_updated', $resetResp->getHeaderLine('Location'));
+
+        // Partial's prior session was revoked -> redirected to /admin/login; new password works!
+        self::assertSame(302, $this->get('/admin/account', $partialCookie)->getStatusCode());
+        [$newPartialCookie] = $this->login('partial', 'NewAdminSetPass123!');
+        self::assertSame(200, $this->get('/admin/account', $newPartialCookie)->getStatusCode());
+
+        // Limited user without user.write receives 403 on admin set-password AND on /admin/account POST
+        [$limitedCookie, $limitedCsrf] = $this->login('limited', 'limited-password');
+        self::assertSame(403, $this->post('/admin/users/set-password', $limitedCookie, [
+            '_csrf' => $limitedCsrf,
+            'user_id' => 'usr_partial',
+            'password' => 'ForbiddenPass123!',
+            'password_confirm' => 'ForbiddenPass123!',
+        ])->getStatusCode());
+        self::assertSame(403, $this->post('/admin/account', $limitedCookie, [
+            '_csrf' => $limitedCsrf,
+            'new_password' => 'ForbiddenPass123!',
+            'confirm_password' => 'ForbiddenPass123!',
+        ])->getStatusCode());
+
+        // Missing CSRF returns 403
+        self::assertSame(403, $this->post('/admin/account', $adminCookie, [
+            'new_password' => 'NoCsrfPass123!',
+            'confirm_password' => 'NoCsrfPass123!',
+        ])->getStatusCode());
+
+        // 3. Self-service /admin/account updates ONLY the signed-in actor's password (ignores spoofed user_id)
+        $accountGet = $this->get('/admin/account', $adminCookie);
+        self::assertSame(200, $accountGet->getStatusCode());
+        self::assertSecurityHeadersPresent($accountGet);
+        self::assertStringContainsString('Change Password', (string) $accountGet->getBody());
+
+        $accountMismatch = $this->post('/admin/account', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'new_password' => 'SelfPassOne123!',
+            'confirm_password' => 'SelfPassTwo123!',
+        ]);
+        self::assertSame(422, $accountMismatch->getStatusCode());
+        self::assertStringNotContainsString('SelfPassOne123!', (string) $accountMismatch->getBody());
+
+        $accountUpdateKeepSession = $this->post('/admin/account', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'user_id' => 'usr_partial', // must be ignored in favor of actor's own ID (usr_admin)
+            'new_password' => 'AdminUpdatedSelf123!',
+            'confirm_password' => 'AdminUpdatedSelf123!',
+            'revoke_sessions' => '0',
+        ]);
+        self::assertSame(302, $accountUpdateKeepSession->getStatusCode());
+        self::assertSame('/admin/account?status=password_updated', $accountUpdateKeepSession->getHeaderLine('Location'));
+
+        // Current session still works, admin's password changed, and partial's password was NOT changed
+        $accountSavedResp = $this->get('/admin/account?status=password_updated', $adminCookie);
+        self::assertSame(200, $accountSavedResp->getStatusCode());
+        self::assertStringContainsString('Your password has been updated successfully.', (string) $accountSavedResp->getBody());
+        [$reloggedAdminCookie, $reloggedAdminCsrf] = $this->login('admin', 'AdminUpdatedSelf123!');
+        self::assertNotSame('', $reloggedAdminCookie);
+        // Partial can still log in with their own password (proving spoofed user_id was ignored)
+        self::assertNotEmpty($this->login('partial', 'NewAdminSetPass123!'));
+
+        // Self-service with revoke_sessions=1 revokes sessions and redirects to /admin/login
+        $accountUpdateRevoke = $this->post('/admin/account', $reloggedAdminCookie, [
+            '_csrf' => $reloggedAdminCsrf,
+            'new_password' => 'AdminUpdatedAgain123!',
+            'confirm_password' => 'AdminUpdatedAgain123!',
+            'revoke_sessions' => '1',
+        ]);
+        self::assertSame(302, $accountUpdateRevoke->getStatusCode());
+        self::assertSame('/admin/login', $accountUpdateRevoke->getHeaderLine('Location'));
+        self::assertSame(302, $this->get('/admin/account', $reloggedAdminCookie)->getStatusCode());
+
+        // 4. AI Agent Tokens: Issued Tokens table appears BEFORE Mint Token form, default TTL is 720 (30 days), and 1-click Scope Presets render
+        [$freshAdminCookie] = $this->login('admin', 'AdminUpdatedAgain123!');
+        $tokensResp = $this->get('/admin/agent-tokens', $freshAdminCookie);
+        self::assertSame(200, $tokensResp->getStatusCode());
+        $tokensHtml = (string) $tokensResp->getBody();
+
+        $issuedPos = strpos($tokensHtml, 'Issued AI Agent Tokens');
+        $mintPos = strpos($tokensHtml, 'Mint Scoped AI Agent Token');
+        self::assertNotFalse($issuedPos);
+        self::assertNotFalse($mintPos);
+        self::assertLessThan($mintPos, $issuedPos, 'Issued AI Agent Tokens table must appear above the Mint Token form.');
+
+        self::assertStringContainsString('href="#mint-agent-token"', $tokensHtml);
+        self::assertStringContainsString('+ Mint Agent Token', $tokensHtml);
+        self::assertMatchesRegularExpression('/<option[^>]*value="720"[^>]*selected[^>]*>30 days<\/option>/s', $tokensHtml);
+        self::assertStringContainsString('data-scope-preset="editorial_drafter"', $tokensHtml);
+        self::assertStringContainsString('Editorial Drafter', $tokensHtml);
+        self::assertStringContainsString('data-scope-preset="proposal_only"', $tokensHtml);
+        self::assertStringContainsString('Proposal-Only Agent', $tokensHtml);
+        self::assertStringContainsString('data-scope-preset="read_only_auditor"', $tokensHtml);
+        self::assertStringContainsString('Read-Only Auditor', $tokensHtml);
+    }
+
+    public function testUpstreamUserAndRoleLifecycleWiringWhenOperationsRegistered(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+        $registry = $this->kernel->container()->get(OperationRegistry::class);
+        self::assertInstanceOf(OperationRegistry::class, $registry);
+
+        if (!$registry->has('user.update')) {
+            // Controls stay hidden when operations are not installed, and direct POST returns 422 cleanly
+            $usersBefore = (string) $this->get('/admin/users', $cookie)->getBody();
+            self::assertStringNotContainsString('/admin/users/update', $usersBefore);
+            self::assertStringNotContainsString('/admin/users/revoke-role', $usersBefore);
+
+            $rolesBefore = (string) $this->get('/admin/roles', $cookie)->getBody();
+            self::assertStringNotContainsString('/admin/roles/delete', $rolesBefore);
+
+            self::assertSame(422, $this->post('/admin/users/update', $cookie, [
+                '_csrf' => $csrf,
+                'user_id' => 'usr_partial',
+                'email' => 'new@example.com',
+            ])->getStatusCode());
+            self::assertSame(422, $this->post('/admin/users/revoke-role', $cookie, [
+                '_csrf' => $csrf,
+                'user_id' => 'usr_partial',
+                'role_id' => 'role_partial',
+            ])->getStatusCode());
+            self::assertSame(422, $this->post('/admin/roles/update', $cookie, [
+                '_csrf' => $csrf,
+                'role_id' => 'role_partial',
+                'label' => 'Updated Partial',
+                'permissions' => ['user.read'],
+            ])->getStatusCode());
+            self::assertSame(422, $this->post('/admin/roles/delete', $cookie, [
+                '_csrf' => $csrf,
+                'role_id' => 'role_partial',
+            ])->getStatusCode());
+
+            // Register PhrameCMS/user#5 & #6 contract stub operations
+            $registry->register(self::createStubAccessOperation(
+                name: 'user.update',
+                requiredPermissions: ['user.write'],
+                requiredKeys: ['user_id'],
+                properties: [
+                    'user_id' => ['type' => 'string', 'minLength' => 1],
+                    'email' => ['type' => 'string'],
+                    'active' => ['type' => 'boolean'],
+                ],
+                conflictTrigger: 'lockout@example.com',
+            ));
+            $registry->register(self::createStubAccessOperation(
+                name: 'user.revoke_role',
+                requiredPermissions: ['user.admin'],
+                requiredKeys: ['user_id', 'role_id'],
+                properties: [
+                    'user_id' => ['type' => 'string', 'minLength' => 1],
+                    'role_id' => ['type' => 'string', 'minLength' => 1],
+                ],
+                conflictTrigger: 'role_admin',
+            ));
+            $registry->register(self::createStubAccessOperation(
+                name: 'role.update',
+                requiredPermissions: ['role.admin'],
+                requiredKeys: ['role_id'],
+                properties: [
+                    'role_id' => ['type' => 'string', 'minLength' => 1],
+                    'label' => ['type' => 'string'],
+                    'permissions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                ],
+            ));
+            $registry->register(self::createStubAccessOperation(
+                name: 'role.delete',
+                requiredPermissions: ['role.admin'],
+                requiredKeys: ['role_id'],
+                properties: [
+                    'role_id' => ['type' => 'string', 'minLength' => 1],
+                ],
+                conflictTrigger: 'role_admin',
+            ));
+        }
+
+        // UI controls light up automatically
+        $usersWithOps = (string) $this->get('/admin/users', $cookie)->getBody();
+        self::assertStringContainsString('/admin/users/update', $usersWithOps);
+        self::assertStringContainsString('/admin/users/revoke-role', $usersWithOps);
+
+        $rolesWithOps = (string) $this->get('/admin/roles?edit_role=role_partial', $cookie)->getBody();
+        self::assertStringContainsString('/admin/roles/update', $rolesWithOps);
+        self::assertStringContainsString('/admin/roles/delete', $rolesWithOps);
+        self::assertStringContainsString('Edit RBAC Role', $rolesWithOps);
+
+        // Dry-run previews + live updates + lockout conflict 422
+        $userPreview = $this->post('/admin/users/update', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'user_id' => 'usr_partial',
+            'email' => 'updated@example.com',
+            'active' => '0',
+        ]);
+        self::assertSame(200, $userPreview->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Update User Account', (string) $userPreview->getBody());
+
+        self::assertSame(422, $this->post('/admin/users/update', $cookie, [
+            '_csrf' => $csrf,
+            'user_id' => 'usr_partial',
+            'email' => 'lockout@example.com',
+            'active' => '0',
+        ])->getStatusCode());
+
+        $userLive = $this->post('/admin/users/update', $cookie, [
+            '_csrf' => $csrf,
+            'user_id' => 'usr_partial',
+            'email' => 'updated@example.com',
+            'active' => '0',
+        ]);
+        self::assertSame(302, $userLive->getStatusCode());
+        self::assertSame('/admin/users?status=user_updated', $userLive->getHeaderLine('Location'));
+
+        $revokePreview = $this->post('/admin/users/revoke-role', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'user_id' => 'usr_partial',
+            'role_id' => 'role_partial',
+        ]);
+        self::assertSame(200, $revokePreview->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Revoke Role', (string) $revokePreview->getBody());
+
+        $revokeLive = $this->post('/admin/users/revoke-role', $cookie, [
+            '_csrf' => $csrf,
+            'user_id' => 'usr_partial',
+            'role_id' => 'role_partial',
+        ]);
+        self::assertSame(302, $revokeLive->getStatusCode());
+        self::assertSame('/admin/users?status=role_revoked', $revokeLive->getHeaderLine('Location'));
+
+        $roleUpdatePreview = $this->post('/admin/roles/update', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'role_id' => 'role_partial',
+            'label' => 'Updated Partial Role',
+            'permissions' => ['user.read', 'role.read'],
+        ]);
+        self::assertSame(200, $roleUpdatePreview->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Update RBAC Role', (string) $roleUpdatePreview->getBody());
+
+        $roleUpdateLive = $this->post('/admin/roles/update', $cookie, [
+            '_csrf' => $csrf,
+            'role_id' => 'role_partial',
+            'label' => 'Updated Partial Role',
+            'permissions' => ['user.read', 'role.read'],
+        ]);
+        self::assertSame(302, $roleUpdateLive->getStatusCode());
+        self::assertSame('/admin/roles?status=role_updated', $roleUpdateLive->getHeaderLine('Location'));
+
+        $roleDeletePreview = $this->post('/admin/roles/delete', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'role_id' => 'role_partial',
+        ]);
+        self::assertSame(200, $roleDeletePreview->getStatusCode());
+        self::assertStringContainsString('Dry-Run Preview — Delete RBAC Role', (string) $roleDeletePreview->getBody());
+
+        $roleDeleteLive = $this->post('/admin/roles/delete', $cookie, [
+            '_csrf' => $csrf,
+            'role_id' => 'role_partial',
+        ]);
+        self::assertSame(302, $roleDeleteLive->getStatusCode());
+        self::assertSame('/admin/roles?status=role_deleted', $roleDeleteLive->getHeaderLine('Location'));
+
+        // RBAC: limited user gets 403 on all 4 upstream operations
+        [$limitedCookie, $limitedCsrf] = $this->login('limited', 'limited-password');
+        self::assertSame(403, $this->post('/admin/users/update', $limitedCookie, ['_csrf' => $limitedCsrf, 'user_id' => 'usr_partial', 'email' => 'x@example.com'])->getStatusCode());
+        self::assertSame(403, $this->post('/admin/users/revoke-role', $limitedCookie, ['_csrf' => $limitedCsrf, 'user_id' => 'usr_partial', 'role_id' => 'role_partial'])->getStatusCode());
+        self::assertSame(403, $this->post('/admin/roles/update', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial', 'label' => 'Nope', 'permissions' => ['user.read']])->getStatusCode());
+        self::assertSame(403, $this->post('/admin/roles/delete', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial'])->getStatusCode());
+    }
+
+    /**
+     * @param list<string> $requiredPermissions
+     * @param list<string> $requiredKeys
+     * @param array<string, array<string, mixed>> $properties
+     */
+    private static function createStubAccessOperation(
+        string $name,
+        array $requiredPermissions,
+        array $requiredKeys,
+        array $properties,
+        ?string $conflictTrigger = null,
+    ): OperationInterface {
+        return new class ($name, $requiredPermissions, $requiredKeys, $properties, $conflictTrigger) implements OperationInterface {
+            /**
+             * @param list<string> $requiredPermissions
+             * @param list<string> $requiredKeys
+             * @param array<string, array<string, mixed>> $properties
+             */
+            public function __construct(
+                private readonly string $name,
+                private readonly array $requiredPermissions,
+                private readonly array $requiredKeys,
+                private readonly array $properties,
+                private readonly ?string $conflictTrigger,
+            ) {}
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: $this->name,
+                    description: 'Stub ' . $this->name,
+                    inputSchema: [
+                        'type' => 'object',
+                        'required' => $this->requiredKeys,
+                        'properties' => $this->properties,
+                        'additionalProperties' => false,
+                    ],
+                    outputSchema: ['type' => 'object'],
+                    requiredPermissions: $this->requiredPermissions,
+                    mutatesState: true,
+                    supportsDryRun: true,
+                );
+            }
+
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                if ($this->conflictTrigger !== null && in_array($this->conflictTrigger, $input, true)) {
+                    throw new UserException('Action blocked by lockout guardrail.');
+                }
+
+                return new OperationResult(
+                    data: ['updated' => !$context->dryRun],
+                    dryRun: $context->dryRun,
+                    diff: [
+                        'before' => ['state' => 'before'],
+                        'after' => $input,
+                    ],
+                    target: $this->name,
+                );
+            }
+        };
     }
 
     /**

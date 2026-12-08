@@ -1257,6 +1257,81 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('&quot;pattern&quot;: &quot;^#[0-9a-fA-F]{6}$&quot;', $schemaHtml);
     }
 
+    public function testConfigSyncSafeDefaultsPrefixFilterChipsAndSnapshotPagination(): void
+    {
+        $this->setConfig('entity.type.article', ['id' => 'article', 'label' => 'Article']);
+        $this->setConfig('admin.settings', ['theme' => 'default', 'brand_name' => 'PhrameCMS']);
+        $this->setConfig('site.active_only', ['keep' => true]);
+
+        // Pre-populate sync storage with an extra file that must NOT be deleted when delete_extra is omitted/unchecked
+        $this->syncStorage->write('site.sync_extra', ['preserve' => true]);
+        $this->syncStorage->write('admin.settings', ['theme' => 'default', 'brand_name' => 'Synced Brand']);
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. GET /admin/config renders delete_extra & delete_missing unchecked by default + quick prefix filter chips
+        $indexResp = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $indexResp->getStatusCode());
+        $indexHtml = (string) $indexResp->getBody();
+
+        self::assertStringContainsString('<input type="checkbox" name="delete_extra" value="1">', $indexHtml);
+        self::assertStringContainsString('<input type="checkbox" name="delete_missing" value="1">', $indexHtml);
+        self::assertStringNotContainsString('name="delete_extra" value="1" checked', $indexHtml);
+        self::assertStringNotContainsString('name="delete_missing" value="1" checked', $indexHtml);
+        self::assertStringContainsString('href="/admin/config?prefix=entity."', $indexHtml);
+        self::assertStringContainsString('href="/admin/config?prefix=admin."', $indexHtml);
+        self::assertStringContainsString('Showing latest ', $indexHtml);
+
+        // 2. Quick prefix chip filtering works for entity.* and admin.*
+        $entityChipResp = $this->get('/admin/config?prefix=entity.', $cookie);
+        self::assertSame(200, $entityChipResp->getStatusCode());
+        $entityChipHtml = (string) $entityChipResp->getBody();
+        self::assertStringContainsString('entity.type.article', $entityChipHtml);
+        self::assertStringContainsString('class="filter-chip is-active"', $entityChipHtml);
+
+        $adminChipResp = $this->get('/admin/config?prefix=admin.', $cookie);
+        self::assertSame(200, $adminChipResp->getStatusCode());
+        self::assertStringContainsString('admin.settings', (string) $adminChipResp->getBody());
+
+        // 3. Export without delete_extra does NOT delete extra files in sync storage
+        $safeExport = $this->post('/admin/config/export', $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(302, $safeExport->getStatusCode());
+        self::assertSame('/admin/config?status=exported', $safeExport->getHeaderLine('Location'));
+        self::assertNotNull($this->syncStorage->read('site.sync_extra'), 'Export must not delete extra sync files unless delete_extra=1 is checked.');
+
+        // 4. Import without delete_missing does NOT delete active configs missing from sync storage
+        $this->syncStorage->delete('site.active_only');
+        $safeImport = $this->post('/admin/config/import', $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(302, $safeImport->getStatusCode());
+        self::assertSame('/admin/config?status=imported', $safeImport->getHeaderLine('Location'));
+        self::assertSame(['keep' => true], $this->getConfig('site.active_only'), 'Import must not delete missing active configs unless delete_missing=1 is checked.');
+
+        // 5. Snapshot windowing & pagination (>20 snapshots)
+        for ($i = 1; $i <= 23; ++$i) {
+            $this->setConfig('site.counter', ['n' => $i], 'Bump #' . $i);
+        }
+
+        $totalSnapshots = count($this->listSnapshots());
+        self::assertGreaterThan(20, $totalSnapshots);
+
+        $page1Resp = $this->get('/admin/config', $cookie);
+        self::assertSame(200, $page1Resp->getStatusCode());
+        $page1Html = (string) $page1Resp->getBody();
+        self::assertStringContainsString(sprintf('Showing latest 20 of %d snapshots', $totalSnapshots), $page1Html);
+        self::assertStringContainsString('Page 1 of 2', $page1Html);
+        self::assertStringContainsString('snapshot_page=2', $page1Html);
+
+        $page2Resp = $this->get('/admin/config?snapshot_page=2', $cookie);
+        self::assertSame(200, $page2Resp->getStatusCode());
+        $page2Html = (string) $page2Resp->getBody();
+        self::assertStringContainsString(sprintf('Showing 21–%d of %d snapshots', $totalSnapshots, $totalSnapshots), $page2Html);
+        self::assertStringContainsString('Page 2 of 2', $page2Html);
+    }
+
     private function systemContext(): ExecutionContext
     {
         return new ExecutionContext(

@@ -16,6 +16,10 @@
         </div>
     {% endif %}
 
+    {% if dry_run_preview is not null %}
+        {% include 'partials/diff_preview.html.twig' with { diff: dry_run_preview, csrf_token: csrf_token } only %}
+    {% endif %}
+
     <section class="kpi-grid" aria-label="User summary">
         <div class="kpi-card">
             <p class="kpi-label">Users</p>
@@ -46,6 +50,7 @@
                             <th>Roles</th>
                             <th>Created</th>
                             <th>Assign Role</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -67,44 +72,155 @@
                                     {% else %}
                                         <div class="badge-list">
                                             {% for roleId in user.role_ids %}
-                                                <span class="badge badge-actor-human">
-                                                    {{ role_labels[roleId] ?? roleId }}
-                                                </span>
+                                                {% set roleLabel = role_labels[roleId] ?? roleId %}
+                                                {% if capabilities.user_revoke_role %}
+                                                    <span class="badge badge-actor-human role-badge-pill">
+                                                        <span>{{ roleLabel }}</span>
+                                                        <form class="inline-form" method="post" action="/admin/users/revoke-role">
+                                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                            <input type="hidden" name="user_id" value="{{ user.id }}">
+                                                            <input type="hidden" name="role_id" value="{{ roleId }}">
+                                                            <button
+                                                                type="submit"
+                                                                class="role-revoke-btn"
+                                                                aria-label="Revoke {{ roleLabel }} from {{ user.username }}"
+                                                                title="Revoke {{ roleLabel }}"
+                                                                data-confirm="Revoke role {{ roleLabel }} from {{ user.username }}?"
+                                                                data-confirm-title="Revoke Role"
+                                                                data-confirm-label="Revoke Role"
+                                                            >&times;</button>
+                                                        </form>
+                                                    </span>
+                                                {% else %}
+                                                    <span class="badge badge-actor-human">
+                                                        {{ roleLabel }}
+                                                    </span>
+                                                {% endif %}
                                             {% endfor %}
                                         </div>
                                     {% endif %}
                                 </td>
                                 <td>{{ user.created_at }}</td>
                                 <td>
-                                    <form class="filter-inline-form" method="post" action="/admin/users/assign-role">
-                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                                        <input type="hidden" name="user_id" value="{{ user.id }}">
-                                        {% if roles is not empty %}
-                                            <select
-                                                class="form-select"
-                                                name="role_id"
-                                                aria-label="Select role for {{ user.username }}"
-                                                required
-                                            >
-                                                <option value="">Choose role…</option>
-                                                {% for role in roles %}
-                                                    <option value="{{ role.id }}">
-                                                        {{ role.label }} ({{ role.name }})
-                                                    </option>
-                                                {% endfor %}
-                                            </select>
-                                        {% else %}
-                                            <input
-                                                class="form-input"
-                                                type="text"
-                                                name="role_id"
-                                                placeholder="Role ID"
-                                                aria-label="Role ID for {{ user.username }}"
-                                                required
-                                            >
+                                    {% if roles is not empty and user.unassigned_roles is empty %}
+                                        <span class="muted-text">All roles assigned</span>
+                                    {% else %}
+                                        <form class="user-assign-role-form" method="post" action="/admin/users/assign-role">
+                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                            <input type="hidden" name="user_id" value="{{ user.id }}">
+                                            {% if roles is not empty %}
+                                                <select
+                                                    class="form-select form-select-compact"
+                                                    name="role_id"
+                                                    aria-label="Select role for {{ user.username }}"
+                                                    required
+                                                >
+                                                    <option value="">Choose role…</option>
+                                                    {% for role in user.unassigned_roles %}
+                                                        <option value="{{ role.id }}">
+                                                            {{ role.label }} ({{ role.name }})
+                                                        </option>
+                                                    {% endfor %}
+                                                </select>
+                                            {% else %}
+                                                <input
+                                                    class="form-input form-input-compact"
+                                                    type="text"
+                                                    name="role_id"
+                                                    placeholder="Role ID"
+                                                    aria-label="Role ID for {{ user.username }}"
+                                                    required
+                                                >
+                                            {% endif %}
+                                            <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
+                                        </form>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <div class="user-row-actions">
+                                        <details class="inline-action-panel">
+                                            <summary class="btn btn-secondary btn-sm">Set Password</summary>
+                                            <form class="form-stack inline-action-form" method="post" action="/admin/users/set-password">
+                                                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                <input type="hidden" name="user_id" value="{{ user.id }}">
+
+                                                <div class="form-field">
+                                                    <label class="form-label" for="pw-{{ user.id }}">New Password</label>
+                                                    <input
+                                                        class="form-input"
+                                                        id="pw-{{ user.id }}"
+                                                        type="password"
+                                                        name="password"
+                                                        minlength="8"
+                                                        autocomplete="new-password"
+                                                        placeholder="Min 8 characters"
+                                                        required
+                                                    >
+                                                </div>
+
+                                                <div class="form-field">
+                                                    <label class="form-label" for="pw-confirm-{{ user.id }}">Confirm Password</label>
+                                                    <input
+                                                        class="form-input"
+                                                        id="pw-confirm-{{ user.id }}"
+                                                        type="password"
+                                                        name="password_confirm"
+                                                        minlength="8"
+                                                        autocomplete="new-password"
+                                                        placeholder="Repeat password"
+                                                        required
+                                                    >
+                                                </div>
+
+                                                <div class="form-field">
+                                                    <input type="hidden" name="revoke_sessions" value="0">
+                                                    <label class="form-checkbox">
+                                                        <input type="checkbox" name="revoke_sessions" value="1" checked>
+                                                        <span>Revoke active sessions</span>
+                                                    </label>
+                                                </div>
+
+                                                <div class="form-actions">
+                                                    <button type="submit" class="btn btn-primary btn-sm">Save Password</button>
+                                                </div>
+                                            </form>
+                                        </details>
+
+                                        {% if capabilities.user_update %}
+                                            <details class="inline-action-panel">
+                                                <summary class="btn btn-secondary btn-sm">Edit</summary>
+                                                <form class="form-stack inline-action-form" method="post" action="/admin/users/update">
+                                                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                    <input type="hidden" name="user_id" value="{{ user.id }}">
+
+                                                    <div class="form-field">
+                                                        <label class="form-label" for="edit-email-{{ user.id }}">Email</label>
+                                                        <input
+                                                            class="form-input"
+                                                            id="edit-email-{{ user.id }}"
+                                                            type="email"
+                                                            name="email"
+                                                            value="{{ user.email }}"
+                                                            required
+                                                        >
+                                                    </div>
+
+                                                    <div class="form-field">
+                                                        <input type="hidden" name="active" value="0">
+                                                        <label class="form-checkbox">
+                                                            <input type="checkbox" name="active" value="1"{% if user.active %} checked{% endif %}>
+                                                            <span>Account is active</span>
+                                                        </label>
+                                                    </div>
+
+                                                    <div class="form-actions">
+                                                        <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                                                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview</button>
+                                                    </div>
+                                                </form>
+                                            </details>
                                         {% endif %}
-                                        <button type="submit" class="btn btn-secondary btn-sm">Assign</button>
-                                    </form>
+                                    </div>
                                 </td>
                             </tr>
                         {% endfor %}
@@ -166,7 +282,7 @@
                     autocomplete="new-password"
                     placeholder="Leave blank to provision without a password"
                 >
-                <span class="form-help">Passwords are hashed with Argon2id via <code>user.create</code> and never displayed again.</span>
+                <span class="form-help">Passwords are securely hashed and never displayed again.</span>
             </div>
 
             <div class="form-field">

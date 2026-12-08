@@ -189,6 +189,13 @@
                                         <div class="admin-account-caption">Signed in as</div>
                                         <div class="admin-account-identity">{{ actor_label }}</div>
                                     </div>
+                                    <a class="admin-account-menu-item" href="/admin/account">
+                                        <svg class="admin-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                                        </svg>
+                                        <span>Account &amp; Password</span>
+                                    </a>
                                     {% block account_menu_items %}{% endblock %}
                                     <form class="admin-account-logout-form" method="post" action="/admin/logout">
                                         <input type="hidden" name="_csrf" value="{{ csrf_token }}">

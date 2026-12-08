@@ -98,135 +98,10 @@
         </div>
     </section>
 
-    <section class="card" aria-labelledby="mint-token-heading">
-        <div class="card-header">
-            <h2 id="mint-token-heading" class="card-title">Mint Scoped AI Agent Token</h2>
-            <span class="badge badge-actor-agent">Least-Privilege Scopes</span>
-        </div>
-        <p class="muted-text card-intro">
-            AI Agent Tokens authenticate via Bearer header or <code>PHRAME_MCP_TOKEN</code> and are strictly restricted to their explicit scopes — they never inherit human RBAC roles.
-        </p>
-
-        <form class="form-stack" method="post" action="/admin/agent-tokens/create">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-
-            <div class="builder-grid">
-                <div class="form-field">
-                    <label class="form-label" for="token_name">
-                        Agent Token Name<span class="form-required">*</span>
-                    </label>
-                    <input
-                        class="form-input"
-                        id="token_name"
-                        type="text"
-                        name="name"
-                        value="{{ create_form.name }}"
-                        placeholder="e.g. editorial-draft-assistant"
-                        autocomplete="off"
-                        required
-                    >
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="token_on_behalf_of">On Behalf Of (Human Attribution)</label>
-                    {% if users is not empty %}
-                        <select class="form-select" id="token_on_behalf_of" name="on_behalf_of">
-                            {% for user in users %}
-                                <option
-                                    value="{{ user.id }}"
-                                    {% if user.id == create_form.on_behalf_of %} selected{% endif %}
-                                >{{ user.label }}</option>
-                            {% endfor %}
-                            {% if create_form.on_behalf_of != '' and not on_behalf_of_in_users %}
-                                <option value="{{ create_form.on_behalf_of }}" selected>{{ on_behalf_of_label|default(create_form.on_behalf_of) }}</option>
-                            {% endif %}
-                        </select>
-                    {% else %}
-                        <input
-                            class="form-input"
-                            id="token_on_behalf_of"
-                            type="text"
-                            name="on_behalf_of"
-                            value="{{ create_form.on_behalf_of }}"
-                            placeholder="Defaults to your user ID"
-                            autocomplete="off"
-                        >
-                    {% endif %}
-                    <span class="form-help">Recorded in the immutable audit log for accountability; does not grant human permissions.</span>
-                </div>
-
-                <div class="form-field">
-                    <label class="form-label" for="token_ttl_hours">Expiration (TTL)</label>
-                    <select class="form-select" id="token_ttl_hours" name="ttl_hours">
-                        {% for option in ttl_options %}
-                            <option
-                                value="{{ option.value }}"
-                                {% if option.value == create_form.ttl_hours %} selected{% endif %}
-                            >{{ option.label }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-            </div>
-
-            <div class="form-field">
-                <span class="form-label">Allowed Scopes</span>
-                <div class="permission-groups">
-                    {% for group in scope_groups %}
-                        <fieldset class="permission-group" data-permission-group="{{ group.id }}">
-                            <legend class="permission-group-legend">{{ group.label }}</legend>
-                            <div class="permission-group-header">
-                                <p class="muted-text permission-group-description">{{ group.description }}</p>
-                                <label class="form-checkbox permission-select-all" data-permission-select-all-wrap hidden>
-                                    <input
-                                        type="checkbox"
-                                        data-permission-select-all="{{ group.id }}"
-                                        aria-label="Select all {{ group.label }} scopes"
-                                    >
-                                    <span>Select all</span>
-                                </label>
-                            </div>
-                            <div class="checkbox-grid">
-                                {% for item in group.items %}
-                                    <label class="form-checkbox permission-option">
-                                        <input
-                                            type="checkbox"
-                                            name="scopes[]"
-                                            value="{{ item.value }}"
-                                            data-permission-item="{{ group.id }}"
-                                            {% if item.value in create_form.scopes %} checked{% endif %}
-                                        >
-                                        <span class="permission-option-text">
-                                            <code>{{ item.value }}</code>
-                                            <span class="permission-option-desc">{{ item.description }}</span>
-                                        </span>
-                                    </label>
-                                {% endfor %}
-                            </div>
-                        </fieldset>
-                    {% endfor %}
-                </div>
-            </div>
-
-            <div class="form-field">
-                <label class="form-label" for="token_custom_scopes">Custom Scopes (comma or newline separated)</label>
-                <textarea
-                    class="form-textarea form-textarea-mono"
-                    id="token_custom_scopes"
-                    name="custom_scopes"
-                    rows="2"
-                    placeholder="e.g. entity.content.article.read, entity.content.article.create"
-                >{{ create_form.custom_scopes }}</textarea>
-            </div>
-
-            <div class="form-actions">
-                <button type="submit" class="btn btn-primary">Mint Scoped Agent Token</button>
-            </div>
-        </form>
-    </section>
-
     <section class="card" aria-labelledby="tokens-table-heading">
         <div class="card-header">
             <h2 id="tokens-table-heading" class="card-title">Issued AI Agent Tokens ({{ token_count }})</h2>
+            <a class="btn btn-primary btn-sm" href="#mint-agent-token">+ Mint Agent Token</a>
         </div>
 
         {% if tokens is empty %}
@@ -306,5 +181,147 @@
                 </table>
             </div>
         {% endif %}
+    </section>
+
+    <section class="card" id="mint-agent-token" aria-labelledby="mint-token-heading">
+        <div class="card-header">
+            <h2 id="mint-token-heading" class="card-title">Mint Scoped AI Agent Token</h2>
+            <span class="badge badge-actor-agent">Least-Privilege Scopes</span>
+        </div>
+        <p class="muted-text card-intro">
+            AI Agent Tokens authenticate via Bearer header or <code>PHRAME_MCP_TOKEN</code> and are strictly restricted to their explicit scopes — they never inherit human RBAC roles.
+        </p>
+
+        <form class="form-stack" method="post" action="/admin/agent-tokens/create" data-agent-token-form>
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+            <div class="builder-grid">
+                <div class="form-field">
+                    <label class="form-label" for="token_name">
+                        Agent Token Name<span class="form-required">*</span>
+                    </label>
+                    <input
+                        class="form-input"
+                        id="token_name"
+                        type="text"
+                        name="name"
+                        value="{{ create_form.name }}"
+                        placeholder="e.g. editorial-draft-assistant"
+                        autocomplete="off"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="token_on_behalf_of">On Behalf Of (Human Attribution)</label>
+                    {% if users is not empty %}
+                        <select class="form-select" id="token_on_behalf_of" name="on_behalf_of">
+                            {% for user in users %}
+                                <option
+                                    value="{{ user.id }}"
+                                    {% if user.id == create_form.on_behalf_of %} selected{% endif %}
+                                >{{ user.label }}</option>
+                            {% endfor %}
+                            {% if create_form.on_behalf_of != '' and not on_behalf_of_in_users %}
+                                <option value="{{ create_form.on_behalf_of }}" selected>{{ on_behalf_of_label|default(create_form.on_behalf_of) }}</option>
+                            {% endif %}
+                        </select>
+                    {% else %}
+                        <input
+                            class="form-input"
+                            id="token_on_behalf_of"
+                            type="text"
+                            name="on_behalf_of"
+                            value="{{ create_form.on_behalf_of }}"
+                            placeholder="Defaults to your user ID"
+                            autocomplete="off"
+                        >
+                    {% endif %}
+                    <span class="form-help">Recorded in the immutable audit log for accountability; does not grant human permissions.</span>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="token_ttl_hours">Expiration (TTL)</label>
+                    <select class="form-select" id="token_ttl_hours" name="ttl_hours">
+                        {% for option in ttl_options %}
+                            <option
+                                value="{{ option.value }}"
+                                {% if option.value == create_form.ttl_hours %} selected{% endif %}
+                            >{{ option.label }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="form-help">Defaults to 30 days for least-privilege rotation.</span>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">1-Click Scope Presets</span>
+                <div class="scope-preset-bar" role="group" aria-label="Scope presets">
+                    {% for preset in scope_presets %}
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-sm scope-preset-btn"
+                            data-scope-preset="{{ preset.id }}"
+                            data-preset-scopes="{{ preset.scopes|join(',') }}"
+                            title="{{ preset.description }}"
+                        >{{ preset.label }}</button>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">Allowed Scopes</span>
+                <div class="permission-groups">
+                    {% for group in scope_groups %}
+                        <fieldset class="permission-group" data-permission-group="{{ group.id }}">
+                            <legend class="permission-group-legend">{{ group.label }}</legend>
+                            <div class="permission-group-header">
+                                <p class="muted-text permission-group-description">{{ group.description }}</p>
+                                <label class="form-checkbox permission-select-all" data-permission-select-all-wrap hidden>
+                                    <input
+                                        type="checkbox"
+                                        data-permission-select-all="{{ group.id }}"
+                                        aria-label="Select all {{ group.label }} scopes"
+                                    >
+                                    <span>Select all</span>
+                                </label>
+                            </div>
+                            <div class="checkbox-grid">
+                                {% for item in group.items %}
+                                    <label class="form-checkbox permission-option">
+                                        <input
+                                            type="checkbox"
+                                            name="scopes[]"
+                                            value="{{ item.value }}"
+                                            data-permission-item="{{ group.id }}"
+                                            {% if item.value in create_form.scopes %} checked{% endif %}
+                                        >
+                                        <span class="permission-option-text">
+                                            <code>{{ item.value }}</code>
+                                            <span class="permission-option-desc">{{ item.description }}</span>
+                                        </span>
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label class="form-label" for="token_custom_scopes">Custom Scopes (comma or newline separated)</label>
+                <textarea
+                    class="form-textarea form-textarea-mono"
+                    id="token_custom_scopes"
+                    name="custom_scopes"
+                    rows="2"
+                    placeholder="e.g. entity.content.article.read, entity.content.article.create"
+                >{{ create_form.custom_scopes }}</textarea>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Mint Scoped Agent Token</button>
+            </div>
+        </form>
     </section>
 {% endblock %}
