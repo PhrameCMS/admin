@@ -12,7 +12,6 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Http\AdminRequestContext;
 use PhrameCms\Admin\Routing\AdminRoute;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
@@ -29,6 +28,7 @@ use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Http\HttpRequestContext;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
@@ -413,7 +413,7 @@ final class CustomAdminDxIntegrationTest extends TestCase
                                     assert($responder instanceof AdminResponderInterface);
                                     assert($policy instanceof PolicyEnforcerInterface);
 
-                                    $reqCtx = AdminRequestContext::fromRequest($request, 'acme-tools-index');
+                                    $reqCtx = HttpRequestContext::fromRequest($request, 'acme-tools-index');
 
                                     try {
                                         $policy->assertAllowed($reqCtx->actor, 'acme.tools.view', ['acme.tools.manage']);
@@ -464,7 +464,7 @@ final class CustomAdminDxIntegrationTest extends TestCase
                                     assert($responder instanceof AdminResponderInterface);
                                     assert($policy instanceof PolicyEnforcerInterface);
 
-                                    $reqCtx = AdminRequestContext::fromRequest($request, 'acme-tools-rebuild');
+                                    $reqCtx = HttpRequestContext::fromRequest($request, 'acme-tools-rebuild');
 
                                     try {
                                         $policy->assertAllowed($reqCtx->actor, 'acme.tools.rebuild', ['acme.tools.manage']);

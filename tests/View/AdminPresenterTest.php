@@ -20,10 +20,12 @@ final class AdminPresenterTest extends TestCase
         self::assertSame('', AdminPresenter::workflowStateLabel('   '));
 
         self::assertSame('Publish', AdminPresenter::workflowTransitionVerb('published'));
+        self::assertSame('Publish', AdminPresenter::workflowTransitionVerb('  PUBLISHED  '));
         self::assertSame('Submit for Review', AdminPresenter::workflowTransitionVerb('in_review'));
         self::assertSame('Move to Draft', AdminPresenter::workflowTransitionVerb('draft'));
         self::assertSame('Archive', AdminPresenter::workflowTransitionVerb('archived'));
         self::assertSame('Move to Pending Approval', AdminPresenter::workflowTransitionVerb('pending_approval'));
+        self::assertSame('', AdminPresenter::workflowTransitionVerb('   '));
         self::assertSame('', AdminPresenter::workflowTransitionVerb(''));
     }
 

@@ -9,22 +9,18 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Audit\AuditRecord;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
-use PhrameCms\Core\Contract\OperationInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
-use PhrameCms\Core\Operation\OperationMetadata;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
-use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
@@ -714,15 +710,15 @@ final class AccessAuditAdminIntegrationTest extends TestCase
 
         try {
             $accessController->users($unauthRequest);
-            self::fail('Expected AdminException when actor attribute is missing.');
-        } catch (AdminException $exception) {
+            self::fail('Expected UserException when actor attribute is missing.');
+        } catch (UserException $exception) {
             self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
         }
 
         try {
             $auditController->index($unauthRequest);
-            self::fail('Expected AdminException when actor attribute is missing.');
-        } catch (AdminException $exception) {
+            self::fail('Expected UserException when actor attribute is missing.');
+        } catch (UserException $exception) {
             self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
         }
     }
@@ -1368,78 +1364,10 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         $registry = $this->kernel->container()->get(OperationRegistry::class);
         self::assertInstanceOf(OperationRegistry::class, $registry);
 
-        if (!$registry->has('user.update')) {
-            // Controls stay hidden when operations are not installed, and direct POST returns 422 cleanly
-            $usersBefore = (string) $this->get('/admin/users', $cookie)->getBody();
-            self::assertStringNotContainsString('/admin/users/update', $usersBefore);
-            self::assertStringNotContainsString('/admin/users/revoke-role', $usersBefore);
-
-            $rolesBefore = (string) $this->get('/admin/roles', $cookie)->getBody();
-            self::assertStringNotContainsString('/admin/roles/delete', $rolesBefore);
-
-            self::assertSame(422, $this->post('/admin/users/update', $cookie, [
-                '_csrf' => $csrf,
-                'user_id' => 'usr_partial',
-                'email' => 'new@example.com',
-            ])->getStatusCode());
-            self::assertSame(422, $this->post('/admin/users/revoke-role', $cookie, [
-                '_csrf' => $csrf,
-                'user_id' => 'usr_partial',
-                'role_id' => 'role_partial',
-            ])->getStatusCode());
-            self::assertSame(422, $this->post('/admin/roles/update', $cookie, [
-                '_csrf' => $csrf,
-                'role_id' => 'role_partial',
-                'label' => 'Updated Partial',
-                'permissions' => ['user.read'],
-            ])->getStatusCode());
-            self::assertSame(422, $this->post('/admin/roles/delete', $cookie, [
-                '_csrf' => $csrf,
-                'role_id' => 'role_partial',
-            ])->getStatusCode());
-
-            // Register PhrameCMS/user#5 & #6 contract stub operations
-            $registry->register(self::createStubAccessOperation(
-                name: 'user.update',
-                requiredPermissions: ['user.write'],
-                requiredKeys: ['user_id'],
-                properties: [
-                    'user_id' => ['type' => 'string', 'minLength' => 1],
-                    'email' => ['type' => 'string'],
-                    'active' => ['type' => 'boolean'],
-                ],
-                conflictTrigger: 'lockout@example.com',
-            ));
-            $registry->register(self::createStubAccessOperation(
-                name: 'user.revoke_role',
-                requiredPermissions: ['user.admin'],
-                requiredKeys: ['user_id', 'role_id'],
-                properties: [
-                    'user_id' => ['type' => 'string', 'minLength' => 1],
-                    'role_id' => ['type' => 'string', 'minLength' => 1],
-                ],
-                conflictTrigger: 'role_admin',
-            ));
-            $registry->register(self::createStubAccessOperation(
-                name: 'role.update',
-                requiredPermissions: ['role.admin'],
-                requiredKeys: ['role_id'],
-                properties: [
-                    'role_id' => ['type' => 'string', 'minLength' => 1],
-                    'label' => ['type' => 'string'],
-                    'permissions' => ['type' => 'array', 'items' => ['type' => 'string']],
-                ],
-            ));
-            $registry->register(self::createStubAccessOperation(
-                name: 'role.delete',
-                requiredPermissions: ['role.admin'],
-                requiredKeys: ['role_id'],
-                properties: [
-                    'role_id' => ['type' => 'string', 'minLength' => 1],
-                ],
-                conflictTrigger: 'role_admin',
-            ));
-        }
+        self::assertTrue($registry->has('user.update'));
+        self::assertTrue($registry->has('user.revoke_role'));
+        self::assertTrue($registry->has('role.update'));
+        self::assertTrue($registry->has('role.delete'));
 
         // UI controls light up automatically
         $usersWithOps = (string) $this->get('/admin/users', $cookie)->getBody();
@@ -1462,12 +1390,14 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(200, $userPreview->getStatusCode());
         self::assertStringContainsString('Dry-Run Preview — Update User Account', (string) $userPreview->getBody());
 
-        self::assertSame(422, $this->post('/admin/users/update', $cookie, [
+        $selfDeactivate = $this->post('/admin/users/update', $cookie, [
             '_csrf' => $csrf,
-            'user_id' => 'usr_partial',
-            'email' => 'lockout@example.com',
+            'user_id' => 'usr_admin',
+            'email' => 'admin@example.com',
             'active' => '0',
-        ])->getStatusCode());
+        ]);
+        self::assertSame(422, $selfDeactivate->getStatusCode());
+        self::assertStringContainsString('cannot deactivate their own user account', (string) $selfDeactivate->getBody());
 
         $userLive = $this->post('/admin/users/update', $cookie, [
             '_csrf' => $csrf,
@@ -1535,69 +1465,6 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(403, $this->post('/admin/users/revoke-role', $limitedCookie, ['_csrf' => $limitedCsrf, 'user_id' => 'usr_partial', 'role_id' => 'role_partial'])->getStatusCode());
         self::assertSame(403, $this->post('/admin/roles/update', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial', 'label' => 'Nope', 'permissions' => ['user.read']])->getStatusCode());
         self::assertSame(403, $this->post('/admin/roles/delete', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial'])->getStatusCode());
-    }
-
-    /**
-     * @param list<string> $requiredPermissions
-     * @param list<string> $requiredKeys
-     * @param array<string, array<string, mixed>> $properties
-     */
-    private static function createStubAccessOperation(
-        string $name,
-        array $requiredPermissions,
-        array $requiredKeys,
-        array $properties,
-        ?string $conflictTrigger = null,
-    ): OperationInterface {
-        return new class ($name, $requiredPermissions, $requiredKeys, $properties, $conflictTrigger) implements OperationInterface {
-            /**
-             * @param list<string> $requiredPermissions
-             * @param list<string> $requiredKeys
-             * @param array<string, array<string, mixed>> $properties
-             */
-            public function __construct(
-                private readonly string $name,
-                private readonly array $requiredPermissions,
-                private readonly array $requiredKeys,
-                private readonly array $properties,
-                private readonly ?string $conflictTrigger,
-            ) {}
-
-            public function metadata(): OperationMetadata
-            {
-                return new OperationMetadata(
-                    name: $this->name,
-                    description: 'Stub ' . $this->name,
-                    inputSchema: [
-                        'type' => 'object',
-                        'required' => $this->requiredKeys,
-                        'properties' => $this->properties,
-                        'additionalProperties' => false,
-                    ],
-                    outputSchema: ['type' => 'object'],
-                    requiredPermissions: $this->requiredPermissions,
-                    mutatesState: true,
-                    supportsDryRun: true,
-                );
-            }
-
-            public function execute(array $input, ExecutionContext $context): OperationResult
-            {
-                if ($this->conflictTrigger !== null && in_array($this->conflictTrigger, $input, true)) {
-                    throw new UserException('Action blocked by lockout guardrail.');
-                }
-
-                return new OperationResult(
-                    data: ['updated' => !$context->dryRun],
-                    dryRun: $context->dryRun,
-                    diff: [
-                        'before' => ['state' => 'before'],
-                        'after' => $input,
-                    ],
-                    target: $this->name,
-                );
-            }
-        };
     }
 
     /**

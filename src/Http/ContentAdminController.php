@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
-use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Form\FormViewBuilder;
@@ -25,8 +24,13 @@ use PhrameCms\Entity\Exception\EntityException;
 use PhrameCms\Entity\Exception\EntityNotFoundException;
 use PhrameCms\Entity\Exception\EntityReferencedException;
 use PhrameCms\Entity\Exception\InvalidWorkflowTransitionException;
+use PhrameCms\Entity\Url\EntityUrlResolver;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Routing\Http\RequestHelper;
+use PhrameCms\Routing\Http\SafeUrlValidator;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -50,12 +54,6 @@ final readonly class ContentAdminController
         'restored' => 'Revision restored successfully (new revision saved).',
     ];
 
-    /** @var list<EntityPreviewUrlProviderInterface> */
-    private array $previewUrlProviders;
-
-    /**
-     * @param iterable<EntityPreviewUrlProviderInterface> $previewUrlProviders
-     */
     public function __construct(
         private OperationBus $operationBus,
         private SchemaFormMapper $schemaFormMapper,
@@ -65,16 +63,9 @@ final readonly class ContentAdminController
         private ?EntitySchemaRegistryInterface $schemaRegistry = null,
         private ?EntityReferenceOptionResolver $referenceOptionResolver = null,
         private ContentListFilterResolver $listFilterResolver = new ContentListFilterResolver(),
-        iterable $previewUrlProviders = [],
+        private ?EntityUrlResolver $entityUrlResolver = null,
         private ?PolicyEnforcerInterface $policyEnforcer = null,
-    ) {
-        $resolvedProviders = [];
-        foreach ($previewUrlProviders as $provider) {
-            $resolvedProviders[] = $provider;
-        }
-
-        $this->previewUrlProviders = $resolvedProviders;
-    }
+    ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
@@ -1623,7 +1614,7 @@ final readonly class ContentAdminController
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
+        return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     private static function routeParam(ServerRequestInterface $request, string $key): string
@@ -1643,7 +1634,7 @@ final readonly class ContentAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        return AdminRequestHelper::extractFormData($request);
+        return RequestHelper::extractFormData($request);
     }
 
     /**
@@ -2557,14 +2548,12 @@ final readonly class ContentAdminController
         array $fields,
         string $state,
     ): ?string {
-        foreach ($this->previewUrlProviders as $provider) {
-            $candidate = $provider->resolveUrl($entityType, $bundle, $id, $fields, $state);
-            $safeUrl = SafeUrlValidator::sanitizeUrl($candidate);
-            if ($safeUrl !== null) {
-                return $safeUrl;
-            }
+        if ($this->entityUrlResolver === null) {
+            return null;
         }
 
-        return null;
+        return SafeUrlValidator::sanitizeUrl(
+            $this->entityUrlResolver->resolve($entityType, $bundle, $id, $fields, $state),
+        );
     }
 }

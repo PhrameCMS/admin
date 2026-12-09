@@ -13,6 +13,9 @@ use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Routing\Http\RequestHelper;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -43,14 +46,14 @@ final readonly class AuditAdminController
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = AdminRequestContext::fromRequest($request, 'admin-audit-index')->toExecutionContext();
+        $context = HttpRequestContext::fromRequest($request, 'admin-audit-index')->toExecutionContext();
         $query = $request->getQueryParams();
 
         $actorType = self::normalizeEnumQuery($query['actor_type'] ?? null, self::ALLOWED_ACTOR_TYPES);
-        $actorFilter = AdminRequestHelper::stringParam($query, 'actor_id');
-        $operation = AdminRequestHelper::stringParam($query, 'operation');
+        $actorFilter = RequestHelper::stringParam($query, 'actor_id');
+        $operation = RequestHelper::stringParam($query, 'operation');
         $outcome = self::normalizeEnumQuery($query['outcome'] ?? null, self::ALLOWED_OUTCOMES);
-        $correlationId = AdminRequestHelper::stringParam($query, 'correlation_id');
+        $correlationId = RequestHelper::stringParam($query, 'correlation_id');
         $limit = self::normalizeLimit($query['limit'] ?? null);
         $offset = self::normalizeOffset($query['offset'] ?? null);
         $mutationsOnly = $this->resolveMutationsOnly($query, $operation, $correlationId);
@@ -213,7 +216,7 @@ final readonly class AuditAdminController
                     : 'You do not have permission to view the audit log.',
             );
         } catch (ValidationException $exception) {
-            $formErrors = AdminRequestHelper::extractValidationMessages($exception);
+            $formErrors = RequestHelper::extractValidationMessages($exception);
             $status = 422;
             $usedServerOffset = false;
             $effectiveOffset = 0;

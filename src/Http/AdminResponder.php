@@ -18,6 +18,7 @@ use PhrameCms\Core\Contract\DisplayableInterface;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Model\UserSession;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;

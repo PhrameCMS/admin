@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Routing;
 
+use InvalidArgumentException;
 use Nyholm\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
@@ -90,16 +91,46 @@ final class AdminRouteTest extends TestCase
         self::assertSame(['auth' => 'session'], $route->meta);
     }
 
-    public function testSessionRejectsEmptySessionAuthMiddlewareId(): void
+    public function testGetPostAndSessionRejectEmptySessionAuthMiddlewareId(): void
     {
-        $this->expectException(AdminException::class);
-        $this->expectExceptionMessage('Session auth middleware service ID must not be empty.');
+        try {
+            AdminRoute::get(
+                name: 'acme.invalid.get',
+                path: '/admin/acme/invalid',
+                handler: 'acme.controller',
+                sessionAuthMiddlewareId: '   ',
+            );
+            self::fail('Expected AdminException for blank middleware ID in AdminRoute::get().');
+        } catch (AdminException $exception) {
+            self::assertSame('Session auth middleware service ID must not be empty.', $exception->getMessage());
+            self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+        }
 
-        AdminRoute::get(
-            name: 'acme.invalid',
-            path: '/admin/acme/invalid',
-            handler: 'acme.controller',
-            sessionAuthMiddlewareId: '   ',
-        );
+        try {
+            AdminRoute::post(
+                name: 'acme.invalid.post',
+                path: '/admin/acme/invalid',
+                handler: 'acme.controller',
+                sessionAuthMiddlewareId: '   ',
+            );
+            self::fail('Expected AdminException for blank middleware ID in AdminRoute::post().');
+        } catch (AdminException $exception) {
+            self::assertSame('Session auth middleware service ID must not be empty.', $exception->getMessage());
+            self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+        }
+
+        try {
+            AdminRoute::session(
+                name: 'acme.invalid.session',
+                methods: ['GET', 'POST'],
+                path: '/admin/acme/invalid',
+                handler: 'acme.controller',
+                sessionAuthMiddlewareId: '',
+            );
+            self::fail('Expected AdminException for empty middleware ID in AdminRoute::session().');
+        } catch (AdminException $exception) {
+            self::assertSame('Session auth middleware service ID must not be empty.', $exception->getMessage());
+            self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+        }
     }
 }

@@ -17,7 +17,10 @@ use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\User\Exception\UserException;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -1705,7 +1708,7 @@ final readonly class AccessAdminController
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
+        return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     /**
@@ -1713,7 +1716,7 @@ final readonly class AccessAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        return AdminRequestHelper::extractFormData($request);
+        return RequestHelper::extractFormData($request);
     }
 
     /**
@@ -1721,12 +1724,12 @@ final readonly class AccessAdminController
      */
     private static function stringParam(array $form, string $key): string
     {
-        return AdminRequestHelper::stringParam($form, $key);
+        return RequestHelper::stringParam($form, $key);
     }
 
     private static function isTruthyFlag(mixed $value): bool
     {
-        return AdminRequestHelper::isTruthyFlag($value);
+        return RequestHelper::isTruthyFlag($value);
     }
 
     /**
@@ -1783,7 +1786,7 @@ final readonly class AccessAdminController
      */
     private static function extractValidationMessages(ValidationException $exception): array
     {
-        return AdminRequestHelper::extractValidationMessages($exception);
+        return RequestHelper::extractValidationMessages($exception);
     }
 
     /**

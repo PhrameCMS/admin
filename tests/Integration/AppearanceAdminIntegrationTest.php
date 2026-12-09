@@ -10,7 +10,6 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -33,6 +32,7 @@ use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\Role;
@@ -789,7 +789,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
         $controller = $this->kernel->container()->get(AppearanceAdminController::class);
         self::assertInstanceOf(AppearanceAdminController::class, $controller);
 
-        $this->expectException(AdminException::class);
+        $this->expectException(UserException::class);
         $this->expectExceptionMessage('Authenticated actor is required');
 
         $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance'));

@@ -16,7 +16,10 @@ use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
@@ -776,7 +779,7 @@ final readonly class ProposalAdminController
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
+        return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     private function resolveActorLabel(string $actorId, ?string $actorType = null): string
@@ -854,7 +857,7 @@ final readonly class ProposalAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        return AdminRequestHelper::extractFormData($request);
+        return RequestHelper::extractFormData($request);
     }
 
     /**
@@ -862,12 +865,12 @@ final readonly class ProposalAdminController
      */
     private static function stringParam(array $form, string $key): string
     {
-        return AdminRequestHelper::stringParam($form, $key);
+        return RequestHelper::stringParam($form, $key);
     }
 
     private static function isTruthyFlag(mixed $value): bool
     {
-        return AdminRequestHelper::isTruthyFlag($value);
+        return RequestHelper::isTruthyFlag($value);
     }
 
     private static function normalizeStatusTab(mixed $value): string
@@ -931,7 +934,7 @@ final readonly class ProposalAdminController
      */
     private static function extractValidationMessages(ValidationException $exception): array
     {
-        return AdminRequestHelper::extractValidationMessages($exception);
+        return RequestHelper::extractValidationMessages($exception);
     }
 
     /**

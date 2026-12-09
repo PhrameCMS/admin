@@ -17,6 +17,8 @@ use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Routing\Http\RequestHelper;
+use PhrameCms\User\Http\HttpRequestContext;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -76,7 +78,7 @@ final readonly class AppearanceAdminController
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = AdminRequestContext::fromRequest($request, 'admin-appearance-index')->toExecutionContext();
+        $context = HttpRequestContext::fromRequest($request, 'admin-appearance-index')->toExecutionContext();
         $query = $request->getQueryParams();
 
         return $this->renderAppearancePage(
@@ -88,20 +90,20 @@ final readonly class AppearanceAdminController
 
     public function update(ServerRequestInterface $request): ResponseInterface
     {
-        $requestContext = AdminRequestContext::fromRequest($request, 'admin-appearance-update');
+        $requestContext = HttpRequestContext::fromRequest($request, 'admin-appearance-update');
         $context = $requestContext->toExecutionContext();
-        $form = AdminRequestHelper::extractFormData($request);
-        $dryRun = AdminRequestHelper::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $theme = AdminRequestHelper::stringParam($form, 'theme');
-        $brandName = AdminRequestHelper::stringParam($form, 'brand_name');
+        $theme = RequestHelper::stringParam($form, 'theme');
+        $brandName = RequestHelper::stringParam($form, 'brand_name');
         $colorScheme = array_key_exists('color_scheme', $form)
-            ? AdminRequestHelper::stringParam($form, 'color_scheme')
+            ? RequestHelper::stringParam($form, 'color_scheme')
             : AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME;
         $accent = array_key_exists('accent', $form)
-            ? AdminRequestHelper::stringParam($form, 'accent')
+            ? RequestHelper::stringParam($form, 'accent')
             : AdminSettingsSchemaProvider::DEFAULT_ACCENT;
-        $reason = AdminRequestHelper::stringParam($form, 'reason');
+        $reason = RequestHelper::stringParam($form, 'reason');
 
         $submittedValues = [
             'theme' => $theme,
@@ -159,7 +161,7 @@ final readonly class AppearanceAdminController
             return $this->renderAppearancePage(
                 request: $request,
                 context: $context,
-                formErrors: AdminRequestHelper::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 submittedValues: $submittedValues,
                 status: 422,
                 enforceReadPermission: false,

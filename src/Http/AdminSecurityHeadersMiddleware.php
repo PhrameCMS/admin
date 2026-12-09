@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use InvalidArgumentException;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Routing\Middleware\SecurityHeadersMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -15,15 +17,14 @@ final readonly class AdminSecurityHeadersMiddleware implements MiddlewareInterfa
     public const string DEFAULT_ADMIN_PREFIX = '/admin';
     public const string DEFAULT_ASSETS_PREFIX = '/admin/assets/';
 
-    public const string CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'";
-    public const string X_FRAME_OPTIONS = 'DENY';
-    public const string X_CONTENT_TYPE_OPTIONS = 'nosniff';
-    public const string REFERRER_POLICY = 'same-origin';
-    public const string HTML_CACHE_CONTROL = 'no-store';
-    public const string ASSET_CACHE_CONTROL = 'public, max-age=3600';
+    public const string CONTENT_SECURITY_POLICY = SecurityHeadersMiddleware::DEFAULT_CONTENT_SECURITY_POLICY;
+    public const string X_FRAME_OPTIONS = SecurityHeadersMiddleware::DEFAULT_X_FRAME_OPTIONS;
+    public const string X_CONTENT_TYPE_OPTIONS = SecurityHeadersMiddleware::DEFAULT_X_CONTENT_TYPE_OPTIONS;
+    public const string REFERRER_POLICY = SecurityHeadersMiddleware::DEFAULT_REFERRER_POLICY;
+    public const string HTML_CACHE_CONTROL = SecurityHeadersMiddleware::DEFAULT_HTML_CACHE_CONTROL;
+    public const string ASSET_CACHE_CONTROL = SecurityHeadersMiddleware::DEFAULT_ASSET_CACHE_CONTROL;
 
-    private string $adminPrefix;
-    private string $assetsPrefix;
+    private SecurityHeadersMiddleware $delegate;
 
     /**
      * @throws AdminException
@@ -32,59 +33,24 @@ final readonly class AdminSecurityHeadersMiddleware implements MiddlewareInterfa
         string $adminPrefix = self::DEFAULT_ADMIN_PREFIX,
         string $assetsPrefix = self::DEFAULT_ASSETS_PREFIX,
     ) {
-        if ($adminPrefix === '' || !str_starts_with($adminPrefix, '/')) {
-            throw new AdminException('Admin prefix must start with "/".');
+        try {
+            $this->delegate = new SecurityHeadersMiddleware(
+                pathPrefix: $adminPrefix,
+                assetsPrefix: $assetsPrefix,
+                contentSecurityPolicy: self::CONTENT_SECURITY_POLICY,
+                xFrameOptions: self::X_FRAME_OPTIONS,
+                xContentTypeOptions: self::X_CONTENT_TYPE_OPTIONS,
+                referrerPolicy: self::REFERRER_POLICY,
+                htmlCacheControl: self::HTML_CACHE_CONTROL,
+                assetCacheControl: self::ASSET_CACHE_CONTROL,
+            );
+        } catch (InvalidArgumentException $exception) {
+            throw new AdminException($exception->getMessage(), previous: $exception);
         }
-
-        if ($assetsPrefix === '' || !str_starts_with($assetsPrefix, '/')) {
-            throw new AdminException('Admin assets prefix must start with "/".');
-        }
-
-        $this->adminPrefix = $adminPrefix === '/' ? '/' : rtrim($adminPrefix, '/');
-        $this->assetsPrefix = str_ends_with($assetsPrefix, '/') ? $assetsPrefix : $assetsPrefix . '/';
     }
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $response = $handler->handle($request);
-        $path = $request->getUri()->getPath();
-
-        if (!$this->isAdminPath($path)) {
-            return $response;
-        }
-
-        $referrerPolicy = strtolower(trim($response->getHeaderLine('Referrer-Policy'))) === 'no-referrer'
-            ? 'no-referrer'
-            : self::REFERRER_POLICY;
-
-        $response = $response
-            ->withHeader('Content-Security-Policy', self::CONTENT_SECURITY_POLICY)
-            ->withHeader('X-Frame-Options', self::X_FRAME_OPTIONS)
-            ->withHeader('X-Content-Type-Options', self::X_CONTENT_TYPE_OPTIONS)
-            ->withHeader('Referrer-Policy', $referrerPolicy);
-
-        if ($this->isAssetPath($path) && $response->getStatusCode() >= 200 && $response->getStatusCode() < 400) {
-            if (!$response->hasHeader('Cache-Control')) {
-                return $response->withHeader('Cache-Control', self::ASSET_CACHE_CONTROL);
-            }
-
-            return $response;
-        }
-
-        return $response->withHeader('Cache-Control', self::HTML_CACHE_CONTROL);
-    }
-
-    private function isAdminPath(string $path): bool
-    {
-        if ($this->adminPrefix === '/') {
-            return str_starts_with($path, '/');
-        }
-
-        return $path === $this->adminPrefix || str_starts_with($path, $this->adminPrefix . '/');
-    }
-
-    private function isAssetPath(string $path): bool
-    {
-        return str_starts_with($path, $this->assetsPrefix);
+        return $this->delegate->process($request, $handler);
     }
 }

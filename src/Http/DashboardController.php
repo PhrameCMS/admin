@@ -16,6 +16,9 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Routing\Http\SafeUrlValidator;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -57,7 +60,7 @@ final readonly class DashboardController
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $requestContext = AdminRequestContext::fromRequest($request, 'admin-dashboard');
+        $requestContext = HttpRequestContext::fromRequest($request, 'admin-dashboard');
         $context = $requestContext->toExecutionContext();
 
         $auditSummary = $this->loadAuditSummary($context);
