@@ -667,6 +667,7 @@ pre {
     flex-direction: column;
     gap: 0.15rem;
     min-width: 0;
+    flex: 1 1 auto;
 }
 
 .admin-page-title {
@@ -887,6 +888,7 @@ body.admin-drawer-open {
     gap: 1.5rem;
     max-width: 1280px;
     width: 100%;
+    min-width: 0;
 }
 
 /* Cards & Grids */
@@ -896,6 +898,7 @@ body.admin-drawer-open {
     border-radius: var(--admin-radius);
     box-shadow: var(--admin-shadow);
     padding: 1.25rem;
+    min-width: 0;
 }
 
 .card-header {
@@ -904,6 +907,7 @@ body.admin-drawer-open {
     justify-content: space-between;
     gap: 0.75rem;
     margin-bottom: 1rem;
+    flex-wrap: wrap;
 }
 
 .card-title {
@@ -964,7 +968,7 @@ body.admin-drawer-open {
 
 @media (max-width: 640px) {
     .kpi-grid-4 {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 
@@ -993,6 +997,13 @@ body.admin-drawer-open {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
     gap: 1.25rem;
+}
+
+.dashboard-grid > *,
+.builder-grid > *,
+.snippet-grid > *,
+.kpi-grid > * {
+    min-width: 0;
 }
 
 /* Tables */
@@ -2374,7 +2385,7 @@ body.admin-drawer-open {
 
 @media (max-width: 1024px) {
     .content-workbench {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .content-workbench-sidebar {
@@ -3172,7 +3183,7 @@ tr[data-reorder-row].is-dragging {
 
 @media (max-width: 960px) {
     .admin-shell {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .admin-drawer-toggle:not([hidden]),
@@ -3233,7 +3244,51 @@ tr[data-reorder-row].is-dragging {
     .dashboard-grid,
     .builder-grid,
     .snippet-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 768px) {
+    .admin-topbar {
+        flex-wrap: wrap;
+        row-gap: 0.5rem;
+        column-gap: 0.75rem;
+        padding: 0.6rem 1rem;
+        min-height: 3.25rem;
+    }
+
+    .admin-topbar-leading {
+        flex: 1 1 0;
+        min-width: 0;
+        order: 1;
+    }
+
+    .admin-page-title {
+        font-size: 1.05rem;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-topbar-actions {
+        display: contents;
+    }
+
+    .admin-topbar-actions > :not(.admin-page-actions) {
+        order: 2;
+        flex-shrink: 0;
+    }
+
+    .admin-page-actions {
+        order: 3;
+        flex: 1 0 100%;
+        width: 100%;
+        min-width: 0;
+        gap: 0.4rem;
+        padding-top: 0.5rem;
+        border-top: 1px solid var(--admin-border);
     }
 }
 
