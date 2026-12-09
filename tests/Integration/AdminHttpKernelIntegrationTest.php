@@ -15,6 +15,7 @@ use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
+use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
@@ -30,6 +31,7 @@ use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
@@ -87,6 +89,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $container = $this->kernel->container();
         self::assertInstanceOf(TemplateRendererInterface::class, $container->get(TemplateRendererInterface::class));
         self::assertInstanceOf(AdminSecurityHeadersMiddleware::class, $container->get(AdminSecurityHeadersMiddleware::class));
+        self::assertInstanceOf(CsrfMiddleware::class, $container->get(AdminModule::LOGIN_CSRF_MIDDLEWARE_SERVICE));
         self::assertInstanceOf(DashboardController::class, $container->get(DashboardController::class));
         self::assertInstanceOf(AdminThemeRegistry::class, $container->get(AdminThemeRegistry::class));
         self::assertInstanceOf(DefaultAdminTheme::class, $container->get(AdminThemeInterface::class));
@@ -116,8 +119,14 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL, $getResponse->getHeaderLine('Cache-Control'));
 
         $loginHtml = (string) $getResponse->getBody();
+        $loginCsrfCookies = $getResponse->getHeader('Set-Cookie');
+        self::assertCount(1, $loginCsrfCookies);
+        self::assertStringContainsString('Path=/admin; HttpOnly; SameSite=Lax', $loginCsrfCookies[0]);
+        $loginCsrfToken = self::extractCookieValue($loginCsrfCookies[0], CsrfMiddleware::DEFAULT_COOKIE_NAME);
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $loginCsrfToken);
+
         self::assertStringContainsString('action="/admin/login"', $loginHtml);
-        self::assertStringContainsString('name="_csrf"', $loginHtml);
+        self::assertStringContainsString(sprintf('<input type="hidden" name="_csrf" value="%s">', $loginCsrfToken), $loginHtml);
         self::assertStringContainsString('Sign in to your account.', $loginHtml);
         self::assertStringNotContainsString('administrator account', $loginHtml);
         self::assertStringContainsString('autofocus', $loginHtml);
@@ -126,21 +135,27 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('autocomplete="username"', $loginHtml);
         self::assertStringContainsString('autocomplete="current-password"', $loginHtml);
 
-        // GET /admin/login with stale cookie clears it
+        // GET /admin/login with stale session cookie clears it while also issuing phrame_csrf
         $staleResponse = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('GET', 'http://localhost/admin/login')
                 ->withCookieParams([SessionCookie::DEFAULT_NAME => 'invalid-stale-token']),
         );
         self::assertSame(200, $staleResponse->getStatusCode());
-        self::assertStringContainsString('Max-Age=0', $staleResponse->getHeaderLine('Set-Cookie'));
-        self::assertStringContainsString('Path=/admin', $staleResponse->getHeaderLine('Set-Cookie'));
+        $staleCookies = $staleResponse->getHeader('Set-Cookie');
+        self::assertCount(2, $staleCookies);
+        self::assertStringContainsString('phrame_session=;', $staleCookies[0]);
+        self::assertStringContainsString('Max-Age=0', $staleCookies[0]);
+        self::assertStringContainsString('Path=/admin', $staleCookies[0]);
+        self::assertStringStartsWith(CsrfMiddleware::DEFAULT_COOKIE_NAME . '=', $staleCookies[1]);
 
         // POST /admin/login with nonexistent user
         $missingUserResp = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $loginCsrfToken])
                 ->withParsedBody([
+                    '_csrf' => $loginCsrfToken,
                     'username' => 'nobody_here',
                     'password' => 'wrong-password',
                 ]),
@@ -150,7 +165,9 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $wrongPassResp = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $loginCsrfToken])
                 ->withParsedBody([
+                    '_csrf' => $loginCsrfToken,
                     'username' => 'admin',
                     'password' => 'wrong-password',
                 ]),
@@ -165,13 +182,16 @@ final class AdminHttpKernelIntegrationTest extends TestCase
 
         self::assertStringContainsString('Invalid username or password.', $missingBody);
         self::assertStringContainsString('Invalid username or password.', $wrongPassBody);
+        self::assertSame($loginCsrfToken, self::extractHiddenCsrfToken($wrongPassBody));
         self::assertSame('', $wrongPassResp->getHeaderLine('Set-Cookie'));
 
         // XSS payload in username is strictly escaped on re-render
         $xssResp = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $loginCsrfToken])
                 ->withParsedBody([
+                    '_csrf' => $loginCsrfToken,
                     'username' => '<script>alert(1)</script>',
                     'password' => 'bad',
                 ]),
@@ -180,17 +200,29 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $xssBody = (string) $xssResp->getBody();
         self::assertStringNotContainsString('<script>alert(1)</script>', $xssBody);
         self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $xssBody);
+        self::assertSame($loginCsrfToken, self::extractHiddenCsrfToken($xssBody));
     }
 
     public function testFullLoginDashboardAndLogoutLifecycle(): void
     {
         $this->seedContentAndAuditActivity();
 
-        // 1. Login via POST /admin/login (form-urlencoded stream body fallback)
+        // 1. Fetch login CSRF token via GET, then login via POST /admin/login (form-urlencoded stream body fallback)
+        $loginFormResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'https://example.test/admin/login'),
+        );
+        self::assertSame(200, $loginFormResponse->getStatusCode());
+        $loginCsrfHeader = $loginFormResponse->getHeaderLine('Set-Cookie');
+        self::assertStringEndsWith('; Secure', $loginCsrfHeader);
+        $loginCsrfToken = self::extractCookieValue($loginCsrfHeader, CsrfMiddleware::DEFAULT_COOKIE_NAME);
+        self::assertSame($loginCsrfToken, self::extractHiddenCsrfToken((string) $loginFormResponse->getBody()));
+
         $loginRequest = $this->psr17
             ->createServerRequest('POST', 'https://example.test/admin/login')
             ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+            ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $loginCsrfToken])
             ->withBody($this->psr17->createStream(http_build_query([
+                '_csrf' => $loginCsrfToken,
                 'username' => 'admin',
                 'password' => 'super-secret-password',
             ])));
@@ -201,15 +233,20 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame('/admin', $loginResponse->getHeaderLine('Location'));
         self::assertSecurityHeadersPresent($loginResponse);
 
-        $setCookie = $loginResponse->getHeaderLine('Set-Cookie');
-        self::assertStringContainsString('phrame_session=', $setCookie);
-        self::assertStringContainsString('Max-Age=28800', $setCookie);
-        self::assertStringContainsString('HttpOnly', $setCookie);
-        self::assertStringContainsString('SameSite=Lax', $setCookie);
-        self::assertStringContainsString('Path=/admin', $setCookie);
-        self::assertStringContainsString('Secure', $setCookie);
+        $setCookies = $loginResponse->getHeader('Set-Cookie');
+        self::assertCount(2, $setCookies);
+        self::assertStringContainsString('phrame_session=', $setCookies[0]);
+        self::assertStringContainsString('Max-Age=28800', $setCookies[0]);
+        self::assertStringContainsString('HttpOnly', $setCookies[0]);
+        self::assertStringContainsString('SameSite=Lax', $setCookies[0]);
+        self::assertStringContainsString('Path=/admin', $setCookies[0]);
+        self::assertStringContainsString('Secure', $setCookies[0]);
+        self::assertSame(
+            CsrfMiddleware::clearCookieHeader(path: '/admin', secure: true),
+            $setCookies[1],
+        );
 
-        $sessionToken = self::extractCookieValue($setCookie, SessionCookie::DEFAULT_NAME);
+        $sessionToken = self::extractCookieValue($setCookies[0], SessionCookie::DEFAULT_NAME);
         self::assertNotSame('', $sessionToken);
 
         // 2. GET /admin/login while already authenticated redirects to /admin
@@ -339,19 +376,156 @@ final class AdminHttpKernelIntegrationTest extends TestCase
 
     public function testHttpLoginOmitsSecureCookieFlag(): void
     {
+        $csrfToken = $this->issueLoginCsrfToken('http://localhost/admin/login');
         $response = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
                 ->withParsedBody([
+                    '_csrf' => $csrfToken,
                     'username' => 'admin',
                     'password' => 'super-secret-password',
                 ]),
         );
 
         self::assertSame(302, $response->getStatusCode());
-        $setCookie = $response->getHeaderLine('Set-Cookie');
-        self::assertStringContainsString('HttpOnly; SameSite=Lax; Path=/admin', $setCookie);
-        self::assertStringNotContainsString('; Secure', $setCookie);
+        $setCookies = $response->getHeader('Set-Cookie');
+        self::assertCount(2, $setCookies);
+        self::assertStringContainsString('HttpOnly; SameSite=Lax; Path=/admin', $setCookies[0]);
+        self::assertStringNotContainsString('; Secure', $setCookies[0]);
+        self::assertSame(
+            CsrfMiddleware::clearCookieHeader(path: '/admin', secure: false),
+            $setCookies[1],
+        );
+    }
+
+    public function testLoginCsrfProtectionAndSecurityRegressions(): void
+    {
+        $csrfToken = $this->issueLoginCsrfToken('https://example.test/admin/login');
+
+        $rejectedCases = [
+            'missing cookie and field' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+            'missing cookie with field' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+            'missing field with cookie' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+            'mismatched _csrf field' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => str_repeat('b1', 32),
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+            'cross-site Sec-Fetch-Site' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withHeader('Sec-Fetch-Site', 'cross-site')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+            'mismatched Origin' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withHeader('Origin', 'https://evil.example')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        ];
+
+        foreach ($rejectedCases as $label => $request) {
+            $response = $this->httpKernel->handle($request);
+            self::assertSame(403, $response->getStatusCode(), "Expected 403 for login CSRF case: {$label}");
+            self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+            self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+            self::assertSame([], $response->getHeader('Set-Cookie'));
+        }
+
+        // Failed password login with valid CSRF re-populates csrf_token so immediate retry succeeds.
+        $failedLogin = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'username' => 'admin',
+                    'password' => 'wrong-password',
+                ]),
+        );
+        self::assertSame(401, $failedLogin->getStatusCode());
+        $retryCsrfToken = self::extractHiddenCsrfToken((string) $failedLogin->getBody());
+        self::assertSame($csrfToken, $retryCsrfToken);
+
+        $retryLogin = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withHeader(CsrfMiddleware::CSRF_HEADER, $retryCsrfToken)
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        );
+        self::assertSame(302, $retryLogin->getStatusCode());
+        self::assertSame('/admin', $retryLogin->getHeaderLine('Location'));
+        $retryCookies = $retryLogin->getHeader('Set-Cookie');
+        self::assertCount(2, $retryCookies);
+        self::assertStringStartsWith(SessionCookie::DEFAULT_NAME . '=', $retryCookies[0]);
+        self::assertSame(CsrfMiddleware::clearCookieHeader(path: '/admin', secure: true), $retryCookies[1]);
+
+        // Static assets do NOT attach CsrfMiddleware (no phrame_csrf Set-Cookie).
+        $assetResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'https://example.test/admin/assets/admin.css'),
+        );
+        self::assertSame(200, $assetResponse->getStatusCode());
+        self::assertSame([], $assetResponse->getHeader('Set-Cookie'));
+
+        // Explicit secureCookie: true on AdminModule propagates to CsrfMiddleware on http:// requests.
+        $secureKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new AdminModule(secureCookie: true),
+        ]);
+        $secureKernel->boot();
+        $secureHttpKernel = $secureKernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $secureHttpKernel);
+
+        $secureGet = $secureHttpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
+        );
+        self::assertSame(200, $secureGet->getStatusCode());
+        self::assertStringEndsWith('; Secure', $secureGet->getHeaderLine('Set-Cookie'));
+
+        // Direct AuthController::loginForm() without middleware attribute renders empty csrf_token safely.
+        $authController = $this->kernel->container()->get(AuthController::class);
+        self::assertInstanceOf(AuthController::class, $authController);
+        $directResponse = $authController->loginForm(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login'),
+        );
+        self::assertSame(200, $directResponse->getStatusCode());
+        self::assertStringContainsString('<input type="hidden" name="_csrf" value="">', (string) $directResponse->getBody());
     }
 
     public function testDashboardGracefullyDegradesWidgetsAndFiltersSidebarForLimitedRole(): void
@@ -1417,10 +1591,13 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertMatchesRegularExpression('/\.admin-page-actions\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;[^}]*width:\s*100%;[^}]*min-width:\s*0;/s', $mobileTopbarCss);
 
         // 2. Dashboard (no page_actions) must NOT emit an empty .admin-page-actions wrapper
+        $loginCsrfToken = $this->issueLoginCsrfToken('http://localhost/admin/login');
         $loginResponse = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $loginCsrfToken])
                 ->withParsedBody([
+                    '_csrf' => $loginCsrfToken,
                     'username' => 'admin',
                     'password' => 'super-secret-password',
                 ]),
@@ -1561,6 +1738,17 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         }
 
         return $matches[1];
+    }
+
+    private function issueLoginCsrfToken(string $url): string
+    {
+        $response = $this->httpKernel->handle($this->psr17->createServerRequest('GET', $url));
+        self::assertSame(200, $response->getStatusCode());
+
+        $token = self::extractCookieValue($response->getHeaderLine('Set-Cookie'), CsrfMiddleware::DEFAULT_COOKIE_NAME);
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $token);
+
+        return $token;
     }
 
     private static function extractHiddenCsrfToken(string $html): string

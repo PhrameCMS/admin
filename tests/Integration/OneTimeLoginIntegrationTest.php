@@ -18,6 +18,7 @@ use PhrameCms\Core\Kernel;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
@@ -130,7 +131,7 @@ final class OneTimeLoginIntegrationTest extends TestCase
             redirectPath: '/admin/content',
         );
 
-        // 1. First GET returns 200 with strict security headers and does not consume token
+        // 1. First GET returns 200 with strict security headers, issues phrame_csrf cookie, and does not consume token
         $get1 = $this->httpKernel->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $issued->plaintextToken),
         );
@@ -139,29 +140,45 @@ final class OneTimeLoginIntegrationTest extends TestCase
         self::assertSame('no-store', $get1->getHeaderLine('Cache-Control'));
         self::assertSame('no-referrer', $get1->getHeaderLine('Referrer-Policy'));
         self::assertSame(AdminSecurityHeadersMiddleware::X_FRAME_OPTIONS, $get1->getHeaderLine('X-Frame-Options'));
-        self::assertSame('', $get1->getHeaderLine('Set-Cookie'));
+
+        $getSetCookies = $get1->getHeader('Set-Cookie');
+        self::assertCount(1, $getSetCookies);
+        self::assertStringStartsWith(CsrfMiddleware::DEFAULT_COOKIE_NAME . '=', $getSetCookies[0]);
+        self::assertStringContainsString('Path=/admin; HttpOnly; SameSite=Lax', $getSetCookies[0]);
+        self::assertStringNotContainsString(SessionCookie::DEFAULT_NAME . '=', $getSetCookies[0]);
+
+        $csrfToken = self::extractCookieValue($getSetCookies[0], CsrfMiddleware::DEFAULT_COOKIE_NAME);
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $csrfToken);
 
         $html = (string) $get1->getBody();
         self::assertStringContainsString('Log in as admin', $html);
         self::assertStringContainsString('action="/admin/login/one-time"', $html);
+        self::assertStringContainsString(sprintf('<input type="hidden" name="_csrf" value="%s">', $csrfToken), $html);
         self::assertStringContainsString('name="token"', $html);
         self::assertStringContainsString($issued->plaintextToken, $html);
         self::assertStringContainsString('btn btn-primary btn-block', $html);
         self::assertStringContainsString('autofocus', $html);
         self::assertStringContainsString('<time datetime="2026-11-25T12:15:00+00:00">2026-11-25 12:15 UTC</time>', $html);
 
-        // 2. Second GET (simulating email scanner / link prefetcher) still returns 200
+        // 2. Second GET (simulating email scanner / link prefetcher) still returns 200 and reuses valid CSRF cookie
         $get2 = $this->httpKernel->handle(
-            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $issued->plaintextToken),
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $issued->plaintextToken)
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken]),
         );
         self::assertSame(200, $get2->getStatusCode());
+        self::assertSame([], $get2->getHeader('Set-Cookie'));
 
-        // 3. POST consumes token, sets HttpOnly session cookie, redirects 303 to safe redirectPath
+        // 3. POST with valid CSRF consumes token, sets HttpOnly session cookie, clears phrame_csrf, redirects 303
         $post = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
                 ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
-                ->withBody($this->psr17->createStream(http_build_query(['token' => $issued->plaintextToken]))),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withBody($this->psr17->createStream(http_build_query([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]))),
         );
 
         self::assertSame(303, $post->getStatusCode());
@@ -169,13 +186,19 @@ final class OneTimeLoginIntegrationTest extends TestCase
         self::assertSame('no-store', $post->getHeaderLine('Cache-Control'));
         self::assertSame('no-referrer', $post->getHeaderLine('Referrer-Policy'));
 
-        $setCookie = $post->getHeaderLine('Set-Cookie');
-        self::assertStringContainsString(SessionCookie::DEFAULT_NAME . '=', $setCookie);
-        self::assertStringContainsString('HttpOnly', $setCookie);
-        self::assertStringContainsString('SameSite=Lax', $setCookie);
-        self::assertStringContainsString('Path=/admin', $setCookie);
+        $setCookies = $post->getHeader('Set-Cookie');
+        self::assertCount(2, $setCookies);
+        self::assertStringContainsString(SessionCookie::DEFAULT_NAME . '=', $setCookies[0]);
+        self::assertStringContainsString('HttpOnly', $setCookies[0]);
+        self::assertStringContainsString('SameSite=Lax', $setCookies[0]);
+        self::assertStringContainsString('Path=/admin', $setCookies[0]);
+        self::assertStringNotContainsString('; Secure', $setCookies[0]);
+        self::assertSame(
+            CsrfMiddleware::clearCookieHeader(path: '/admin', secure: false),
+            $setCookies[1],
+        );
 
-        $sessionToken = self::extractCookieValue($setCookie, SessionCookie::DEFAULT_NAME);
+        $sessionToken = self::extractCookieValue($setCookies[0], SessionCookie::DEFAULT_NAME);
         self::assertNotSame('', $sessionToken);
 
         // 4. Resulting session cookie authenticates GET /admin
@@ -186,12 +209,16 @@ final class OneTimeLoginIntegrationTest extends TestCase
         );
         self::assertSame(200, $dashboard->getStatusCode());
 
-        // 5. Replaying POST or GET with already-consumed token returns 410 and sets no cookie
+        // 5. Replaying POST or GET with already-consumed token returns 410 and sets no session cookie
         $replayPost = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
                 ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
-                ->withBody($this->psr17->createStream(http_build_query(['token' => $issued->plaintextToken]))),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withBody($this->psr17->createStream(http_build_query([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]))),
         );
         self::assertSame(410, $replayPost->getStatusCode());
         self::assertSame('', $replayPost->getHeaderLine('Set-Cookie'));
@@ -200,7 +227,9 @@ final class OneTimeLoginIntegrationTest extends TestCase
         self::assertStringContainsString('/admin/login', (string) $replayPost->getBody());
 
         $replayGet = $this->httpKernel->handle(
-            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $issued->plaintextToken),
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $issued->plaintextToken)
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken]),
         );
         self::assertSame(410, $replayGet->getStatusCode());
         self::assertStringContainsString('already been used', (string) $replayGet->getBody());
@@ -208,15 +237,25 @@ final class OneTimeLoginIntegrationTest extends TestCase
 
     public function testDefaultRedirectAndNonAdminRedirectFallbackToDashboard(): void
     {
-        // Null redirect defaults to /admin
+        $csrfToken = str_repeat('a0', 32);
+
+        // Null redirect defaults to /admin (HTTPS also marks cleared CSRF cookie Secure)
         $issuedDefault = $this->oneTimeLogin->issue(userId: 'usr_admin', ttlSeconds: 600);
         $postDefault = $this->httpKernel->handle(
             $this->psr17
-                ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => $issuedDefault->plaintextToken]),
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'token' => $issuedDefault->plaintextToken,
+                ]),
         );
         self::assertSame(303, $postDefault->getStatusCode());
         self::assertSame('/admin', $postDefault->getHeaderLine('Location'));
+        $httpsCookies = $postDefault->getHeader('Set-Cookie');
+        self::assertCount(2, $httpsCookies);
+        self::assertStringEndsWith('; Secure', $httpsCookies[0]);
+        self::assertSame(CsrfMiddleware::clearCookieHeader(path: '/admin', secure: true), $httpsCookies[1]);
 
         // Non-admin relative path falls back safely to /admin
         $issuedOutside = $this->oneTimeLogin->issue(
@@ -227,17 +266,96 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $postOutside = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => $issuedOutside->plaintextToken]),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'token' => $issuedOutside->plaintextToken,
+                ]),
         );
         self::assertSame(303, $postOutside->getStatusCode());
         self::assertSame('/admin', $postOutside->getHeaderLine('Location'));
     }
 
+    public function testOneTimeLoginPostRejectsMissingOrInvalidCsrfWithoutConsumingToken(): void
+    {
+        $issued = $this->oneTimeLogin->issue(
+            userId: 'usr_admin',
+            purpose: OneTimeLoginPurpose::Login,
+            ttlSeconds: 900,
+            redirectPath: '/admin/content',
+        );
+
+        $getResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'https://example.test/admin/login/one-time/' . $issued->plaintextToken),
+        );
+        self::assertSame(200, $getResponse->getStatusCode());
+        $csrfToken = self::extractCookieValue($getResponse->getHeaderLine('Set-Cookie'), CsrfMiddleware::DEFAULT_COOKIE_NAME);
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $csrfToken);
+
+        $rejectedRequests = [
+            'missing cookie and field' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withParsedBody(['token' => $issued->plaintextToken]),
+            'missing form token' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody(['token' => $issued->plaintextToken]),
+            'mismatched form token' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => str_repeat('b1', 32),
+                    'token' => $issued->plaintextToken,
+                ]),
+            'cross-site fetch metadata' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withHeader('Sec-Fetch-Site', 'cross-site')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]),
+            'mismatched origin' => $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withHeader('Origin', 'https://evil.example')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]),
+        ];
+
+        foreach ($rejectedRequests as $label => $request) {
+            $response = $this->httpKernel->handle($request);
+            self::assertSame(403, $response->getStatusCode(), "Expected 403 for one-time CSRF case: {$label}");
+            self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+            self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+            self::assertSame([], $response->getHeader('Set-Cookie'));
+        }
+
+        // Token MUST NOT have been consumed by any of the rejected CSRF attempts.
+        $validRedemption = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]),
+        );
+        self::assertSame(303, $validRedemption->getStatusCode());
+        self::assertSame('/admin/content', $validRedemption->getHeaderLine('Location'));
+    }
+
     public function testInvalidEmptyExpiredAndInactiveUserTokensAreRejectedWithoutSettingCookie(): void
     {
+        $csrfToken = str_repeat('a0', 32);
+
         // Unknown token GET & POST -> 400
         $unknownGet = $this->httpKernel->handle(
-            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/unknown-token-value'),
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login/one-time/unknown-token-value')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken]),
         );
         self::assertSame(400, $unknownGet->getStatusCode());
         self::assertSame('no-store', $unknownGet->getHeaderLine('Cache-Control'));
@@ -247,7 +365,8 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $emptyPost = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => '']),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody(['_csrf' => $csrfToken, 'token' => '']),
         );
         self::assertSame(400, $emptyPost->getStatusCode());
         self::assertSame('', $emptyPost->getHeaderLine('Set-Cookie'));
@@ -255,7 +374,8 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $unknownPost = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => 'unknown-token-value']),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody(['_csrf' => $csrfToken, 'token' => 'unknown-token-value']),
         );
         self::assertSame(400, $unknownPost->getStatusCode());
         self::assertSame('', $unknownPost->getHeaderLine('Set-Cookie'));
@@ -265,7 +385,9 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $this->currentTime = $this->currentTime->modify('+301 seconds');
 
         $expiredGet = $this->httpKernel->handle(
-            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $expiring->plaintextToken),
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $expiring->plaintextToken)
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken]),
         );
         self::assertSame(410, $expiredGet->getStatusCode());
         self::assertStringContainsString('expired', (string) $expiredGet->getBody());
@@ -273,12 +395,13 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $expiredPost = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => $expiring->plaintextToken]),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody(['_csrf' => $csrfToken, 'token' => $expiring->plaintextToken]),
         );
         self::assertSame(410, $expiredPost->getStatusCode());
         self::assertSame('', $expiredPost->getHeaderLine('Set-Cookie'));
 
-        // Deactivated user -> 400 on GET and POST, no cookie
+        // Deactivated user -> 400 on GET and POST, no session cookie
         $forDeactivated = $this->oneTimeLogin->issue(userId: 'usr_admin', ttlSeconds: 600);
         $this->users->save(new User(
             id: 'usr_admin',
@@ -291,7 +414,9 @@ final class OneTimeLoginIntegrationTest extends TestCase
         ));
 
         $inactiveGet = $this->httpKernel->handle(
-            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $forDeactivated->plaintextToken),
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $forDeactivated->plaintextToken)
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken]),
         );
         self::assertSame(400, $inactiveGet->getStatusCode());
         self::assertSame('', $inactiveGet->getHeaderLine('Set-Cookie'));
@@ -299,7 +424,8 @@ final class OneTimeLoginIntegrationTest extends TestCase
         $inactivePost = $this->httpKernel->handle(
             $this->psr17
                 ->createServerRequest('POST', 'http://localhost/admin/login/one-time')
-                ->withParsedBody(['token' => $forDeactivated->plaintextToken]),
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody(['_csrf' => $csrfToken, 'token' => $forDeactivated->plaintextToken]),
         );
         self::assertSame(400, $inactivePost->getStatusCode());
         self::assertSame('', $inactivePost->getHeaderLine('Set-Cookie'));

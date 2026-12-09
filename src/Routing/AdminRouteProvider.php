@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Routing;
 
+use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -28,6 +29,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
     public function __construct(
         private ContainerInterface $container,
         private string $sessionAuthMiddlewareId = SessionAuthMiddleware::class,
+        private string $loginCsrfMiddlewareId = AdminModule::LOGIN_CSRF_MIDDLEWARE_SERVICE,
     ) {}
 
     public function registerRoutes(RouteCollection $routes): void
@@ -53,6 +55,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['GET'],
             path: '/admin/login',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->loginForm($request),
+            middlewares: [$this->loginCsrfMiddlewareId],
             meta: ['public' => true],
         ));
 
@@ -61,6 +64,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['POST'],
             path: '/admin/login',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->loginSubmit($request),
+            middlewares: [$this->loginCsrfMiddlewareId],
             meta: ['public' => true],
         ));
 
@@ -69,6 +73,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['GET'],
             path: '/admin/login/one-time/{token}',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->oneTimeLoginForm($request),
+            middlewares: [$this->loginCsrfMiddlewareId],
             meta: ['public' => true],
         ));
 
@@ -77,6 +82,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             methods: ['POST'],
             path: '/admin/login/one-time',
             handler: fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AuthController::class)->oneTimeLoginSubmit($request),
+            middlewares: [$this->loginCsrfMiddlewareId],
             meta: ['public' => true],
         ));
 
