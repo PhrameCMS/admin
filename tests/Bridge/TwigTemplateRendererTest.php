@@ -195,11 +195,13 @@ final class TwigTemplateRendererTest extends TestCase
             'valid' => true,
             'error' => null,
             'token' => 'tok123',
+            'csrf_token' => 'csrf_tok_123',
             'username' => '<script>alert(1)</script>',
             'expires_at' => '2026-11-25T12:15:00+00:00',
             'login_path' => '/admin/login',
             'submit_path' => '/admin/login/one-time',
         ]);
+        self::assertStringContainsString('<input type="hidden" name="_csrf" value="csrf_tok_123">', $oneTimeHtml);
         self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $oneTimeHtml);
         self::assertStringNotContainsString('<script>alert(1)</script>', $oneTimeHtml);
 

@@ -54,6 +54,7 @@ use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Url\EntityUrlResolver;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -71,6 +72,7 @@ final readonly class AdminModule implements ModuleInterface
 {
     public const string NAME = 'phrame.admin';
     public const string SESSION_AUTH_MIDDLEWARE_SERVICE = 'phrame.admin.session_auth_middleware';
+    public const string LOGIN_CSRF_MIDDLEWARE_SERVICE = 'phrame.admin.login_csrf_middleware';
 
     /**
      * @param list<string> $templateOverridePaths
@@ -233,6 +235,16 @@ final readonly class AdminModule implements ModuleInterface
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
                 loginPath: AuthController::DEFAULT_LOGIN_PATH,
                 cookieName: SessionCookie::DEFAULT_NAME,
+                cookiePath: AuthController::DEFAULT_COOKIE_PATH,
+                secureCookie: $secureCookie,
+            ),
+        );
+
+        $builder->singleton(
+            self::LOGIN_CSRF_MIDDLEWARE_SERVICE,
+            static fn(ContainerInterface $container): CsrfMiddleware => new CsrfMiddleware(
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
                 cookiePath: AuthController::DEFAULT_COOKIE_PATH,
                 secureCookie: $secureCookie,
             ),
@@ -496,6 +508,7 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): AdminRouteProvider => new AdminRouteProvider(
                 container: $container,
                 sessionAuthMiddlewareId: self::SESSION_AUTH_MIDDLEWARE_SERVICE,
+                loginCsrfMiddlewareId: self::LOGIN_CSRF_MIDDLEWARE_SERVICE,
             ),
             [RouteProviderInterface::SERVICE_TAG],
         );

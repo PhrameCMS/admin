@@ -8,6 +8,7 @@ use DateTimeInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Exception\AuthenticationException;
@@ -58,7 +59,7 @@ final readonly class AuthController
             'page_title' => 'Sign in',
             'username' => '',
             'error' => null,
-            'csrf_token' => '',
+            'csrf_token' => self::extractCsrfToken($request),
         ]);
 
         if ($clearStaleCookie) {
@@ -97,7 +98,7 @@ final readonly class AuthController
                     'page_title' => 'Sign in',
                     'username' => $username,
                     'error' => 'Invalid username or password.',
-                    'csrf_token' => '',
+                    'csrf_token' => self::extractCsrfToken($request),
                 ],
                 401,
             );
@@ -108,17 +109,23 @@ final readonly class AuthController
             $issued->session->expiresAt->getTimestamp() - $issued->session->createdAt->getTimestamp(),
         );
 
+        $secure = $this->resolveSecureFlag($request);
         $cookieHeader = SessionCookie::buildSetCookieHeader(
             name: $this->cookieName,
             value: $issued->plaintextToken,
             maxAgeSeconds: $maxAge,
             path: $this->cookiePath,
-            secure: $this->resolveSecureFlag($request),
+            secure: $secure,
+        );
+        $clearCsrfHeader = CsrfMiddleware::clearCookieHeader(
+            path: $this->cookiePath,
+            secure: $secure,
         );
 
         return $this->responder
             ->redirect($this->dashboardPath)
-            ->withHeader('Set-Cookie', $cookieHeader);
+            ->withHeader('Set-Cookie', $cookieHeader)
+            ->withAddedHeader('Set-Cookie', $clearCsrfHeader);
     }
 
     public function logout(ServerRequestInterface $request): ResponseInterface
@@ -186,6 +193,7 @@ final readonly class AuthController
                 'valid' => true,
                 'error' => null,
                 'token' => $rawToken,
+                'csrf_token' => self::extractCsrfToken($request),
                 'username' => $displayLabel,
                 'expires_at' => $token->expiresAt->format(DateTimeInterface::ATOM),
                 'login_path' => $this->loginPath,
@@ -239,12 +247,17 @@ final readonly class AuthController
             $redeemed->session->session->expiresAt->getTimestamp() - $redeemed->session->session->createdAt->getTimestamp(),
         );
 
+        $secure = $this->resolveSecureFlag($request);
         $cookieHeader = SessionCookie::buildSetCookieHeader(
             name: $this->cookieName,
             value: $redeemed->session->plaintextToken,
             maxAgeSeconds: $maxAge,
             path: $this->cookiePath,
-            secure: $this->resolveSecureFlag($request),
+            secure: $secure,
+        );
+        $clearCsrfHeader = CsrfMiddleware::clearCookieHeader(
+            path: $this->cookiePath,
+            secure: $secure,
         );
 
         $targetPath = $this->resolveSafeRedirectTarget($redeemed->token->redirectPath);
@@ -252,6 +265,7 @@ final readonly class AuthController
         return $this->responder
             ->redirect($targetPath, 303)
             ->withHeader('Set-Cookie', $cookieHeader)
+            ->withAddedHeader('Set-Cookie', $clearCsrfHeader)
             ->withHeader('Cache-Control', AdminSecurityHeadersMiddleware::HTML_CACHE_CONTROL)
             ->withHeader('Referrer-Policy', 'no-referrer');
     }
@@ -266,6 +280,7 @@ final readonly class AuthController
                     'valid' => false,
                     'error' => $message,
                     'token' => '',
+                    'csrf_token' => '',
                     'username' => '',
                     'expires_at' => null,
                     'login_path' => $this->loginPath,
@@ -308,6 +323,13 @@ final readonly class AuthController
         $value = $params[$name] ?? null;
 
         return is_string($value) ? trim($value) : '';
+    }
+
+    private static function extractCsrfToken(ServerRequestInterface $request): string
+    {
+        $token = $request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE);
+
+        return is_string($token) ? $token : '';
     }
 
     private function extractSessionToken(ServerRequestInterface $request): ?string
