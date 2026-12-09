@@ -8,7 +8,7 @@
         "phramecms/config": "^0.2",
         "phramecms/core": "^0.2",
         "phramecms/entity": "^0.2",
-        "phramecms/routing": "^0.2.1 || dev-main",
+        "phramecms/routing": "^0.2.1",
         "phramecms/user": "^0.2",
         "twig/twig": "^3.30"
     },
