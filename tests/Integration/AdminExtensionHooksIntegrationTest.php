@@ -685,20 +685,29 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             : '';
         self::assertNotSame('', $draftId);
 
-        $evil = $bus->execute(new OperationRequest('entity.create', [
-            'entity_type' => 'content',
-            'bundle' => 'article',
-            'state' => 'draft',
-            'fields' => ['title' => 'Unsafe Scheme Item', 'slug' => 'evil-js'],
-        ], $sysCtx));
-        $evilId = is_array($evil->data['entity'] ?? null) && is_string($evil->data['entity']['id'] ?? null)
-            ? $evil->data['entity']['id']
-            : '';
-        self::assertNotSame('', $evilId);
+        $unsafeCases = [
+            ['title' => 'Unsafe JS Scheme Item', 'slug' => 'evil-js', 'payload' => 'javascript:alert(1)'],
+            ['title' => 'Unsafe Protocol-Relative Item', 'slug' => 'evil-proto', 'payload' => '//evil.example/steal'],
+            ['title' => 'Unsafe Data Scheme Item', 'slug' => 'evil-data', 'payload' => 'data:text/html'],
+        ];
+        $unsafeIds = [];
+        foreach ($unsafeCases as $unsafeCase) {
+            $created = $bus->execute(new OperationRequest('entity.create', [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'state' => 'draft',
+                'fields' => ['title' => $unsafeCase['title'], 'slug' => $unsafeCase['slug']],
+            ], $sysCtx));
+            $createdId = is_array($created->data['entity'] ?? null) && is_string($created->data['entity']['id'] ?? null)
+                ? $created->data['entity']['id']
+                : '';
+            self::assertNotSame('', $createdId);
+            $unsafeIds[] = ['id' => $createdId, 'payload' => $unsafeCase['payload']];
+        }
 
         $adminToken = $this->seedUserSession($kernel, 'admin', 'role_admin', ['*']);
 
-        // 1. Content List renders safe https:// and relative preview links with rel="noopener noreferrer" and omits unsafe javascript: URL
+        // 1. Content List renders safe https:// and relative preview links with rel="noopener noreferrer" and omits unsafe URLs
         $listResp = $http->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/content/content/article')
                 ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminToken]),
@@ -712,8 +721,10 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertStringContainsString('target="_blank"', $listHtml);
         self::assertStringContainsString('rel="noopener noreferrer"', $listHtml);
         self::assertStringNotContainsString('javascript:alert(1)', $listHtml);
+        self::assertStringNotContainsString('//evil.example/steal', $listHtml);
+        self::assertStringNotContainsString('data:text/html', $listHtml);
 
-        // 2. Content Edit page renders "View on site" for safe URL and suppresses it for unsafe URL
+        // 2. Content Edit page renders "View on site" for safe URL and suppresses it for all unsafe schemes
         $editSafeResp = $http->handle(
             $this->psr17->createServerRequest('GET', "http://localhost/admin/content/content/article/{$publishedId}/edit")
                 ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminToken]),
@@ -723,17 +734,19 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertStringContainsString('href="https://site.example.test/articles/hello-world"', $editSafeHtml);
         self::assertStringContainsString('View on site', $editSafeHtml);
 
-        $editEvilResp = $http->handle(
-            $this->psr17->createServerRequest('GET', "http://localhost/admin/content/content/article/{$evilId}/edit")
-                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminToken]),
-        );
-        self::assertSame(200, $editEvilResp->getStatusCode());
-        $editEvilHtml = (string) $editEvilResp->getBody();
-        self::assertStringNotContainsString('javascript:alert(1)', $editEvilHtml);
-        self::assertStringNotContainsString('View on site', $editEvilHtml);
+        foreach ($unsafeIds as $unsafeItem) {
+            $editUnsafeResp = $http->handle(
+                $this->psr17->createServerRequest('GET', "http://localhost/admin/content/content/article/{$unsafeItem['id']}/edit")
+                    ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminToken]),
+            );
+            self::assertSame(200, $editUnsafeResp->getStatusCode());
+            $editUnsafeHtml = (string) $editUnsafeResp->getBody();
+            self::assertStringNotContainsString($unsafeItem['payload'], $editUnsafeHtml);
+            self::assertStringNotContainsString('View on site', $editUnsafeHtml);
+        }
     }
 
-    public function testInvalidTaggedWidgetOrPreviewProviderThrowsAdminException(): void
+    public function testInvalidTaggedWidgetOrUrlProviderThrowsExpectedException(): void
     {
         $brokenWidgetKernel = new Kernel([
             new DatabaseModule('memory'),
