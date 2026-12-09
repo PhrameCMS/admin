@@ -1384,6 +1384,155 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringNotContainsString('http://', $navIconSource);
     }
 
+    public function testResponsiveMobileOverflowAndTopbarRegression(): void
+    {
+        // 1. Verify responsive CSS rules preventing mobile grid/card overflow and topbar overlap
+        $cssResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'),
+        );
+        self::assertSame(200, $cssResponse->getStatusCode());
+        $css = (string) $cssResponse->getBody();
+
+        self::assertMatchesRegularExpression('/\.admin-main\s*\{[^}]*min-width:\s*0;/s', $css);
+        self::assertMatchesRegularExpression('/\.card\s*\{[^}]*min-width:\s*0;/s', $css);
+        self::assertMatchesRegularExpression('/\.card-header\s*\{[^}]*flex-wrap:\s*wrap;/s', $css);
+        self::assertMatchesRegularExpression(
+            '/\.dashboard-grid\s*>\s*\*[^\{]*\{[^}]*min-width:\s*0;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/@media\s*\(max-width:\s*960px\)\s*\{[\s\S]*?\.admin-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[\s\S]*?\.dashboard-grid,\s*\.builder-grid,\s*\.snippet-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/',
+            $css,
+        );
+
+        if (preg_match('/@media\s*\(max-width:\s*768px\)\s*\{([\s\S]*?)\n\}\s*\n@media\s*\(max-width:\s*480px\)/', $css, $mobileMedia) !== 1) {
+            self::fail('Expected @media (max-width: 768px) responsive topbar block before @media (max-width: 480px) in admin.css.');
+        }
+        $mobileTopbarCss = $mobileMedia[1];
+        self::assertMatchesRegularExpression('/\.admin-topbar\s*\{[^}]*flex-wrap:\s*wrap;/s', $mobileTopbarCss);
+        self::assertMatchesRegularExpression('/\.admin-topbar-leading\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;[^}]*order:\s*1;/s', $mobileTopbarCss);
+        self::assertMatchesRegularExpression('/\.admin-page-title\s*\{[^}]*-webkit-line-clamp:\s*2;[^}]*overflow-wrap:\s*anywhere;/s', $mobileTopbarCss);
+        self::assertMatchesRegularExpression('/\.admin-topbar-actions\s*\{[^}]*display:\s*contents;/s', $mobileTopbarCss);
+        self::assertMatchesRegularExpression('/\.admin-topbar-actions\s*>\s*:not\(\.admin-page-actions\)\s*\{[^}]*order:\s*2;[^}]*flex-shrink:\s*0;/s', $mobileTopbarCss);
+        self::assertMatchesRegularExpression('/\.admin-page-actions\s*\{[^}]*order:\s*3;[^}]*flex:\s*1 0 100%;[^}]*width:\s*100%;[^}]*min-width:\s*0;/s', $mobileTopbarCss);
+
+        // 2. Dashboard (no page_actions) must NOT emit an empty .admin-page-actions wrapper
+        $loginResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        );
+        self::assertSame(302, $loginResponse->getStatusCode());
+        $sessionToken = self::extractCookieValue($loginResponse->getHeaderLine('Set-Cookie'), SessionCookie::DEFAULT_NAME);
+        self::assertNotSame('', $sessionToken);
+
+        $dashboardResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+        self::assertSame(200, $dashboardResponse->getStatusCode());
+        $dashboardHtml = (string) $dashboardResponse->getBody();
+
+        if (preg_match('/<header class="admin-topbar">[\s\S]*?<\/header>/', $dashboardHtml, $dashboardTopbar) !== 1) {
+            self::fail('Expected <header class="admin-topbar"> in rendered dashboard.');
+        }
+        self::assertStringNotContainsString('class="admin-page-actions"', $dashboardTopbar[0]);
+        self::assertStringContainsString('class="admin-topbar-actions"', $dashboardTopbar[0]);
+        self::assertStringContainsString('<details class="admin-account-menu" data-account-menu>', $dashboardTopbar[0]);
+
+        // 3. Whitespace-only page_actions override omits wrapper; populated page_actions renders safely & un-double-escaped
+        $tempDir = sys_get_temp_dir() . '/phrame_admin_responsive_topbar_' . bin2hex(random_bytes(8));
+        mkdir($tempDir, 0o777, true);
+        try {
+            file_put_contents(
+                $tempDir . '/whitespace_actions.html.twig',
+                <<<'TWIG'
+                {% extends 'layout.html.twig' %}
+                {% block page_actions %}
+                    {% if false %}
+                        <button type="button" class="btn btn-primary btn-sm">Hidden</button>
+                    {% endif %}
+                {% endblock %}
+                {% block content %}<p>Body</p>{% endblock %}
+                TWIG,
+            );
+            file_put_contents(
+                $tempDir . '/editor_actions.html.twig',
+                <<<'TWIG'
+                {% extends 'layout.html.twig' %}
+                {% block page_actions %}
+                    <button type="submit" form="content-entity-form" class="btn btn-primary btn-sm">Save Changes</button>
+                    <button type="submit" form="content-entity-form" name="dry_run" value="1" class="btn btn-secondary btn-sm">Validate &amp; Preview Diff</button>
+                    <a class="btn btn-secondary btn-sm" href="/admin/content">Cancel</a>
+                {% endblock %}
+                {% block content %}<p>Editor body</p>{% endblock %}
+                TWIG,
+            );
+
+            $renderer = new \PhrameCms\Admin\Bridge\TwigTemplateRenderer([
+                $tempDir,
+                dirname(__DIR__, 2) . '/templates',
+            ]);
+            $baseContext = [
+                'page_title' => 'Edit Article: Very Long Title That Must Not Overlap Hamburger Toggle',
+                'nav_groups' => [],
+                'actor' => [
+                    'id' => 'user_admin',
+                    'type' => 'human',
+                    'display_name' => 'admin',
+                ],
+                'csrf_token' => 'csrf_test_token',
+            ];
+
+            $emptyActionsHtml = $renderer->render('whitespace_actions.html.twig', $baseContext);
+            self::assertStringNotContainsString('class="admin-page-actions"', $emptyActionsHtml);
+
+            $editorHtml = $renderer->render('editor_actions.html.twig', $baseContext);
+            if (preg_match('/<header class="admin-topbar">[\s\S]*?<\/header>/', $editorHtml, $editorTopbar) !== 1) {
+                self::fail('Expected <header class="admin-topbar"> in editor template.');
+            }
+            self::assertStringContainsString('<div class="admin-page-actions">', $editorTopbar[0]);
+            self::assertStringContainsString('>Save Changes</button>', $editorTopbar[0]);
+            self::assertStringContainsString('>Validate &amp; Preview Diff</button>', $editorTopbar[0]);
+            self::assertStringContainsString('>Cancel</a>', $editorTopbar[0]);
+            self::assertStringNotContainsString('&lt;button', $editorTopbar[0]);
+            $pageActionsPos = strpos($editorTopbar[0], 'class="admin-page-actions"');
+            $accountMenuPos = strpos($editorTopbar[0], 'class="admin-account-menu"');
+            self::assertNotFalse($pageActionsPos);
+            self::assertNotFalse($accountMenuPos);
+            self::assertLessThan($accountMenuPos, $pageActionsPos);
+
+            // Dynamic page_actions array stays strictly auto-escaped (XSS safe)
+            $xssActionHtml = $renderer->render('layout.html.twig', array_merge($baseContext, [
+                'page_actions' => [
+                    [
+                        'label' => '<script>alert(1)</script>',
+                        'href' => '/admin/content',
+                        'variant' => 'primary',
+                    ],
+                ],
+            ]));
+            self::assertStringContainsString('<div class="admin-page-actions">', $xssActionHtml);
+            self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $xssActionHtml);
+            self::assertStringNotContainsString('<script>alert(1)</script>', $xssActionHtml);
+        } finally {
+            @unlink($tempDir . '/whitespace_actions.html.twig');
+            @unlink($tempDir . '/editor_actions.html.twig');
+            @rmdir($tempDir);
+        }
+
+        // 4. Layout template remains strictly CSP-compliant (zero |raw, zero inline style/script)
+        $layoutSource = file_get_contents(dirname(__DIR__, 2) . '/templates/layout.html.twig');
+        self::assertIsString($layoutSource);
+        self::assertStringNotContainsString('|raw', $layoutSource);
+        self::assertDoesNotMatchRegularExpression('/<script(?![^>]*\bsrc=)/i', $layoutSource);
+        self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $layoutSource);
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(
