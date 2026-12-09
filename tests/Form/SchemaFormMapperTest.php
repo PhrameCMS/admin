@@ -2263,4 +2263,44 @@ final class SchemaFormMapperTest extends TestCase
             array_map(static fn(FormFieldDescriptor $d): int => $d->weight, $descriptors),
         );
     }
+
+    public function testNormalizesCrlfAndCarriageReturnLineEndingsToLfAcrossStringCoercions(): void
+    {
+        $mapper = new SchemaFormMapper();
+        $descriptors = [
+            new FormFieldDescriptor('body', 'Body', 'text', 'textarea'),
+            new FormFieldDescriptor('summary', 'Summary', 'string', 'text'),
+            new FormFieldDescriptor('spaced', 'Spaced', 'text', 'textarea'),
+            new FormFieldDescriptor('lf_only', 'LF Only', 'text', 'textarea'),
+            new FormFieldDescriptor('custom_note', 'Custom Note', 'custom_markdown', 'textarea', schemaType: 'string'),
+            new FormFieldDescriptor('sections', 'Sections', 'text', 'textarea', multiple: true, cardinality: -1),
+            new FormFieldDescriptor('slug', 'Slug', 'slug', 'text'),
+            new FormFieldDescriptor('ref_value', 'Reference', 'entity_reference', 'text'),
+        ];
+
+        $submitted = [
+            'body' => "# Heading\r\n\r\nLine 1\r\nLine 2\r\n",
+            'summary' => "Alpha\rBeta\rGamma",
+            'spaced' => "  One\r\nTwo\rThree\nFour\r\r\nFive  ",
+            'lf_only' => "Already\nLF\nOnly",
+            'custom_note' => "Custom\r\nFallback\rLine",
+            'sections' => ["Part 1\r\nDetail", "Part 2\rDetail"],
+            'slug' => "\r\n  my-article-slug  \r\n",
+            'ref_value' => "  line_one\r\nline_two\rline_three  ",
+        ];
+
+        $expected = [
+            'body' => "# Heading\n\nLine 1\nLine 2\n",
+            'summary' => "Alpha\nBeta\nGamma",
+            'spaced' => "  One\nTwo\nThree\nFour\n\nFive  ",
+            'lf_only' => "Already\nLF\nOnly",
+            'custom_note' => "Custom\nFallback\nLine",
+            'sections' => ["Part 1\nDetail", "Part 2\nDetail"],
+            'slug' => 'my-article-slug',
+            'ref_value' => "line_one\nline_two\nline_three",
+        ];
+
+        self::assertSame($expected, $mapper->coerceSubmission($descriptors, $submitted));
+        self::assertSame($expected, $mapper->coerceFullUpdateSubmission($descriptors, $submitted));
+    }
 }
