@@ -12,7 +12,6 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminDashboardWidgetInterface;
 use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
-use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
@@ -33,7 +32,9 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
+use PhrameCms\Entity\Contract\EntityUrlProviderInterface;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Entity\Exception\EntityException;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
@@ -568,7 +569,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
                 // Provider 1: intentionally returns unsafe schemes for specific slugs to prove strict rejection
                 $builder->singleton(
                     'test.preview_urls.unsafe_probe',
-                    static fn(): EntityPreviewUrlProviderInterface => new class implements EntityPreviewUrlProviderInterface {
+                    static fn(): EntityUrlProviderInterface => new class implements EntityUrlProviderInterface {
                         public function resolveUrl(
                             string $entityType,
                             string $bundle,
@@ -586,13 +587,13 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
                             };
                         }
                     },
-                    [EntityPreviewUrlProviderInterface::SERVICE_TAG],
+                    [EntityUrlProviderInterface::SERVICE_TAG],
                 );
 
                 // Provider 2: resolves canonical relative & https URLs for content.article
                 $builder->singleton(
                     'test.preview_urls.site',
-                    static fn(): EntityPreviewUrlProviderInterface => new class implements EntityPreviewUrlProviderInterface {
+                    static fn(): EntityUrlProviderInterface => new class implements EntityUrlProviderInterface {
                         public function resolveUrl(
                             string $entityType,
                             string $bundle,
@@ -616,7 +617,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
                             return '/preview/articles/' . rawurlencode($slug);
                         }
                     },
-                    [EntityPreviewUrlProviderInterface::SERVICE_TAG],
+                    [EntityUrlProviderInterface::SERVICE_TAG],
                 );
             }
 
@@ -797,7 +798,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
                     $builder->singleton(
                         'test.broken_url_provider.svc',
                         static fn(): stdClass => new stdClass(),
-                        [EntityPreviewUrlProviderInterface::SERVICE_TAG],
+                        [EntityUrlProviderInterface::SERVICE_TAG],
                     );
                 }
 
@@ -808,10 +809,10 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
 
         try {
             $brokenUrlKernel->container()->get(ContentAdminController::class);
-            self::fail('Expected ContainerException wrapping AdminException for invalid tagged entity preview URL provider.');
+            self::fail('Expected ContainerException wrapping EntityException for invalid tagged entity URL provider.');
         } catch (ContainerException $exception) {
-            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
-            self::assertStringContainsString(EntityPreviewUrlProviderInterface::SERVICE_TAG, $exception->getPrevious()->getMessage());
+            self::assertInstanceOf(EntityException::class, $exception->getPrevious());
+            self::assertStringContainsString(EntityUrlProviderInterface::SERVICE_TAG, $exception->getPrevious()->getMessage());
         }
     }
 

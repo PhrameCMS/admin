@@ -14,7 +14,10 @@ use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -515,7 +518,7 @@ final readonly class ConfigAdminController
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
+        return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     private static function routeParam(ServerRequestInterface $request, string $key): string
@@ -535,7 +538,7 @@ final readonly class ConfigAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        return AdminRequestHelper::extractFormData($request);
+        return RequestHelper::extractFormData($request);
     }
 
     /**
@@ -543,12 +546,12 @@ final readonly class ConfigAdminController
      */
     private static function stringParam(array $form, string $key): string
     {
-        return AdminRequestHelper::stringParam($form, $key);
+        return RequestHelper::stringParam($form, $key);
     }
 
     private static function isTruthyFlag(mixed $value): bool
     {
-        return AdminRequestHelper::isTruthyFlag($value);
+        return RequestHelper::isTruthyFlag($value);
     }
 
     /**
@@ -556,7 +559,7 @@ final readonly class ConfigAdminController
      */
     private static function extractValidationMessages(ValidationException $exception): array
     {
-        return AdminRequestHelper::extractValidationMessages($exception);
+        return RequestHelper::extractValidationMessages($exception);
     }
 
     /**

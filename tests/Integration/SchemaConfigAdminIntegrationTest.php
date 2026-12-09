@@ -10,7 +10,6 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\ConfigAdminController;
@@ -30,6 +29,7 @@ use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Schema\JsonSchemaValidator;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
+use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
@@ -701,8 +701,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
         try {
             $schemaController->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/schema'));
-            self::fail('Expected AdminException for SchemaAdminController without actor.');
-        } catch (AdminException $exception) {
+            self::fail('Expected UserException for SchemaAdminController without actor.');
+        } catch (UserException $exception) {
             self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
         }
 
@@ -711,8 +711,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
         try {
             $configController->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/config'));
-            self::fail('Expected AdminException for ConfigAdminController without actor.');
-        } catch (AdminException $exception) {
+            self::fail('Expected UserException for ConfigAdminController without actor.');
+        } catch (UserException $exception) {
             self::assertStringContainsString('Authenticated actor is required', $exception->getMessage());
         }
     }
@@ -1878,50 +1878,13 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             'label' => 'Title',
         ])->getStatusCode());
 
-        // When entity#9 delete operations are NOT registered, Detach/Delete buttons stay hidden and POST returns 422 cleanly
+        // Upstream entity delete operations are registered by EntityModule
         $registry = $this->kernel->container()->get(OperationRegistry::class);
         self::assertInstanceOf(OperationRegistry::class, $registry);
-        if (!$registry->has('field_instance.detach')) {
-            $htmlBefore = (string) $this->get('/admin/schema', $cookie)->getBody();
-            self::assertStringNotContainsString('/admin/schema/field-instances/detach', $htmlBefore);
-            self::assertStringNotContainsString('/admin/schema/entity-types/delete', $htmlBefore);
-
-            $unavailableResp = $this->post('/admin/schema/field-instances/detach', $cookie, [
-                '_csrf' => $csrf,
-                'entity_type' => 'content',
-                'bundle' => 'article',
-                'field_name' => 'title',
-            ]);
-            self::assertSame(422, $unavailableResp->getStatusCode());
-            self::assertStringContainsString('is not available in the installed phramecms/entity version', (string) $unavailableResp->getBody());
-
-            // Register entity#9 contract operations to verify full UI, dry-run impact preview, live delete, and conflict handling
-            $registry->register(self::createStubDeleteOperation(
-                name: 'field_instance.detach',
-                requiredKeys: ['entity_type', 'bundle', 'field_name'],
-                impact: ['entity_count' => 3, 'preserves_revisions' => true],
-                target: 'field.instance.content.article.title',
-            ));
-            $registry->register(self::createStubDeleteOperation(
-                name: 'field_storage.delete',
-                requiredKeys: ['entity_type', 'name'],
-                impact: ['attached_bundles' => [], 'attached_bundle_count' => 0],
-                target: 'field.storage.content.title',
-                conflictOnValue: 'conflict_field',
-            ));
-            $registry->register(self::createStubDeleteOperation(
-                name: 'bundle.delete',
-                requiredKeys: ['entity_type', 'id'],
-                impact: ['entity_count' => 0, 'attached_fields' => [], 'incoming_references' => []],
-                target: 'entity.bundle.content.article',
-            ));
-            $registry->register(self::createStubDeleteOperation(
-                name: 'entity_type.delete',
-                requiredKeys: ['id'],
-                impact: ['bundles' => [], 'field_storages' => [], 'incoming_references' => []],
-                target: 'entity.type.content',
-            ));
-        }
+        self::assertTrue($registry->has('field_instance.detach'));
+        self::assertTrue($registry->has('field_storage.delete'));
+        self::assertTrue($registry->has('bundle.delete'));
+        self::assertTrue($registry->has('entity_type.delete'));
 
         // Detach/Delete buttons render once operations are registered
         $htmlWithOps = (string) $this->get('/admin/schema', $cookie)->getBody();
@@ -1929,6 +1892,15 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('/admin/schema/field-storages/delete', $htmlWithOps);
         self::assertStringContainsString('/admin/schema/bundles/delete', $htmlWithOps);
         self::assertStringContainsString('/admin/schema/entity-types/delete', $htmlWithOps);
+
+        // Deleting a field storage while still attached to a bundle returns 422 conflict
+        $storageConflict = $this->post('/admin/schema/field-storages/delete', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'title',
+        ]);
+        self::assertSame(422, $storageConflict->getStatusCode());
+        self::assertStringContainsString('still attached', (string) $storageConflict->getBody());
 
         // Dry-run impact previews + live executions
         $detachPreview = $this->post('/admin/schema/field-instances/detach', $cookie, [
@@ -1939,7 +1911,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             'field_name' => 'title',
         ]);
         self::assertSame(200, $detachPreview->getStatusCode());
-        self::assertStringContainsString('Impact check: 3 existing entities', (string) $detachPreview->getBody());
+        self::assertStringContainsString('Impact check: 0 existing entities', (string) $detachPreview->getBody());
         self::assertStringContainsString('Detach Field Instance Live', (string) $detachPreview->getBody());
 
         $detachLive = $this->post('/admin/schema/field-instances/detach', $cookie, [
@@ -1959,14 +1931,6 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         ]);
         self::assertSame(200, $storagePreview->getStatusCode());
         self::assertStringContainsString('Impact check: 0 attached bundles remaining', (string) $storagePreview->getBody());
-
-        $storageConflict = $this->post('/admin/schema/field-storages/delete', $cookie, [
-            '_csrf' => $csrf,
-            'entity_type' => 'content',
-            'name' => 'conflict_field',
-        ]);
-        self::assertSame(422, $storageConflict->getStatusCode());
-        self::assertStringContainsString('Still in use', (string) $storageConflict->getBody());
 
         $storageLive = $this->post('/admin/schema/field-storages/delete', $cookie, [
             '_csrf' => $csrf,
@@ -2014,80 +1978,6 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             '_csrf' => $readerCsrf,
             'id' => 'content',
         ])->getStatusCode());
-    }
-
-    /**
-     * @param list<string> $requiredKeys
-     * @param array<string, mixed> $impact
-     */
-    private static function createStubDeleteOperation(
-        string $name,
-        array $requiredKeys,
-        array $impact,
-        string $target,
-        ?string $conflictOnValue = null,
-    ): OperationInterface {
-        $properties = [];
-        foreach ($requiredKeys as $key) {
-            $properties[$key] = ['type' => 'string', 'minLength' => 1];
-        }
-
-        return new class ($name, $requiredKeys, $properties, $impact, $target, $conflictOnValue) implements OperationInterface {
-            /**
-             * @param list<string> $requiredKeys
-             * @param array<string, array<string, mixed>> $properties
-             * @param array<string, mixed> $impact
-             */
-            public function __construct(
-                private readonly string $name,
-                private readonly array $requiredKeys,
-                private readonly array $properties,
-                private readonly array $impact,
-                private readonly string $target,
-                private readonly ?string $conflictOnValue,
-            ) {}
-
-            public function metadata(): OperationMetadata
-            {
-                return new OperationMetadata(
-                    name: $this->name,
-                    description: 'Stub ' . $this->name,
-                    inputSchema: [
-                        'type' => 'object',
-                        'required' => $this->requiredKeys,
-                        'properties' => $this->properties,
-                        'additionalProperties' => false,
-                    ],
-                    outputSchema: ['type' => 'object'],
-                    requiredPermissions: ['schema.modify'],
-                    mutatesState: true,
-                    supportsDryRun: true,
-                );
-            }
-
-            public function execute(array $input, ExecutionContext $context): OperationResult
-            {
-                if ($this->conflictOnValue !== null && in_array($this->conflictOnValue, $input, true)) {
-                    throw new SchemaConflictException('Still in use by attached bundle.');
-                }
-
-                $diff = [
-                    'before' => $input,
-                    'after' => null,
-                ];
-
-                return new OperationResult(
-                    data: [
-                        'deleted' => !$context->dryRun,
-                        'diff' => $diff,
-                        'impact' => $this->impact,
-                    ],
-                    dryRun: $context->dryRun,
-                    diff: $diff,
-                    target: $this->target,
-                );
-            }
-        };
     }
 
     public function testConfigSyncSafeDefaultsPrefixFilterChipsAndSnapshotPagination(): void

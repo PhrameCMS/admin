@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\View;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use PhrameCms\Entity\Workflow\WorkflowState;
 use Throwable;
 
 /**
@@ -19,22 +20,6 @@ final class AdminPresenter
 {
     private const string ISO_DATE_PREFIX_PATTERN = '/\A\d{4}-\d{2}-\d{2}/';
 
-    /** @var array<string, string> */
-    private const array WORKFLOW_STATE_LABELS = [
-        'draft' => 'Draft',
-        'in_review' => 'In Review',
-        'published' => 'Published',
-        'archived' => 'Archived',
-    ];
-
-    /** @var array<string, string> */
-    private const array WORKFLOW_TRANSITION_VERBS = [
-        'published' => 'Publish',
-        'in_review' => 'Submit for Review',
-        'draft' => 'Move to Draft',
-        'archived' => 'Archive',
-    ];
-
     /**
      * Humanizes a workflow state machine name (e.g. `in_review` -> `In Review`).
      */
@@ -45,8 +30,9 @@ final class AdminPresenter
             return '';
         }
 
-        if (isset(self::WORKFLOW_STATE_LABELS[$normalized])) {
-            return self::WORKFLOW_STATE_LABELS[$normalized];
+        $builtIn = WorkflowState::tryFrom($normalized);
+        if ($builtIn !== null) {
+            return $builtIn->label();
         }
 
         return self::humanizeEnumValue($state);
@@ -62,8 +48,9 @@ final class AdminPresenter
             return '';
         }
 
-        if (isset(self::WORKFLOW_TRANSITION_VERBS[$normalized])) {
-            return self::WORKFLOW_TRANSITION_VERBS[$normalized];
+        $builtIn = WorkflowState::tryFrom($normalized);
+        if ($builtIn !== null) {
+            return $builtIn->transitionVerb();
         }
 
         return 'Move to ' . self::workflowStateLabel($targetState);

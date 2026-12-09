@@ -6,7 +6,7 @@ namespace PhrameCms\Admin\Navigation;
 
 use JsonSerializable;
 use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Admin\Http\SafeUrlValidator;
+use PhrameCms\Routing\Http\SafeUrlValidator;
 
 final readonly class AdminMenuItem implements JsonSerializable
 {

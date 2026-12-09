@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Http;
 
+use InvalidArgumentException;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
@@ -150,8 +151,9 @@ final class AdminSecurityHeadersMiddlewareTest extends TestCase
             try {
                 new AdminSecurityHeadersMiddleware($invalidAdminPrefix);
                 self::fail("Expected AdminException for adminPrefix '{$invalidAdminPrefix}'.");
-            } catch (AdminException) {
-                // Expected.
+            } catch (AdminException $exception) {
+                self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+                self::assertStringContainsString('must start with "/"', $exception->getMessage());
             }
         }
 
@@ -159,12 +161,11 @@ final class AdminSecurityHeadersMiddlewareTest extends TestCase
             try {
                 new AdminSecurityHeadersMiddleware('/admin', $invalidAssetsPrefix);
                 self::fail("Expected AdminException for assetsPrefix '{$invalidAssetsPrefix}'.");
-            } catch (AdminException) {
-                // Expected.
+            } catch (AdminException $exception) {
+                self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
+                self::assertStringContainsString('must start with "/"', $exception->getMessage());
             }
         }
-
-        $this->addToAssertionCount(4);
     }
 
     private function stubHandler(ResponseInterface $response): RequestHandlerInterface

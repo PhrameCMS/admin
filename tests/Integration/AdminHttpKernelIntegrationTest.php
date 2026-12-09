@@ -550,7 +550,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $controller = $this->kernel->container()->get(DashboardController::class);
         self::assertInstanceOf(DashboardController::class, $controller);
 
-        $this->expectException(\PhrameCms\Admin\Exception\AdminException::class);
+        $this->expectException(\PhrameCms\User\Exception\UserException::class);
         $this->expectExceptionMessage('Authenticated actor is required');
 
         $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin'));

@@ -23,6 +23,8 @@ use PhrameCms\Entity\Schema\Config\FieldInstanceConfigSchemaProvider;
 use PhrameCms\Entity\Schema\Config\FieldStorageConfigSchemaProvider;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Routing\Http\RequestHelper;
+use PhrameCms\User\Http\HttpRequestContext;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -2318,7 +2320,7 @@ final readonly class SchemaAdminController
 
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
-        return AdminRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
+        return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
     }
 
     /**
@@ -2326,7 +2328,7 @@ final readonly class SchemaAdminController
      */
     private static function extractFormData(ServerRequestInterface $request): array
     {
-        return AdminRequestHelper::extractFormData($request);
+        return RequestHelper::extractFormData($request);
     }
 
     /**
@@ -2334,12 +2336,12 @@ final readonly class SchemaAdminController
      */
     private static function stringParam(array $form, string $key): string
     {
-        return AdminRequestHelper::stringParam($form, $key);
+        return RequestHelper::stringParam($form, $key);
     }
 
     private static function isTruthyFlag(mixed $value): bool
     {
-        return AdminRequestHelper::isTruthyFlag($value);
+        return RequestHelper::isTruthyFlag($value);
     }
 
     /**
@@ -2365,7 +2367,7 @@ final readonly class SchemaAdminController
      */
     private static function extractValidationMessages(ValidationException $exception): array
     {
-        return AdminRequestHelper::extractValidationMessages($exception);
+        return RequestHelper::extractValidationMessages($exception);
     }
 
     /**

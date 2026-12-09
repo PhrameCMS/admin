@@ -13,7 +13,6 @@ use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Contract\EntityPreviewUrlProviderInterface;
 use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
 use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
@@ -21,7 +20,6 @@ use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
 use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AccessAdminController;
-use PhrameCms\Admin\Http\ActorLabelResolver;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -53,15 +51,15 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Entity\Contract\EntitySchemaRegistryInterface;
 use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Entity\Url\EntityUrlResolver;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
-use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
-use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Security\ActorLabelResolver;
 use PhrameCms\User\Security\SessionManager;
 use PhrameCms\User\UserModule;
 use Psr\Clock\ClockInterface;
@@ -284,18 +282,6 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            ActorLabelResolver::class,
-            static fn(ContainerInterface $container): ActorLabelResolver => new ActorLabelResolver(
-                userRepository: $container->has(UserRepositoryInterface::class)
-                    ? self::resolveTyped($container, UserRepositoryInterface::class)
-                    : null,
-                agentTokenRepository: $container->has(AgentTokenRepositoryInterface::class)
-                    ? self::resolveTyped($container, AgentTokenRepositoryInterface::class)
-                    : null,
-            ),
-        );
-
-        $builder->singleton(
             AdminAssetRegistry::class,
             static function (ContainerInterface $container): AdminAssetRegistry {
                 $providers = [];
@@ -411,7 +397,9 @@ final readonly class AdminModule implements ModuleInterface
                     ? self::resolveTyped($container, EntitySchemaRegistryInterface::class)
                     : null,
                 referenceOptionResolver: self::resolveTyped($container, EntityReferenceOptionResolver::class),
-                previewUrlProviders: self::resolvePreviewUrlProviders($container),
+                entityUrlResolver: $container->has(EntityUrlResolver::class)
+                    ? self::resolveTyped($container, EntityUrlResolver::class)
+                    : null,
                 policyEnforcer: $container->has(PolicyEnforcerInterface::class)
                     ? self::resolveTyped($container, PolicyEnforcerInterface::class)
                     : null,
@@ -538,31 +526,6 @@ final readonly class AdminModule implements ModuleInterface
         }
 
         return $widgets;
-    }
-
-    /**
-     * @return list<EntityPreviewUrlProviderInterface>
-     */
-    private static function resolvePreviewUrlProviders(ContainerInterface $container): array
-    {
-        $providers = [];
-
-        if ($container instanceof TaggedContainerInterface) {
-            foreach ($container->tagged(EntityPreviewUrlProviderInterface::SERVICE_TAG) as $provider) {
-                if (!$provider instanceof EntityPreviewUrlProviderInterface) {
-                    throw new AdminException(sprintf(
-                        'Service tagged "%s" must implement %s, got %s.',
-                        EntityPreviewUrlProviderInterface::SERVICE_TAG,
-                        EntityPreviewUrlProviderInterface::class,
-                        get_debug_type($provider),
-                    ));
-                }
-
-                $providers[] = $provider;
-            }
-        }
-
-        return $providers;
     }
 
     /**

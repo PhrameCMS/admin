@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
+use PhrameCms\Routing\Http\RequestHelper;
+
 /**
  * Serializes and extracts type-aware guided settings/constraints fields for the Schema Builder UI,
  * merging them cleanly with optional Advanced JSON payloads.
@@ -26,7 +28,7 @@ final readonly class SchemaGuidedConfigSerializer
         $merged = $advancedJson ?? [];
 
         if ($fieldType === 'text') {
-            $format = AdminRequestHelper::stringParam($form, 'guided_text_format');
+            $format = RequestHelper::stringParam($form, 'guided_text_format');
             if ($format !== '') {
                 if (!in_array($format, self::ALLOWED_TEXT_FORMATS, true)) {
                     return sprintf(
@@ -37,7 +39,7 @@ final readonly class SchemaGuidedConfigSerializer
                 $merged['format'] = $format;
             }
         } elseif ($fieldType === 'entity_reference') {
-            $targetEntityType = AdminRequestHelper::stringParam($form, 'guided_target_entity_type');
+            $targetEntityType = RequestHelper::stringParam($form, 'guided_target_entity_type');
             if ($targetEntityType !== '') {
                 $merged['target_entity_type'] = $targetEntityType;
             }
@@ -74,7 +76,7 @@ final readonly class SchemaGuidedConfigSerializer
         $merged = $advancedJson ?? [];
 
         if ($fieldType === 'text') {
-            $format = AdminRequestHelper::stringParam($form, 'guided_text_format');
+            $format = RequestHelper::stringParam($form, 'guided_text_format');
             if ($format !== '') {
                 if (!in_array($format, self::ALLOWED_TEXT_FORMATS, true)) {
                     return sprintf(
@@ -125,7 +127,7 @@ final readonly class SchemaGuidedConfigSerializer
         $constraints = $advancedConstraints ?? [];
 
         if ($fieldType === 'text') {
-            $format = AdminRequestHelper::stringParam($form, 'guided_text_format');
+            $format = RequestHelper::stringParam($form, 'guided_text_format');
             if ($format !== '') {
                 if (!in_array($format, self::ALLOWED_TEXT_FORMATS, true)) {
                     return sprintf(
@@ -136,7 +138,7 @@ final readonly class SchemaGuidedConfigSerializer
                 $settings['format'] = $format;
             }
         } elseif ($fieldType === 'entity_reference') {
-            $targetEntityType = AdminRequestHelper::stringParam($form, 'guided_target_entity_type');
+            $targetEntityType = RequestHelper::stringParam($form, 'guided_target_entity_type');
             if ($targetEntityType !== '') {
                 $settings['target_entity_type'] = $targetEntityType;
             }
@@ -281,15 +283,15 @@ final readonly class SchemaGuidedConfigSerializer
             : (is_string($rawBundles) ? trim($rawBundles) : '');
 
         return [
-            'guided_text_format' => AdminRequestHelper::stringParam($form, 'guided_text_format'),
-            'guided_target_entity_type' => AdminRequestHelper::stringParam($form, 'guided_target_entity_type'),
+            'guided_text_format' => RequestHelper::stringParam($form, 'guided_text_format'),
+            'guided_target_entity_type' => RequestHelper::stringParam($form, 'guided_target_entity_type'),
             'guided_target_bundles' => $bundlesString,
-            'guided_max_length' => AdminRequestHelper::stringParam($form, 'guided_max_length'),
+            'guided_max_length' => RequestHelper::stringParam($form, 'guided_max_length'),
             'guided_allowed_values' => is_string($form['guided_allowed_values'] ?? null)
                 ? trim($form['guided_allowed_values'])
                 : '',
-            'guided_min' => AdminRequestHelper::stringParam($form, 'guided_min'),
-            'guided_max' => AdminRequestHelper::stringParam($form, 'guided_max'),
+            'guided_min' => RequestHelper::stringParam($form, 'guided_min'),
+            'guided_max' => RequestHelper::stringParam($form, 'guided_max'),
         ];
     }
 
@@ -323,7 +325,7 @@ final readonly class SchemaGuidedConfigSerializer
      */
     private function applyStringRules(array $form, array &$target): ?string
     {
-        $rawMaxLength = AdminRequestHelper::stringParam($form, 'guided_max_length');
+        $rawMaxLength = RequestHelper::stringParam($form, 'guided_max_length');
         if ($rawMaxLength !== '') {
             if (preg_match('/\A\d+\z/', $rawMaxLength) !== 1) {
                 return 'Max Length must be a non-negative integer.';
@@ -357,8 +359,8 @@ final readonly class SchemaGuidedConfigSerializer
      */
     private function applyNumericRules(string $fieldType, array $form, array &$target): ?string
     {
-        $rawMin = AdminRequestHelper::stringParam($form, 'guided_min');
-        $rawMax = AdminRequestHelper::stringParam($form, 'guided_max');
+        $rawMin = RequestHelper::stringParam($form, 'guided_min');
+        $rawMax = RequestHelper::stringParam($form, 'guided_max');
 
         $min = null;
         $max = null;

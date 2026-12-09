@@ -4,17 +4,18 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Routing;
 
+use InvalidArgumentException;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Routing\Route;
+use PhrameCms\Routing\SessionRoute;
 
 /**
  * Safe-by-construction factory for session-authenticated Admin UI routes.
  *
- * Always pairs `AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE` (or a caller-supplied
- * session auth middleware ID) with `meta['auth'] = 'session'`, preventing the
- * footgun where `meta['auth'] = 'session'` without the session middleware leaves
- * an admin route unauthenticated.
+ * Thin Admin-default wrapper over `PhrameCms\Routing\SessionRoute` that always
+ * pairs `AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE` (or a caller-supplied
+ * session auth middleware ID) with `meta['auth'] = 'session'`.
  */
 final readonly class AdminRoute
 {
@@ -27,6 +28,8 @@ final readonly class AdminRoute
      * @param list<string> $middlewares
      * @param array<string, mixed> $meta
      * @param array<string, string> $requirements
+     *
+     * @throws AdminException
      */
     public static function get(
         string $name,
@@ -37,16 +40,19 @@ final readonly class AdminRoute
         array $requirements = [],
         string $sessionAuthMiddlewareId = AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE,
     ): Route {
-        return self::session(
-            name: $name,
-            methods: ['GET'],
-            path: $path,
-            handler: $handler,
-            middlewares: $middlewares,
-            meta: $meta,
-            requirements: $requirements,
-            sessionAuthMiddlewareId: $sessionAuthMiddlewareId,
-        );
+        try {
+            return SessionRoute::get(
+                name: $name,
+                path: $path,
+                handler: $handler,
+                sessionAuthMiddlewareId: $sessionAuthMiddlewareId,
+                middlewares: $middlewares,
+                meta: $meta,
+                requirements: $requirements,
+            );
+        } catch (InvalidArgumentException $exception) {
+            throw new AdminException($exception->getMessage(), previous: $exception);
+        }
     }
 
     /**
@@ -56,6 +62,8 @@ final readonly class AdminRoute
      * @param list<string> $middlewares
      * @param array<string, mixed> $meta
      * @param array<string, string> $requirements
+     *
+     * @throws AdminException
      */
     public static function post(
         string $name,
@@ -66,16 +74,19 @@ final readonly class AdminRoute
         array $requirements = [],
         string $sessionAuthMiddlewareId = AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE,
     ): Route {
-        return self::session(
-            name: $name,
-            methods: ['POST'],
-            path: $path,
-            handler: $handler,
-            middlewares: $middlewares,
-            meta: $meta,
-            requirements: $requirements,
-            sessionAuthMiddlewareId: $sessionAuthMiddlewareId,
-        );
+        try {
+            return SessionRoute::post(
+                name: $name,
+                path: $path,
+                handler: $handler,
+                sessionAuthMiddlewareId: $sessionAuthMiddlewareId,
+                middlewares: $middlewares,
+                meta: $meta,
+                requirements: $requirements,
+            );
+        } catch (InvalidArgumentException $exception) {
+            throw new AdminException($exception->getMessage(), previous: $exception);
+        }
     }
 
     /**
@@ -103,32 +114,19 @@ final readonly class AdminRoute
         array $requirements = [],
         string $sessionAuthMiddlewareId = AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE,
     ): Route {
-        $authMiddlewareId = trim($sessionAuthMiddlewareId);
-        if ($authMiddlewareId === '') {
-            throw new AdminException('Session auth middleware service ID must not be empty.');
+        try {
+            return SessionRoute::session(
+                name: $name,
+                methods: $methods,
+                path: $path,
+                handler: $handler,
+                sessionAuthMiddlewareId: $sessionAuthMiddlewareId,
+                middlewares: $middlewares,
+                meta: $meta,
+                requirements: $requirements,
+            );
+        } catch (InvalidArgumentException $exception) {
+            throw new AdminException($exception->getMessage(), previous: $exception);
         }
-
-        $resolvedMiddlewares = [$authMiddlewareId];
-        foreach ($middlewares as $middleware) {
-            if ($middleware === $authMiddlewareId) {
-                continue;
-            }
-
-            $resolvedMiddlewares[] = $middleware;
-        }
-
-        $resolvedMeta = $meta;
-        unset($resolvedMeta['public'], $resolvedMeta['optional_auth']);
-        $resolvedMeta['auth'] = 'session';
-
-        return new Route(
-            name: $name,
-            methods: $methods,
-            path: $path,
-            handler: $handler,
-            middlewares: $resolvedMiddlewares,
-            requirements: $requirements,
-            meta: $resolvedMeta,
-        );
     }
 }

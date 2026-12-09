@@ -14,6 +14,7 @@ use PhrameCms\User\Exception\AuthenticationException;
 use PhrameCms\User\Exception\TokenExpiredException;
 use PhrameCms\User\Exception\TokenRevokedException;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Security\ActorLabelResolver;
 use PhrameCms\User\Security\SessionManager;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
