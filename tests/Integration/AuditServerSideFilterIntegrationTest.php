@@ -28,6 +28,8 @@ use PhrameCms\Database\Contract\ConnectionInterface;
 use PhrameCms\Database\Contract\QueryBuilderInterface;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
@@ -816,6 +818,8 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             new ConfigModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: false),
             $overrideModule,
         ]);

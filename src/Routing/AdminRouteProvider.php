@@ -368,6 +368,12 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AppearanceAdminController::class)->update($request),
         ));
 
+        $routes->add($this->post(
+            'admin.appearance.site.update',
+            '/admin/appearance/site',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AppearanceAdminController::class)->updateSite($request),
+        ));
+
         $routes->add($this->get(
             'admin.proposals.index',
             '/admin/proposals',

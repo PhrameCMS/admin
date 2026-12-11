@@ -33,6 +33,8 @@ use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Entity\Event\BundleSchemaAlterEvent;
 use PhrameCms\Entity\Exception\SchemaConflictException;
 use PhrameCms\Entity\Field\FieldTypeRegistry;
@@ -370,7 +372,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
     public function testConfigUiDiffExportMutateDryRunRollbackAndLiveRestore(): void
     {
         // Seed initial active config (also creates initial snapshot when mutated later)
-        $this->setConfig('site.settings', [
+        $this->setConfig('app.settings', [
             'name' => 'PhrameCMS',
             'tagline' => 'Original Tagline',
             'xss_probe' => '<script>alert(1)</script>',
@@ -392,10 +394,10 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSecurityHeadersPresent($indexResp);
         $indexHtml = (string) $indexResp->getBody();
 
-        self::assertStringContainsString('site.settings', $indexHtml);
+        self::assertStringContainsString('app.settings', $indexHtml);
         self::assertStringContainsString('Active Storage vs. Sync Directory Diff', $indexHtml);
         self::assertStringContainsString('1 pending change(s)', $indexHtml);
-        self::assertStringContainsString('/admin/config/view/site.settings', $indexHtml);
+        self::assertStringContainsString('/admin/config/view/app.settings', $indexHtml);
         self::assertStringContainsString('class="muted-text card-intro"', $indexHtml);
 
         $exportPos = strpos($indexHtml, 'Export to Sync');
@@ -416,11 +418,11 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('No active configuration objects found', (string) $prefixResp->getBody());
 
         // 2. GET /admin/config/view/{name} renders canonical JSON & escapes XSS
-        $viewResp = $this->get('/admin/config/view/site.settings', $cookie);
+        $viewResp = $this->get('/admin/config/view/app.settings', $cookie);
         self::assertSame(200, $viewResp->getStatusCode());
         self::assertSecurityHeadersPresent($viewResp);
         $viewHtml = (string) $viewResp->getBody();
-        self::assertStringContainsString('site.settings', $viewHtml);
+        self::assertStringContainsString('app.settings', $viewHtml);
         self::assertStringContainsString('SHA-256:', $viewHtml);
         self::assertStringContainsString('Original Tagline', $viewHtml);
         self::assertStringNotContainsString('<script>alert(1)</script>', $viewHtml);
@@ -451,7 +453,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         ]);
         self::assertSame(302, $liveExport->getStatusCode());
         self::assertSame('/admin/config?status=exported', $liveExport->getHeaderLine('Location'));
-        self::assertSame(['site.settings'], $this->syncStorage->listAll());
+        self::assertSame(['app.settings'], $this->syncStorage->listAll());
 
         $inSyncResp = $this->get('/admin/config?status=exported', $cookie);
         self::assertSame(200, $inSyncResp->getStatusCode());
@@ -459,8 +461,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Active configuration exported to sync storage successfully.', $inSyncHtml);
         self::assertStringContainsString('In Sync', $inSyncHtml);
 
-        // 5. Mutate site.settings (creates a pre-mutation snapshot capturing "Original Tagline")
-        $this->setConfig('site.settings', [
+        // 5. Mutate app.settings (creates a pre-mutation snapshot capturing "Original Tagline")
+        $this->setConfig('app.settings', [
             'name' => 'PhrameCMS',
             'tagline' => 'Mutated Tagline',
         ], 'Mutate tagline before rollback test');
@@ -494,7 +496,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Mutated Tagline', $dryRunRollbackHtml);
 
         // Confirm dry-run rollback did NOT restore state yet
-        $stillMutated = $this->getConfig('site.settings');
+        $stillMutated = $this->getConfig('app.settings');
         self::assertSame('Mutated Tagline', $stillMutated['tagline'] ?? null);
 
         // 7. Apply live config.rollback -> 302 and exact prior state restored
@@ -506,7 +508,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSame(302, $liveRollback->getStatusCode());
         self::assertSame('/admin/config?status=rolled_back', $liveRollback->getHeaderLine('Location'));
 
-        $restored = $this->getConfig('site.settings');
+        $restored = $this->getConfig('app.settings');
         self::assertSame('Original Tagline', $restored['tagline'] ?? null);
 
         $afterRollbackResp = $this->get('/admin/config?status=rolled_back', $cookie);
@@ -529,11 +531,11 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
     public function testConfigImportDryRunAndLiveApplyFromSyncStorage(): void
     {
-        $this->setConfig('site.settings', ['name' => 'Old Site']);
+        $this->setConfig('app.settings', ['name' => 'Old Site']);
         $this->setConfig('site.obsolete', ['flag' => true]);
 
         // Populate sync storage with created, updated, and deleted differences
-        $this->syncStorage->write('site.settings', ['name' => 'Imported Site']);
+        $this->syncStorage->write('app.settings', ['name' => 'Imported Site']);
         $this->syncStorage->write('site.added', ['enabled' => true]);
 
         [$cookie, $csrf] = $this->login('admin', 'admin-password');
@@ -552,12 +554,12 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Updated: 1', $dryRunHtml);
         self::assertStringContainsString('Deleted: 1', $dryRunHtml);
         self::assertStringContainsString('site.added', $dryRunHtml);
-        self::assertStringContainsString('site.settings', $dryRunHtml);
+        self::assertStringContainsString('app.settings', $dryRunHtml);
         self::assertStringContainsString('site.obsolete', $dryRunHtml);
         self::assertStringContainsString('Apply Import Live', $dryRunHtml);
 
         // Active storage remains untouched after dry-run
-        self::assertSame('Old Site', $this->getConfig('site.settings')['name'] ?? null);
+        self::assertSame('Old Site', $this->getConfig('app.settings')['name'] ?? null);
         self::assertNull($this->getConfig('site.added'));
         self::assertNotNull($this->getConfig('site.obsolete'));
 
@@ -570,7 +572,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSame(302, $liveImport->getStatusCode());
         self::assertSame('/admin/config?status=imported', $liveImport->getHeaderLine('Location'));
 
-        self::assertSame('Imported Site', $this->getConfig('site.settings')['name'] ?? null);
+        self::assertSame('Imported Site', $this->getConfig('app.settings')['name'] ?? null);
         self::assertSame(['enabled' => true], $this->getConfig('site.added'));
         self::assertNull($this->getConfig('site.obsolete'));
 
@@ -583,7 +585,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
     public function testConfigUiDegradesGracefullyWhenNoSyncStorageIsConfigured(): void
     {
         $this->bootKernelWithSyncStorage(null);
-        $this->setConfig('site.settings', ['name' => 'No Sync Site']);
+        $this->setConfig('app.settings', ['name' => 'No Sync Site']);
         [$cookie, $csrf] = $this->login('admin', 'admin-password');
 
         $indexResp = $this->get('/admin/config', $cookie);
@@ -591,7 +593,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $html = (string) $indexResp->getBody();
         self::assertStringContainsString('Not configured', $html);
         self::assertStringContainsString('No sync storage configured', $html);
-        self::assertStringContainsString('site.settings', $html);
+        self::assertStringContainsString('app.settings', $html);
 
         // Attempting import without sync storage returns 422 cleanly
         $importResp = $this->post('/admin/config/import', $cookie, [
@@ -617,8 +619,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
     public function testUnauthorizedUsersReceive403AndCsrfIsEnforcedOnAllMutatingPosts(): void
     {
-        $this->setConfig('site.settings', ['name' => 'Protected']);
-        $this->setConfig('site.settings', ['name' => 'Protected v2']);
+        $this->setConfig('app.settings', ['name' => 'Protected']);
+        $this->setConfig('app.settings', ['name' => 'Protected v2']);
         $snapshotId = $this->listSnapshots()[0]['id'];
 
         // 1. User with schema.read + config.read ONLY (lacking schema.modify, config.export, config.import)
@@ -626,7 +628,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
         self::assertSame(200, $this->get('/admin/schema', $readOnlyCookie)->getStatusCode());
         self::assertSame(200, $this->get('/admin/config', $readOnlyCookie)->getStatusCode());
-        self::assertSame(200, $this->get('/admin/config/view/site.settings', $readOnlyCookie)->getStatusCode());
+        self::assertSame(200, $this->get('/admin/config/view/app.settings', $readOnlyCookie)->getStatusCode());
 
         $forbiddenPosts = [
             ['/admin/schema/entity-types', ['id' => 'blog', 'label' => 'Blog']],
@@ -649,7 +651,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         [$noPermCookie] = $this->login('noperm_user', 'noperm-password');
         self::assertSame(403, $this->get('/admin/schema', $noPermCookie)->getStatusCode());
         self::assertSame(403, $this->get('/admin/config', $noPermCookie)->getStatusCode());
-        self::assertSame(403, $this->get('/admin/config/view/site.settings', $noPermCookie)->getStatusCode());
+        self::assertSame(403, $this->get('/admin/config/view/app.settings', $noPermCookie)->getStatusCode());
 
         // 3. Even super-admin receives 403 when _csrf is missing on every mutating POST
         [$adminCookie] = $this->login('admin', 'admin-password');
@@ -737,8 +739,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         ));
 
         // Mutation 1 by human admin -> creates snapshot attributed to user_admin
-        $this->setConfig('site.settings', ['name' => 'Initial Site'], 'Initial setup');
-        $this->setConfig('site.settings', ['name' => 'Human Updated Site'], 'Human snapshot');
+        $this->setConfig('app.settings', ['name' => 'Initial Site'], 'Initial setup');
+        $this->setConfig('app.settings', ['name' => 'Human Updated Site'], 'Human snapshot');
 
         // Mutation 2 by AI agent token -> creates snapshot attributed to tok_config_bot
         $agentCtx = new ExecutionContext(
@@ -754,7 +756,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $this->operationBus->execute(new OperationRequest(
             operation: 'config.set',
             input: [
-                'name' => 'site.settings',
+                'name' => 'app.settings',
                 'data' => ['name' => 'Agent Updated Site'],
                 'reason' => 'Agent snapshot',
             ],
@@ -982,6 +984,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $this->kernel->boot();

@@ -24,6 +24,8 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
@@ -58,6 +60,8 @@ final class AccessAuditAdminIntegrationTest extends TestCase
             new ConfigModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: false),
         ]);
         $this->kernel->boot();

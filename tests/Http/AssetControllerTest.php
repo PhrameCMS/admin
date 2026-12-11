@@ -6,13 +6,14 @@ namespace PhrameCms\Admin\Tests\Http;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
-use PhrameCms\Admin\Asset\AdminAssetRegistry;
+use PhrameCms\Admin\Asset\FormAdminAssetProvider;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Theme\Asset\AssetRegistry;
 
 final class AssetControllerTest extends TestCase
 {
@@ -60,13 +61,14 @@ final class AssetControllerTest extends TestCase
         $controller = new AssetController(
             responseFactory: $this->psr17,
             streamFactory: $this->psr17,
-            themes: [new DefaultAdminTheme(), $customTheme],
+            fallbackThemes: [new DefaultAdminTheme(), $customTheme],
         );
 
         // Custom theme stylesheet
         $themeCss = $controller->serve($this->assetRequest('theme.css'));
         self::assertSame(200, $themeCss->getStatusCode());
         self::assertSame('text/css; charset=utf-8', $themeCss->getHeaderLine('Content-Type'));
+        self::assertSame('nosniff', $themeCss->getHeaderLine('X-Content-Type-Options'));
         self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $themeCss->getHeaderLine('Cache-Control'));
         self::assertSame(':root { --admin-primary: #112233; }', (string) $themeCss->getBody());
 
@@ -133,7 +135,7 @@ final class AssetControllerTest extends TestCase
         $controller = new AssetController(
             responseFactory: $this->psr17,
             streamFactory: $this->psr17,
-            themes: [new DefaultAdminTheme(), $customTheme],
+            fallbackThemes: [new DefaultAdminTheme(), $customTheme],
             overrideDirectory: $overrideDir,
         );
 
@@ -163,13 +165,14 @@ final class AssetControllerTest extends TestCase
         self::assertSame('image/svg+xml', $faviconSvg->getHeaderLine('Content-Type'));
         self::assertSame('<svg xmlns="http://www.w3.org/2000/svg"><!-- custom project favicon --></svg>', (string) $faviconSvg->getBody());
 
-        // Default admin.js still falls back cleanly when not overridden
+        // Default admin.js still falls back cleanly when not overridden and stays XSS-safe
         $adminJs = $controller->serve($this->assetRequest('admin.js'));
         self::assertSame(200, $adminJs->getStatusCode());
         self::assertSame('application/javascript; charset=utf-8', $adminJs->getHeaderLine('Content-Type'));
         $adminJsBody = (string) $adminJs->getBody();
         self::assertStringContainsString('data-markdown-editor', $adminJsBody);
-        self::assertStringContainsString('data-slug-target', $adminJsBody);
+        self::assertStringContainsString('data-json-editor', $adminJsBody);
+        self::assertStringContainsString('phrame:repeater-row-added', $adminJsBody);
         self::assertStringNotContainsString('innerHTML', $adminJsBody);
         self::assertStringNotContainsString('outerHTML', $adminJsBody);
         self::assertStringNotContainsString('insertAdjacentHTML', $adminJsBody);
@@ -201,7 +204,7 @@ final class AssetControllerTest extends TestCase
         $controller = new AssetController(
             responseFactory: $this->psr17,
             streamFactory: $this->psr17,
-            themes: [new DefaultAdminTheme(), $customTheme],
+            fallbackThemes: [new DefaultAdminTheme(), $customTheme],
             overrideDirectory: '/nonexistent/phrame/override/dir',
         );
 
@@ -215,28 +218,9 @@ final class AssetControllerTest extends TestCase
         // Missing route params attribute returns 404
         $noParams = $controller->serve($this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'));
         self::assertSame(404, $noParams->getStatusCode());
-
-        // Blank override directory is ignored safely and custom allowlist filters invalid keys
-        $customAssetsDir = $this->createTempDir();
-        file_put_contents($customAssetsDir . '/extra.css', '/* extra */');
-        $customController = new AssetController(
-            responseFactory: $this->psr17,
-            streamFactory: $this->psr17,
-            assetsDirectory: $customAssetsDir,
-            allowlist: [
-                'extra.css' => ['file' => 'extra.css', 'contentType' => 'text/css; charset=utf-8'],
-                '../bad.css' => ['file' => 'extra.css', 'contentType' => 'text/css; charset=utf-8'],
-            ],
-            overrideDirectory: '   ',
-        );
-
-        $extraResp = $customController->serve($this->assetRequest('extra.css'));
-        self::assertSame(200, $extraResp->getStatusCode());
-        self::assertSame('/* extra */', (string) $extraResp->getBody());
-        self::assertSame(404, $customController->serve($this->assetRequest('../bad.css'))->getStatusCode());
     }
 
-    public function testServeExtensionServesAllowlistedAssetsAndRejectsTraversalAndSymlinkEscapes(): void
+    public function testServeExtensionServesAllowlistedAssetsAndFormJsAndRejectsTraversalAndSymlinkEscapes(): void
     {
         $extDir = $this->createTempDir();
         $outsideDir = $this->createTempDir();
@@ -281,14 +265,14 @@ final class AssetControllerTest extends TestCase
             }
         };
 
-        $registry = new AdminAssetRegistry([$provider]);
+        $registry = new AssetRegistry([$provider, new FormAdminAssetProvider()]);
         $controller = new AssetController(
             responseFactory: $this->psr17,
             streamFactory: $this->psr17,
             assetRegistry: $registry,
         );
 
-        // Happy path: CSS & JS served with strict headers
+        // Happy path: CSS, JS, and bundled phramecms/form form.js served with strict headers
         $cssResp = $controller->serveExtension($this->extensionAssetRequest('acme_picker', 'widget.css'));
         self::assertSame(200, $cssResp->getStatusCode());
         self::assertSame('text/css; charset=utf-8', $cssResp->getHeaderLine('Content-Type'));
@@ -299,6 +283,12 @@ final class AssetControllerTest extends TestCase
         self::assertSame(200, $jsResp->getStatusCode());
         self::assertSame('application/javascript; charset=utf-8', $jsResp->getHeaderLine('Content-Type'));
         self::assertSame('window.AcmeWidget = true;', (string) $jsResp->getBody());
+
+        $formJsResp = $controller->serveExtension($this->extensionAssetRequest('form', 'form.js'));
+        self::assertSame(200, $formJsResp->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $formJsResp->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('data-slug-target', (string) $formJsResp->getBody());
+        self::assertStringContainsString('data-repeater', (string) $formJsResp->getBody());
 
         // Symlink escape, .. path segment, missing file, unregistered namespace/key, invalid syntax all return 404
         foreach ([

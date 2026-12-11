@@ -20,6 +20,8 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
@@ -52,6 +54,8 @@ final class ContentAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $this->kernel->boot();
@@ -1421,17 +1425,26 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/<script\b(?![^>]*\bsrc=)/i', $editHtml);
         self::assertDoesNotMatchRegularExpression('/\bon[a-z]+\s*=/i', $editHtml);
 
-        // D. /admin/assets/admin.js serves 200 OK with application/javascript and zero unsafe HTML sinks
+        // D. /admin/assets/admin.js and /admin/assets/ext/form/form.js serve 200 OK with zero unsafe HTML sinks
         $jsResp = $this->get('/admin/assets/admin.js', $cookie);
         self::assertSame(200, $jsResp->getStatusCode());
         self::assertSame('application/javascript; charset=utf-8', $jsResp->getHeaderLine('Content-Type'));
         $jsBody = (string) $jsResp->getBody();
         self::assertStringContainsString('data-markdown-editor', $jsBody);
-        self::assertStringContainsString('data-slug-target', $jsBody);
         self::assertStringNotContainsString('innerHTML', $jsBody);
         self::assertStringNotContainsString('outerHTML', $jsBody);
         self::assertStringNotContainsString('insertAdjacentHTML', $jsBody);
         self::assertStringNotContainsString('document.write', $jsBody);
+
+        $formJsResp = $this->get('/admin/assets/ext/form/form.js', $cookie);
+        self::assertSame(200, $formJsResp->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $formJsResp->getHeaderLine('Content-Type'));
+        $formJsBody = (string) $formJsResp->getBody();
+        self::assertStringContainsString('data-slug-target', $formJsBody);
+        self::assertStringNotContainsString('innerHTML', $formJsBody);
+        self::assertStringNotContainsString('outerHTML', $formJsBody);
+        self::assertStringNotContainsString('insertAdjacentHTML', $formJsBody);
+        self::assertStringNotContainsString('document.write', $formJsBody);
     }
 
     public function testUrlEmailAndColorHtml5InputsOptionalColorClearingAndCspSafetyEndToEnd(): void
@@ -1658,15 +1671,15 @@ final class ContentAdminIntegrationTest extends TestCase
             $invalidHtml,
         );
 
-        // 7. /admin/assets/admin.js includes progressive color sync without unsafe HTML sinks and re-enables hidden controls
-        $jsBody = (string) $this->get('/admin/assets/admin.js', $cookie)->getBody();
-        self::assertStringContainsString('data-color-field', $jsBody);
-        self::assertStringContainsString('data-color-clear', $jsBody);
+        // 7. /admin/assets/ext/form/form.js includes progressive color sync without unsafe HTML sinks and re-enables hidden controls
+        $formJsBody = (string) $this->get('/admin/assets/ext/form/form.js', $cookie)->getBody();
+        self::assertStringContainsString('data-color-field', $formJsBody);
+        self::assertStringContainsString('data-color-clear', $formJsBody);
         self::assertMatchesRegularExpression(
             '/function\s+revealColorControls\s*\([^)]*\)\s*\{[^}]*controls\[i\]\.hidden\s*=\s*false;[^}]*controls\[i\]\.disabled\s*=\s*false;/s',
-            $jsBody,
+            $formJsBody,
         );
-        self::assertStringNotContainsString('innerHTML', $jsBody);
+        self::assertStringNotContainsString('innerHTML', $formJsBody);
     }
 
     public function testContentCreateAndEditFormsRenderLabelsAndControlsInWeightOrder(): void
@@ -1927,7 +1940,7 @@ final class ContentAdminIntegrationTest extends TestCase
                 new \PhrameCms\Core\Schema\JsonSchemaValidator(),
                 new \PhrameCms\Core\Audit\NullAuditLogger(),
             ),
-            schemaFormMapper: new \PhrameCms\Admin\Form\SchemaFormMapper(),
+            schemaFormMapper: new \PhrameCms\Form\SchemaFormMapper(),
             responder: $responder,
         );
         $degradedReq = $this->psr17

@@ -1,0 +1,29 @@
+<div class="markdown-editor" data-markdown-editor data-field-format="markdown">
+    <div class="markdown-toolbar" role="toolbar" aria-label="{{ field.label }} formatting" data-markdown-toolbar hidden>
+        <div class="markdown-toolbar-group" data-markdown-format-controls>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="bold" aria-label="Bold" title="Bold">Bold</button>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="italic" aria-label="Italic" title="Italic">Italic</button>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="heading" aria-label="Heading" title="Heading">Heading</button>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="link" aria-label="Link" title="Link">Link</button>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="code" aria-label="Code" title="Code">Code</button>
+            <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="list" aria-label="List" title="List">List</button>
+        </div>
+        <div class="markdown-toolbar-right">
+            <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
+                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
+                <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm markdown-expand-btn" aria-pressed="false" data-md-expand title="Toggle expanded focus mode">Expand</button>
+        </div>
+    </div>
+    <textarea
+        class="form-textarea markdown-textarea"
+        {% if input_id is not null %}id="{{ input_id }}"{% endif %}
+        {% if aria_label is not null %}aria-label="{{ aria_label }}"{% endif %}
+        name="{{ input_name }}"
+        rows="{{ field.multiple ? 4 : 16 }}"
+        data-markdown-input
+        {% if not field.multiple and field.required %}required{% endif %}
+    >{{ item_value }}</textarea>
+    <div class="markdown-preview" data-markdown-preview role="region" aria-label="{{ field.label }} preview" aria-live="polite" hidden></div>
+</div>

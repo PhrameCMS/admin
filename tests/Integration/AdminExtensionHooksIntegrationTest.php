@@ -34,6 +34,8 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\Contract\EntityUrlProviderInterface;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Entity\Exception\EntityException;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
@@ -116,6 +118,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $customMenuModule,
         ]);
@@ -299,6 +303,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $stubProposalModule,
         ]);
@@ -509,6 +515,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $widgetModule,
         ]);
@@ -630,6 +638,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $urlProviderModule,
         ]);
@@ -754,6 +764,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements ModuleInterface {
                 public function name(): string
@@ -794,6 +806,8 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements ModuleInterface {
                 public function name(): string

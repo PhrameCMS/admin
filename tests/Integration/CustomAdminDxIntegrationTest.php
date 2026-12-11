@@ -21,6 +21,8 @@ use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RouteCollection;
@@ -117,6 +119,8 @@ final class CustomAdminDxIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $customModule,
         ]);
@@ -346,6 +350,8 @@ final class CustomAdminDxIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(activeTheme: 'custom_macros_theme'),
             $themeAndPageModule,
         ]);

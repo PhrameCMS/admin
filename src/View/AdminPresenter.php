@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\View;
 use DateTimeImmutable;
 use DateTimeZone;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Form\EnumLabelFormatter;
 use Throwable;
 
 /**
@@ -122,37 +123,7 @@ final class AdminPresenter
      */
     public static function humanizeEnumValue(string $value): string
     {
-        $trimmed = trim($value);
-        if ($trimmed === '') {
-            return '';
-        }
-
-        // Preserve already-humanized labels that contain spaces and uppercase letters (e.g. "Dog Breeds", "iOS App").
-        if (str_contains($trimmed, ' ') && preg_match('/\p{Lu}/u', $trimmed) === 1) {
-            return $trimmed;
-        }
-
-        $spaced = preg_replace('/[_-]+/', ' ', $trimmed) ?? $trimmed;
-
-        // Split camelCase boundaries when the token contains lowercase letters.
-        if (preg_match('/\p{Ll}/u', $spaced) === 1) {
-            $spaced = preg_replace('/(?<=[\p{Ll}\d])(?=\p{Lu})/u', ' ', $spaced) ?? $spaced;
-        }
-
-        $parts = preg_split('/\s+/u', trim($spaced), -1, PREG_SPLIT_NO_EMPTY);
-        if (!is_array($parts) || $parts === []) {
-            return $trimmed;
-        }
-
-        $words = [];
-        foreach ($parts as $part) {
-            $lower = mb_strtolower($part, 'UTF-8');
-            $first = mb_strtoupper(mb_substr($lower, 0, 1, 'UTF-8'), 'UTF-8');
-            $rest = mb_substr($lower, 1, null, 'UTF-8');
-            $words[] = $first . $rest;
-        }
-
-        return implode(' ', $words);
+        return EnumLabelFormatter::humanize($value);
     }
 
     private static function parseUtcDateTime(string $timestamp): ?DateTimeImmutable

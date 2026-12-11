@@ -9,10 +9,6 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
-use PhrameCms\Admin\Form\EntityReferenceOptions;
-use PhrameCms\Admin\Form\FormFieldDescriptor;
-use PhrameCms\Admin\Form\FormViewBuilder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Kernel;
@@ -23,8 +19,14 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Form\EntityReferenceOptions;
+use PhrameCms\Form\FormFieldDescriptor;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Form\FormViewBuilder;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -51,6 +53,8 @@ final class EntityReferenceFormIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $this->kernel->boot();
@@ -434,7 +438,7 @@ final class EntityReferenceFormIntegrationTest extends TestCase
 
         // 3. Select-mode preserved fallback option: when stored value is absent from loaded select options,
         //    partials/form_fields.html.twig renders it as a selected fallback <option> so editing never drops it.
-        $renderer = $this->kernel->container()->get(TemplateRendererInterface::class);
+        $renderer = $this->kernel->container()->get(AdminModule::RENDERER_SERVICE);
         self::assertInstanceOf(TemplateRendererInterface::class, $renderer);
 
         $builder = new FormViewBuilder();

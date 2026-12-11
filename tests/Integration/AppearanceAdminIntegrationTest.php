@@ -14,7 +14,6 @@ use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
-use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
@@ -27,8 +26,12 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Contract\SiteThemeInterface;
+use PhrameCms\Theme\ThemeModule;
+use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -153,6 +156,8 @@ final class AppearanceAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $themeModule,
         ]);
@@ -671,9 +676,10 @@ final class AppearanceAdminIntegrationTest extends TestCase
 
         // 7. Direct controller with policyEnforcer: null skips pre-check and returns 422 on invalid theme
         $container = $this->kernel->container();
-        $themeRegistry = $container->get(AdminThemeRegistry::class);
+        /** @var ThemeRegistry<AdminThemeInterface> $themeRegistry */
+        $themeRegistry = $container->get(AdminModule::THEME_REGISTRY_SERVICE);
         $responder = $container->get(AdminResponder::class);
-        self::assertInstanceOf(AdminThemeRegistry::class, $themeRegistry);
+        self::assertInstanceOf(ThemeRegistry::class, $themeRegistry);
         self::assertInstanceOf(AdminResponder::class, $responder);
 
         $controllerWithoutEnforcer = new AppearanceAdminController(
@@ -737,6 +743,8 @@ final class AppearanceAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $freshKernel->boot();
@@ -793,6 +801,263 @@ final class AppearanceAdminIntegrationTest extends TestCase
         $this->expectExceptionMessage('Authenticated actor is required');
 
         $controller->index($this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance'));
+    }
+
+    public function testPublicSiteThemeSectionIsHiddenWhenHeadlessAndWorksEndToEndWhenSiteThemesAreInstalled(): void
+    {
+        // 1. Headless install (default setUp has zero SiteThemeInterface themes):
+        //    Public Site Theme section MUST NOT render on GET /admin/appearance,
+        //    and POST /admin/appearance/site returns 422 cleanly.
+        [$headlessCookie, $headlessCsrf] = $this->login('admin', 'admin-password');
+        $headlessResp = $this->get('/admin/appearance', $headlessCookie);
+        self::assertSame(200, $headlessResp->getStatusCode());
+        $headlessHtml = (string) $headlessResp->getBody();
+        self::assertStringNotContainsString('Public Site Theme', $headlessHtml);
+        self::assertStringNotContainsString('/admin/appearance/site', $headlessHtml);
+
+        $headlessPost = $this->post('/admin/appearance/site', $headlessCookie, [
+            '_csrf' => $headlessCsrf,
+            'theme' => 'starter',
+            'site_name' => 'Headless Site',
+        ]);
+        self::assertSame(422, $headlessPost->getStatusCode());
+        self::assertStringContainsString('No public site themes are installed.', (string) $headlessPost->getBody());
+
+        // 2. Site with installed SiteThemeInterface themes: renders Public Site Theme card,
+        //    supports dry-run diff preview, live save via OperationBus, unknown theme 422, and RBAC 403.
+        $starterTheme = self::createSiteTheme('starter', 'Starter Public Theme', ['/theme/assets/starter.css']);
+        $editorialTheme = self::createSiteTheme('editorial', 'Editorial Public Theme', ['/theme/assets/editorial.css']);
+
+        $siteThemesModule = new class ([$starterTheme, $editorialTheme]) implements ModuleInterface {
+            /**
+             * @param list<SiteThemeInterface> $themes
+             */
+            public function __construct(private readonly array $themes) {}
+
+            public function name(): string
+            {
+                return 'test.site_themes';
+            }
+
+            public function dependencies(): array
+            {
+                return [ThemeModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                foreach ($this->themes as $index => $theme) {
+                    $builder->singleton(
+                        'test.site_themes.theme_' . $index,
+                        static fn(): SiteThemeInterface => $theme,
+                        [SiteThemeInterface::SERVICE_TAG],
+                    );
+                }
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $siteKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
+            new AdminModule(),
+            $siteThemesModule,
+        ]);
+        $siteKernel->boot();
+
+        $siteContainer = $siteKernel->container();
+        $siteHttp = $siteContainer->get(HttpKernel::class);
+        $siteBus = $siteContainer->get(OperationBus::class);
+        $roles = $siteContainer->get(RoleRepositoryInterface::class);
+        $users = $siteContainer->get(UserRepositoryInterface::class);
+        $sessions = $siteContainer->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(HttpKernel::class, $siteHttp);
+        self::assertInstanceOf(OperationBus::class, $siteBus);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $sessions);
+
+        $now = new DateTimeImmutable('2026-12-01T10:00:00Z', new DateTimeZone('UTC'));
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_reader', name: 'reader', label: 'Reader', permissions: ['config.read']));
+        $users->save(new User(
+            id: 'usr_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            passwordHash: password_hash('admin-password', PASSWORD_BCRYPT),
+            roleIds: ['role_admin'],
+            active: true,
+            createdAt: $now,
+            updatedAt: $now,
+        ));
+        $users->save(new User(
+            id: 'usr_reader',
+            username: 'reader',
+            email: 'reader@example.test',
+            passwordHash: password_hash('reader-password', PASSWORD_BCRYPT),
+            roleIds: ['role_reader'],
+            active: true,
+            createdAt: $now,
+            updatedAt: $now,
+        ));
+
+        $adminSession = $sessions->loginWithPassword('admin', 'admin-password');
+        $readerSession = $sessions->loginWithPassword('reader', 'reader-password');
+
+        // GET /admin/appearance renders Public Site Theme section + both installed site themes
+        $pageResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken]),
+        );
+        self::assertSame(200, $pageResp->getStatusCode());
+        $pageHtml = (string) $pageResp->getBody();
+        self::assertStringContainsString('Public Site Theme', $pageHtml);
+        self::assertStringContainsString('action="/admin/appearance/site"', $pageHtml);
+        self::assertStringContainsString('Starter Public Theme', $pageHtml);
+        self::assertStringContainsString('Editorial Public Theme', $pageHtml);
+        self::assertStringContainsString('Installed Public Site Themes (2)', $pageHtml);
+
+        // Unauthorized reader POST /admin/appearance/site -> 403 Forbidden
+        $forbiddenResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $readerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $readerSession->session->csrfToken,
+                    'theme' => 'starter',
+                    'site_name' => 'Unauthorized',
+                ]),
+        );
+        self::assertSame(403, $forbiddenResp->getStatusCode());
+
+        // Unknown site theme -> 422 Unprocessable Content
+        $invalidResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $adminSession->session->csrfToken,
+                    'theme' => 'nonexistent_site_theme',
+                    'site_name' => 'Acme Public',
+                ]),
+        );
+        self::assertSame(422, $invalidResp->getStatusCode());
+        self::assertStringContainsString('Unknown site theme', (string) $invalidResp->getBody());
+
+        // Dry-run preview renders diff preview targeting /admin/appearance/site without persisting
+        $dryRunResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $adminSession->session->csrfToken,
+                    'theme' => 'editorial',
+                    'site_name' => 'Acme Editorial',
+                    'reason' => 'Preview editorial site theme',
+                    'dry_run' => '1',
+                ]),
+        );
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Update Public Site Appearance Settings', $dryRunHtml);
+        self::assertStringContainsString('Apply Public Site Settings Live', $dryRunHtml);
+
+        $beforeSave = $siteBus->execute(new OperationRequest(
+            operation: 'config.get',
+            input: ['name' => 'site.settings'],
+            context: new ExecutionContext(new AuthenticatedActor('usr_admin', ActorType::Human, scopes: ['*']), correlationId: 'check-before-site-save'),
+        ));
+        self::assertFalse($beforeSave->data['exists'] ?? true);
+
+        // Live save persists site.settings via OperationBus and redirects to ?status=site_saved
+        $saveResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $adminSession->session->csrfToken,
+                    'theme' => 'editorial',
+                    'site_name' => 'Acme Editorial',
+                    'reason' => 'Activate editorial theme',
+                ]),
+        );
+        self::assertSame(302, $saveResp->getStatusCode());
+        self::assertSame('/admin/appearance?status=site_saved', $saveResp->getHeaderLine('Location'));
+
+        $afterSave = $siteBus->execute(new OperationRequest(
+            operation: 'config.get',
+            input: ['name' => 'site.settings'],
+            context: new ExecutionContext(new AuthenticatedActor('usr_admin', ActorType::Human, scopes: ['*']), correlationId: 'check-after-site-save'),
+        ));
+        self::assertTrue($afterSave->data['exists'] ?? false);
+        self::assertSame(['site_name' => 'Acme Editorial', 'theme' => 'editorial'], $afterSave->data['data'] ?? null);
+
+        // Saving identical values redirects to ?status=site_unchanged
+        $unchangedResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $adminSession->session->csrfToken,
+                    'theme' => 'editorial',
+                    'site_name' => 'Acme Editorial',
+                ]),
+        );
+        self::assertSame(302, $unchangedResp->getStatusCode());
+        self::assertSame('/admin/appearance?status=site_unchanged', $unchangedResp->getHeaderLine('Location'));
+    }
+
+    /**
+     * @param list<string> $stylesheets
+     */
+    private static function createSiteTheme(string $id, string $label, array $stylesheets = []): SiteThemeInterface
+    {
+        return new class ($id, $label, $stylesheets) implements SiteThemeInterface {
+            /**
+             * @param list<string> $stylesheets
+             */
+            public function __construct(
+                private readonly string $id,
+                private readonly string $label,
+                private readonly array $stylesheets,
+            ) {}
+
+            public function id(): string
+            {
+                return $this->id;
+            }
+
+            public function label(): string
+            {
+                return $this->label;
+            }
+
+            public function templatePaths(): array
+            {
+                return [];
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return $this->stylesheets;
+            }
+
+            public function scripts(): array
+            {
+                return [];
+            }
+
+            public function variables(): array
+            {
+                return [];
+            }
+        };
     }
 
     private function seedUsersAndRoles(): void

@@ -1,35 +1,3 @@
-{% macro markdown_editor(label, input_name, value, rows, input_id, required, aria_label = null) %}
-    <div class="markdown-editor" data-markdown-editor data-field-format="markdown">
-        <div class="markdown-toolbar" role="toolbar" aria-label="{{ label }} formatting" data-markdown-toolbar hidden>
-            <div class="markdown-toolbar-group" data-markdown-format-controls>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="bold" aria-label="Bold" title="Bold">Bold</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="italic" aria-label="Italic" title="Italic">Italic</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="heading" aria-label="Heading" title="Heading">Heading</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="link" aria-label="Link" title="Link">Link</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="code" aria-label="Code" title="Code">Code</button>
-                <button type="button" class="btn btn-secondary btn-sm markdown-tool-btn" data-md-action="list" aria-label="List" title="List">List</button>
-            </div>
-            <div class="markdown-toolbar-right">
-                <div class="markdown-mode-tabs" role="tablist" aria-label="Editor mode">
-                    <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn is-active" role="tab" aria-selected="true" data-md-mode="write">Write</button>
-                    <button type="button" class="btn btn-secondary btn-sm markdown-mode-btn" role="tab" aria-selected="false" data-md-mode="preview">Preview</button>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm markdown-expand-btn" aria-pressed="false" data-md-expand title="Toggle expanded focus mode">Expand</button>
-            </div>
-        </div>
-        <textarea
-            class="form-textarea markdown-textarea"
-            {% if input_id is not null %}id="{{ input_id }}"{% endif %}
-            {% if aria_label is not null %}aria-label="{{ aria_label }}"{% endif %}
-            name="{{ input_name }}"
-            rows="{{ rows }}"
-            data-markdown-input
-            {% if required %}required{% endif %}
-        >{{ value }}</textarea>
-        <div class="markdown-preview" data-markdown-preview role="region" aria-label="{{ label }} preview" aria-live="polite" hidden></div>
-    </div>
-{% endmacro %}
-{% import _self as form_macros %}
 {% for field in fields %}
     <div class="form-field" data-field-name="{{ field.name }}" data-field-type="{{ field.field_type }}">
         {% set has_item_template = field.widget_item_template is defined and field.widget_item_template is not null %}
@@ -77,8 +45,6 @@
                                         <option value="{{ option.value }}"{% if item_value == option.value %} selected{% endif %}>{{ option.label }}</option>
                                     {% endfor %}
                                 </select>
-                            {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', item_value, 4, loop.first ? 'field_' ~ field.name ~ '_0' : null, false, loop.first ? null : item_aria_label) }}
                             {% elseif field.input_type == 'json' %}
                                 <div class="json-editor" data-json-editor>
                                     <div class="json-toolbar" data-json-toolbar hidden>
@@ -185,8 +151,6 @@
                                     <option value="{{ option.value }}">{{ option.label }}</option>
                                 {% endfor %}
                             </select>
-                        {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                            {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ '][]', '', 4, null, false, field.label ~ ' item') }}
                         {% elseif field.input_type == 'json' %}
                             <div class="json-editor" data-json-editor>
                                 <div class="json-toolbar" data-json-toolbar hidden>
@@ -333,8 +297,6 @@
                         <option value="{{ option.value }}"{% if field.value == option.value %} selected{% endif %}>{{ option.label }}</option>
                     {% endfor %}
                 </select>
-            {% elseif field.input_type == 'textarea' and field.text_format is defined and field.text_format == 'markdown' %}
-                {{ form_macros.markdown_editor(field.label, 'fields[' ~ field.name ~ ']', field.value, 16, 'field_' ~ field.name, field.required) }}
             {% elseif field.input_type == 'textarea' %}
                 <textarea
                     class="form-textarea"
@@ -463,7 +425,10 @@
             <div class="form-help">6-digit hex color (e.g. <code>#2563eb</code>).</div>
         {% elseif field.text_format is defined and field.text_format == 'markdown' %}
             <div class="form-help">Markdown formatting supported.</div>
-        {% elseif field.widget_template is null and not has_item_template and (field.field_type == 'json' or field.input_type == 'json') %}
+        {% elseif field.widget_template is null and (
+            (not has_item_template and (field.field_type == 'json' or field.input_type == 'json'))
+            or (has_item_template and field.widget_item_template == 'partials/widgets/json_item.html.twig')
+        ) %}
             <div class="form-help">Valid JSON object or array.</div>
         {% elseif field.field_type == 'datetime' %}
             <div class="form-help">UTC date and time.</div>

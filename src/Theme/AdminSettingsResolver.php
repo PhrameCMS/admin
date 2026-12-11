@@ -8,6 +8,7 @@ use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
+use PhrameCms\Theme\ThemeRegistry;
 use Throwable;
 
 final readonly class AdminSettingsResolver
@@ -16,14 +17,19 @@ final readonly class AdminSettingsResolver
     private string $defaultBrandName;
     private string $defaultColorScheme;
     private string $defaultAccent;
+    private AdminThemeInterface $fallbackTheme;
 
+    /**
+     * @param ThemeRegistry<AdminThemeInterface> $themeRegistry
+     */
     public function __construct(
-        private AdminThemeRegistry $themeRegistry,
+        private ThemeRegistry $themeRegistry,
         private ?ConfigStorageInterface $configStorage = null,
         string $defaultTheme = DefaultAdminTheme::ID,
         string $defaultBrandName = AdminResponder::DEFAULT_BRAND_NAME,
         string $defaultColorScheme = AdminSettingsSchemaProvider::DEFAULT_COLOR_SCHEME,
         string $defaultAccent = AdminSettingsSchemaProvider::DEFAULT_ACCENT,
+        ?AdminThemeInterface $fallbackTheme = null,
     ) {
         $trimmedTheme = trim($defaultTheme);
         $this->defaultTheme = $trimmedTheme !== '' ? $trimmedTheme : DefaultAdminTheme::ID;
@@ -39,6 +45,7 @@ final readonly class AdminSettingsResolver
             $defaultAccent,
             AdminSettingsSchemaProvider::DEFAULT_ACCENT,
         );
+        $this->fallbackTheme = $fallbackTheme ?? new DefaultAdminTheme();
     }
 
     public function settings(): AdminSettings
@@ -85,7 +92,7 @@ final readonly class AdminSettingsResolver
 
     public function resolveTheme(AdminSettings $settings): AdminThemeInterface
     {
-        return $this->themeRegistry->resolve($settings->theme);
+        return $this->themeRegistry->resolveOrDefault($settings->theme, $this->fallbackTheme);
     }
 
     public function activeTheme(): AdminThemeInterface

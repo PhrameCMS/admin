@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Http;
 
-use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
-use PhrameCms\Admin\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\DisplayableInterface;
+use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\Contract\ThemeAwareTemplateRendererInterface;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Model\UserSession;
@@ -41,7 +41,7 @@ final readonly class AdminResponder implements AdminResponderInterface
         string $brandName = self::DEFAULT_BRAND_NAME,
         private ?AdminSettingsResolver $settingsResolver = null,
         private ?ActorLabelResolver $actorLabelResolver = null,
-        private ?AdminAssetRegistry $assetRegistry = null,
+        private ?AssetRegistry $assetRegistry = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);

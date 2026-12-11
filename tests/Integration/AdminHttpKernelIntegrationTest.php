@@ -10,15 +10,14 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\DashboardController;
-use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Admin\View\AdminPresenterFilterProvider;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
@@ -29,12 +28,17 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\ThemeModule;
+use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -65,6 +69,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $this->kernel->boot();
@@ -82,16 +88,16 @@ final class AdminHttpKernelIntegrationTest extends TestCase
 
         self::assertSame('phrame.admin', $module->name());
         self::assertSame(
-            ['phrame.routing', 'phrame.user', 'phrame.entity', 'phrame.config'],
+            ['phrame.routing', 'phrame.user', 'phrame.entity', 'phrame.config', 'phrame.theme', 'phrame.form'],
             $module->dependencies(),
         );
 
         $container = $this->kernel->container();
-        self::assertInstanceOf(TemplateRendererInterface::class, $container->get(TemplateRendererInterface::class));
+        self::assertInstanceOf(TemplateRendererInterface::class, $container->get(AdminModule::RENDERER_SERVICE));
         self::assertInstanceOf(AdminSecurityHeadersMiddleware::class, $container->get(AdminSecurityHeadersMiddleware::class));
         self::assertInstanceOf(CsrfMiddleware::class, $container->get(AdminModule::LOGIN_CSRF_MIDDLEWARE_SERVICE));
         self::assertInstanceOf(DashboardController::class, $container->get(DashboardController::class));
-        self::assertInstanceOf(AdminThemeRegistry::class, $container->get(AdminThemeRegistry::class));
+        self::assertInstanceOf(ThemeRegistry::class, $container->get(AdminModule::THEME_REGISTRY_SERVICE));
         self::assertInstanceOf(DefaultAdminTheme::class, $container->get(AdminThemeInterface::class));
     }
 
@@ -506,6 +512,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: true),
         ]);
         $secureKernel->boot();
@@ -627,7 +635,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
 
         $js = (string) $jsResponse->getBody();
         self::assertStringContainsString('data-copy-target', $js);
-        self::assertStringContainsString('data-repeater-add', $js);
+        self::assertStringContainsString('phrame:repeater-row-added', $js);
         self::assertStringContainsString('data-confirm', $js);
         self::assertStringContainsString('phrame_admin_rail_collapsed', $js);
         self::assertStringContainsString('data-sidebar-rail-toggle', $js);
@@ -637,6 +645,20 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('data-account-menu', $js);
         self::assertStringContainsString('data-password-toggle', $js);
         self::assertStringNotContainsString('eval(', $js);
+
+        // Bundled phramecms/form progressive-enhancement asset served at /admin/assets/ext/form/form.js
+        $formJsResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/ext/form/form.js'),
+        );
+        self::assertSame(200, $formJsResponse->getStatusCode());
+        self::assertSame('application/javascript; charset=utf-8', $formJsResponse->getHeaderLine('Content-Type'));
+        self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $formJsResponse->getHeaderLine('Cache-Control'));
+        self::assertSecurityHeadersPresent($formJsResponse);
+        $formJs = (string) $formJsResponse->getBody();
+        self::assertStringContainsString('data-repeater-add', $formJs);
+        self::assertStringContainsString('data-slug-target', $formJs);
+        self::assertStringContainsString('data-color-field', $formJs);
+        self::assertStringNotContainsString('eval(', $formJs);
 
         // logo.svg
         $logoResponse = $this->httpKernel->handle(
@@ -738,6 +760,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements \PhrameCms\Core\Contract\ModuleInterface {
                 public function name(): string
@@ -986,6 +1010,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
                 new RoutingModule(),
                 new UserModule(),
                 new EntityModule(),
+                new ThemeModule(),
+                new FormModule(),
                 new AdminModule(
                     templateOverridePaths: [$projectTemplatesDir],
                     assetsOverrideDir: $projectAssetsDir,
@@ -997,8 +1023,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             $themedKernel->boot();
 
             $container = $themedKernel->container();
-            $registry = $container->get(AdminThemeRegistry::class);
-            self::assertInstanceOf(AdminThemeRegistry::class, $registry);
+            $registry = $container->get(AdminModule::THEME_REGISTRY_SERVICE);
+            self::assertInstanceOf(ThemeRegistry::class, $registry);
             self::assertTrue($registry->has('default'));
             self::assertTrue($registry->has('acme_studio'));
 
@@ -1098,6 +1124,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(activeTheme: 'does_not_exist', brandName: '   '),
         ]);
         $fallbackKernel->boot();
@@ -1117,6 +1145,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements \PhrameCms\Core\Contract\ModuleInterface {
                 public function name(): string
@@ -1144,7 +1174,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         $brokenKernel->boot();
 
         try {
-            $brokenKernel->container()->get(AdminThemeRegistry::class);
+            $brokenKernel->container()->get(AdminModule::THEME_REGISTRY_SERVICE);
             self::fail('Expected container exception wrapping AdminException for invalid tagged theme.');
         } catch (\PhrameCms\Core\Exception\ContainerException $exception) {
             self::assertInstanceOf(AdminException::class, $exception->getPrevious());
@@ -1522,10 +1552,11 @@ final class AdminHttpKernelIntegrationTest extends TestCase
                 TWIG,
             );
 
-            $renderer = new \PhrameCms\Admin\Bridge\TwigTemplateRenderer([
-                $tempDir,
-                dirname(__DIR__, 2) . '/templates',
-            ]);
+            $renderer = new TwigTemplateRenderer(
+                templatePaths: [$tempDir, dirname(__DIR__, 2) . '/templates'],
+                scope: FormModule::ADMIN_SCOPE,
+                filterProviders: [new AdminPresenterFilterProvider()],
+            );
             $childHtml = $renderer->render('child_page.html.twig', [
                 'page_title' => 'Edit Article',
                 'nav_groups' => [],
@@ -1650,10 +1681,11 @@ final class AdminHttpKernelIntegrationTest extends TestCase
                 TWIG,
             );
 
-            $renderer = new \PhrameCms\Admin\Bridge\TwigTemplateRenderer([
-                $tempDir,
-                dirname(__DIR__, 2) . '/templates',
-            ]);
+            $renderer = new TwigTemplateRenderer(
+                templatePaths: [$tempDir, dirname(__DIR__, 2) . '/templates'],
+                scope: FormModule::ADMIN_SCOPE,
+                filterProviders: [new AdminPresenterFilterProvider()],
+            );
             $baseContext = [
                 'page_title' => 'Edit Article: Very Long Title That Must Not Overlap Hamburger Toggle',
                 'nav_groups' => [],

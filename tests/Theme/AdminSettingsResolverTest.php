@@ -6,17 +6,18 @@ namespace PhrameCms\Admin\Tests\Theme;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
-use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
-use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
+use PhrameCms\Theme\Exception\TemplateException;
+use PhrameCms\Theme\ThemeRegistry;
 use RuntimeException;
 
 final class AdminSettingsResolverTest extends TestCase
@@ -35,7 +36,8 @@ final class AdminSettingsResolverTest extends TestCase
 
     public function testFallsBackToDefaultsWhenStorageMissingOrEmptyOrThrowing(): void
     {
-        $registry = new AdminThemeRegistry();
+        /** @var ThemeRegistry<AdminThemeInterface> $registry */
+        $registry = new ThemeRegistry([], fallbackTheme: new DefaultAdminTheme());
 
         // 1. Null storage
         $nullResolver = new AdminSettingsResolver($registry);
@@ -121,7 +123,7 @@ final class AdminSettingsResolverTest extends TestCase
     public function testReadsStoredSettingsAndFallsBackGracefullyOnUnknownThemeOrPartialFields(): void
     {
         $darkTheme = self::createTheme('custom_dark', 'Custom Dark');
-        $registry = new AdminThemeRegistry([new DefaultAdminTheme(), $darkTheme]);
+        $registry = new ThemeRegistry([new DefaultAdminTheme(), $darkTheme], fallbackTheme: new DefaultAdminTheme());
         $storage = new InMemoryConfigStorage();
 
         $resolver = new AdminSettingsResolver(
@@ -234,19 +236,21 @@ final class AdminSettingsResolverTest extends TestCase
             ],
         );
         $defaultTheme = new DefaultAdminTheme(templatesDir: $defaultTemplates);
-        $registry = new AdminThemeRegistry([$defaultTheme, $darkTheme]);
+        $registry = new ThemeRegistry([$defaultTheme, $darkTheme], fallbackTheme: $defaultTheme);
         $storage = new InMemoryConfigStorage();
-        $resolver = new AdminSettingsResolver($registry, $storage);
+        $resolver = new AdminSettingsResolver($registry, $storage, fallbackTheme: $defaultTheme);
 
-        $renderer = TwigTemplateRenderer::fromSettingsResolver(
-            settingsResolver: $resolver,
-            builtInTemplatesDir: $defaultTemplates,
+        $renderer = new TwigTemplateRenderer(
+            baseTemplatesDir: $defaultTemplates,
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            activeThemePathsResolver: static fn(): array => $resolver->activeTheme()->templatePaths(),
         );
         $psr17 = new Psr17Factory();
         $assetController = new AssetController(
             responseFactory: $psr17,
             streamFactory: $psr17,
-            themes: [$defaultTheme],
+            fallbackThemes: [$defaultTheme],
             settingsResolver: $resolver,
         );
 
@@ -280,13 +284,18 @@ final class AdminSettingsResolverTest extends TestCase
 
     public function testDynamicTwigRendererRejectsBlankOverridePath(): void
     {
-        $resolver = new AdminSettingsResolver(new AdminThemeRegistry());
+        /** @var ThemeRegistry<AdminThemeInterface> $registry */
+        $registry = new ThemeRegistry([], fallbackTheme: new DefaultAdminTheme());
+        $resolver = new AdminSettingsResolver($registry);
 
-        $this->expectException(AdminTemplateException::class);
+        $this->expectException(TemplateException::class);
         $this->expectExceptionMessage('Template directory path must be a non-empty string.');
 
-        TwigTemplateRenderer::fromSettingsResolver(
-            settingsResolver: $resolver,
+        new TwigTemplateRenderer(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            activeThemePathsResolver: static fn(): array => $resolver->activeTheme()->templatePaths(),
             projectOverridePaths: ['   '],
         );
     }

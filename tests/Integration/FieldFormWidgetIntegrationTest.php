@@ -10,14 +10,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
-use PhrameCms\Admin\Contract\ContextAwareFieldFormWidgetInterface;
-use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
-use PhrameCms\Admin\Contract\RepeaterItemFieldFormWidgetInterface;
 use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Admin\Form\FieldCoercionResult;
-use PhrameCms\Admin\Form\FieldWidgetContext;
-use PhrameCms\Admin\Form\FormFieldDescriptor;
-use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
@@ -34,8 +27,16 @@ use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Field\Type\AbstractFieldType;
 use PhrameCms\Entity\Schema\FieldInstanceDefinition;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Form\Contract\ContextAwareFieldFormWidgetInterface;
+use PhrameCms\Form\Contract\FieldFormWidgetInterface;
+use PhrameCms\Form\Contract\RepeaterItemFieldFormWidgetInterface;
+use PhrameCms\Form\FieldCoercionResult;
+use PhrameCms\Form\FieldWidgetContext;
+use PhrameCms\Form\FormFieldDescriptor;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -89,6 +90,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createCustomFieldsModule($widgetTemplatesDir),
         ]);
@@ -219,6 +222,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements ModuleInterface {
                 public function name(): string
@@ -246,12 +251,12 @@ final class FieldFormWidgetIntegrationTest extends TestCase
         $brokenKernel->boot();
 
         try {
-            $brokenKernel->container()->get(SchemaFormMapper::class);
+            $brokenKernel->container()->get(AdminModule::FORM_MAPPER_SERVICE);
             self::fail('Expected ContainerException wrapping AdminException for invalid tagged field widget.');
         } catch (ContainerException $exception) {
             self::assertInstanceOf(AdminException::class, $exception->getPrevious());
             self::assertStringContainsString(
-                'Service tagged "phrame.admin_field_widget" must implement',
+                'Service tagged "phrame.field_widget" must implement',
                 $exception->getMessage(),
             );
         }
@@ -284,6 +289,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createMediaPickerModule($mediaTemplatesDir),
         ]);
@@ -739,7 +746,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return $fieldType === 'hex_color';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'color';
                         }
@@ -781,7 +788,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return $fieldType === 'markdown';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'textarea';
                         }
@@ -813,7 +820,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return $fieldType === 'markdown';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'textarea';
                         }
@@ -897,7 +904,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                                 && $context->targetEntityType === 'media';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'text';
                         }
@@ -970,6 +977,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class ($customHtml5TemplatesDir) implements ModuleInterface {
                 public function __construct(private readonly string $templatesDir) {}
@@ -1012,7 +1021,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                                     return $fieldType === $this->type;
                                 }
 
-                                public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                                public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                                 {
                                     return 'text';
                                 }
@@ -1199,7 +1208,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return in_array($context->fieldName, ['tags', 'primary_tag'], true);
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'text';
                         }
@@ -1264,7 +1273,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return $context->fieldName === 'solo_tag';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'text';
                         }
@@ -1308,7 +1317,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
                             return $context->fieldName === 'custom_list';
                         }
 
-                        public function inputType(FieldStorageDefinition $storage, FieldInstanceDefinition $instance): string
+                        public function inputType(?FieldStorageDefinition $storage = null, ?FieldInstanceDefinition $instance = null): string
                         {
                             return 'text';
                         }
@@ -1343,6 +1352,8 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $repeaterModule,
         ]);
