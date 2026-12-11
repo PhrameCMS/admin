@@ -9,7 +9,6 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Admin\Asset\AdminAssetRegistry;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
@@ -20,8 +19,11 @@ use PhrameCms\Core\Exception\ContainerException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Exception\ThemeException;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -94,6 +96,8 @@ final class AdminAssetProviderIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createAssetModule('test.assets_ok', [$globalProvider, $contentScopedProvider]),
         ]);
@@ -178,6 +182,8 @@ final class AdminAssetProviderIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createAssetModule('test.dup_assets', [
                 self::createProvider('duplicate_ns'),
@@ -187,11 +193,11 @@ final class AdminAssetProviderIntegrationTest extends TestCase
         $kernel->boot();
 
         try {
-            $kernel->container()->get(AdminAssetRegistry::class);
-            self::fail('Expected ContainerException wrapping AdminException for duplicate namespace.');
+            $kernel->container()->get(AdminModule::ASSET_REGISTRY_SERVICE);
+            self::fail('Expected ContainerException wrapping ThemeException for duplicate namespace.');
         } catch (ContainerException $exception) {
-            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
-            self::assertStringContainsString('Duplicate admin asset namespace "duplicate_ns"', $exception->getPrevious()->getMessage());
+            self::assertInstanceOf(ThemeException::class, $exception->getPrevious());
+            self::assertStringContainsString('Duplicate asset namespace "duplicate_ns"', $exception->getPrevious()->getMessage());
         }
     }
 
@@ -226,13 +232,15 @@ final class AdminAssetProviderIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $brokenModule,
         ]);
         $kernel->boot();
 
         try {
-            $kernel->container()->get(AdminAssetRegistry::class);
+            $kernel->container()->get(AdminModule::ASSET_REGISTRY_SERVICE);
             self::fail('Expected ContainerException wrapping AdminException for invalid tagged asset provider.');
         } catch (ContainerException $exception) {
             self::assertInstanceOf(AdminException::class, $exception->getPrevious());

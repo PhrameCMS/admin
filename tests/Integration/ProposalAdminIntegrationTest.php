@@ -31,6 +31,8 @@ use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
@@ -415,6 +417,8 @@ final class ProposalAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: false),
         ]);
         $kernelWithout->boot();
@@ -468,6 +472,8 @@ final class ProposalAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: false),
         ]);
         $kernel->boot();
@@ -938,6 +944,8 @@ final class ProposalAdminIntegrationTest extends TestCase
             new UserModule(),
             new EntityModule(),
             $proposalStubModule,
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(secureCookie: false),
         ]);
         $kernel->boot();

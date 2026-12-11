@@ -202,4 +202,144 @@
             </table>
         </div>
     </section>
+
+    {% if site_appearance is defined and site_appearance is not null %}
+        {% if site_appearance.form_errors is not empty %}
+            <div class="alert alert-error" role="alert">
+                <strong>Public site appearance update failed:</strong>
+                <ul>
+                    {% for error in site_appearance.form_errors %}
+                        <li>{{ error }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        {% if site_appearance.dry_run_preview is not null %}
+            {% include 'partials/diff_preview.html.twig' with { diff: site_appearance.dry_run_preview, csrf_token: csrf_token } only %}
+        {% endif %}
+
+        <section class="card" aria-labelledby="site-appearance-heading">
+            <div class="card-header">
+                <h2 id="site-appearance-heading" class="card-title">Public Site Theme</h2>
+                {% if site_appearance.has_stored_config %}
+                    <span class="badge badge-success">Configured in <code>site.settings</code></span>
+                {% else %}
+                    <span class="badge badge-draft">Using defaults</span>
+                {% endif %}
+            </div>
+
+            <p class="muted-text card-intro">
+                Manage the active public site theme and site name stored in <code>site.settings</code>.
+                {% if site_appearance.active_theme is not null %}
+                    Active site theme: <strong>{{ site_appearance.active_theme.label }}</strong> (<code>{{ site_appearance.active_theme.id }}</code>).
+                {% else %}
+                    No public site theme is currently active.
+                {% endif %}
+            </p>
+
+            <form class="form-stack" method="post" action="/admin/appearance/site">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+                <div class="form-field">
+                    <label class="form-label" for="site-appearance-theme">Active Public Site Theme</label>
+                    <select class="form-input" id="site-appearance-theme" name="theme">
+                        <option value=""{% if site_appearance.form_values.theme == '' %} selected{% endif %}>— Default (Auto) —</option>
+                        {% for site_theme in site_appearance.themes %}
+                            <option
+                                value="{{ site_theme.id }}"
+                                {% if site_theme.id == site_appearance.form_values.theme %}selected{% endif %}
+                            >{{ site_theme.label }} ({{ site_theme.id }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="site-appearance-site-name">Site Name<span class="form-required" aria-hidden="true">*</span></label>
+                    <input
+                        class="form-input"
+                        id="site-appearance-site-name"
+                        type="text"
+                        name="site_name"
+                        value="{{ site_appearance.form_values.site_name }}"
+                        maxlength="100"
+                        required
+                    >
+                </div>
+
+                <div class="form-field">
+                    <label class="form-label" for="site-appearance-reason">Snapshot Reason (optional)</label>
+                    <input
+                        class="form-input"
+                        id="site-appearance-reason"
+                        type="text"
+                        name="reason"
+                        value="{{ site_appearance.form_values.reason }}"
+                        placeholder="e.g. Switch public theme to starter theme"
+                    >
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn btn-primary">Save Public Site Settings</button>
+                    <button type="submit" name="dry_run" value="1" class="btn btn-secondary">Preview Changes (Dry Run)</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="installed-site-themes-heading">
+            <div class="card-header">
+                <h2 id="installed-site-themes-heading" class="card-title">Installed Public Site Themes ({{ site_appearance.themes|length }})</h2>
+                {% if site_appearance.config_hash is not null %}
+                    <span class="muted-text">Config hash: <code>{{ site_appearance.config_hash|slice(0, 12) }}</code></span>
+                {% endif %}
+            </div>
+
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Theme</th>
+                            <th>Machine ID</th>
+                            <th>Status</th>
+                            <th>Stylesheets</th>
+                            <th>Scripts</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for site_theme in site_appearance.themes %}
+                            <tr>
+                                <td><strong>{{ site_theme.label }}</strong></td>
+                                <td><code>{{ site_theme.id }}</code></td>
+                                <td>
+                                    {% if site_theme.is_active %}
+                                        <span class="badge badge-success">Active</span>
+                                    {% else %}
+                                        <span class="badge badge-draft">Available</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if site_theme.stylesheets is empty %}
+                                        <span class="muted-text">None</span>
+                                    {% else %}
+                                        {% for stylesheet in site_theme.stylesheets %}
+                                            <code>{{ stylesheet }}</code>{% if not loop.last %}, {% endif %}
+                                        {% endfor %}
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if site_theme.scripts is empty %}
+                                        <span class="muted-text">None</span>
+                                    {% else %}
+                                        {% for script in site_theme.scripts %}
+                                            <code>{{ script }}</code>{% if not loop.last %}, {% endif %}
+                                        {% endfor %}
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
 {% endblock %}

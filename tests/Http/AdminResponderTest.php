@@ -6,18 +6,20 @@ namespace PhrameCms\Admin\Tests\Http;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
-use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Tests\Support\CountingConfigStorage;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
-use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Admin\View\AdminPresenterFilterProvider;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\ThemeRegistry;
 
 final class AdminResponderTest extends TestCase
 {
@@ -57,10 +59,16 @@ final class AdminResponderTest extends TestCase
 
         $spyStorage = new CountingConfigStorage();
         $resolver = new AdminSettingsResolver(
-            themeRegistry: new AdminThemeRegistry([$defaultTheme, $darkTheme]),
+            themeRegistry: new ThemeRegistry([$defaultTheme, $darkTheme], fallbackTheme: $defaultTheme),
             configStorage: $spyStorage,
         );
-        $renderer = TwigTemplateRenderer::fromSettingsResolver($resolver);
+        $renderer = new TwigTemplateRenderer(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            activeThemePathsResolver: static fn(): array => $resolver->activeTheme()->templatePaths(),
+            filterProviders: [new AdminPresenterFilterProvider()],
+        );
         $psr17 = new Psr17Factory();
         $responder = new AdminResponder(
             renderer: $renderer,
@@ -160,7 +168,7 @@ final class AdminResponderTest extends TestCase
             stylesheets: ['/admin/assets/custom_dark.css'],
         );
         $resolver = new AdminSettingsResolver(
-            themeRegistry: new AdminThemeRegistry([new DefaultAdminTheme(), $darkTheme]),
+            themeRegistry: new ThemeRegistry([new DefaultAdminTheme(), $darkTheme], fallbackTheme: new DefaultAdminTheme()),
             configStorage: $spyStorage,
         );
 
@@ -216,6 +224,10 @@ final class AdminResponderTest extends TestCase
 
         $renderer = TwigTemplateRenderer::fromLayers(
             activeThemePaths: $customTheme->templatePaths(),
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            filterProviders: [new AdminPresenterFilterProvider()],
         );
         $psr17 = new Psr17Factory();
         $responder = new AdminResponder(
@@ -235,7 +247,12 @@ final class AdminResponderTest extends TestCase
 
     public function testImplementsAdminResponderInterfaceAndSupportsForbiddenAndTopbarSlots(): void
     {
-        $renderer = TwigTemplateRenderer::fromLayers();
+        $renderer = TwigTemplateRenderer::fromLayers(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            filterProviders: [new AdminPresenterFilterProvider()],
+        );
         $psr17 = new Psr17Factory();
         $responder = new AdminResponder(
             renderer: $renderer,

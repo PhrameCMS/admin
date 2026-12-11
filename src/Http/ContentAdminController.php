@@ -5,10 +5,6 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
-use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
-use PhrameCms\Admin\Form\FormFieldDescriptor;
-use PhrameCms\Admin\Form\FormViewBuilder;
-use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\View\AdminPresenter;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
@@ -26,6 +22,10 @@ use PhrameCms\Entity\Exception\EntityReferencedException;
 use PhrameCms\Entity\Exception\InvalidWorkflowTransitionException;
 use PhrameCms\Entity\Url\EntityUrlResolver;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Form\EntityReferenceOptionResolver;
+use PhrameCms\Form\FormFieldDescriptor;
+use PhrameCms\Form\FormViewBuilder;
+use PhrameCms\Form\SchemaFormMapper;
 use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Routing\Http\SafeUrlValidator;
 use PhrameCms\Routing\HttpKernel;
@@ -65,6 +65,7 @@ final readonly class ContentAdminController
         private ContentListFilterResolver $listFilterResolver = new ContentListFilterResolver(),
         private ?EntityUrlResolver $entityUrlResolver = null,
         private ?PolicyEnforcerInterface $policyEnforcer = null,
+        private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
     ) {}
 
     public function index(ServerRequestInterface $request): ResponseInterface
@@ -539,7 +540,7 @@ final readonly class ContentAdminController
                 entity: null,
                 selectedState: $selectedState,
                 logMessage: $logMessage,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                dryRunPreview: $this->diffViewBuilder->buildDiffPreview(
                     'Create',
                     $diff['before'],
                     $diff['after'],
@@ -740,7 +741,7 @@ final readonly class ContentAdminController
                 isRawSubmission: true,
                 entity: $entity,
                 logMessage: $logMessage,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                dryRunPreview: $this->diffViewBuilder->buildDiffPreview(
                     'Update',
                     $diff['before'],
                     $diff['after'],
@@ -848,7 +849,7 @@ final readonly class ContentAdminController
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
                 entity: $entity,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                dryRunPreview: $this->diffViewBuilder->buildDiffPreview(
                     sprintf('Transition to %s', $targetState),
                     $diff['before'],
                     $diff['after'],
@@ -982,7 +983,7 @@ final readonly class ContentAdminController
                 fieldValues: $entity['fields'],
                 isRawSubmission: false,
                 entity: $entity,
-                dryRunPreview: $this->formViewBuilder->buildDiffPreview(
+                dryRunPreview: $this->diffViewBuilder->buildDiffPreview(
                     'Delete',
                     $diff['before'],
                     $diff['after'],
@@ -1150,7 +1151,7 @@ final readonly class ContentAdminController
 
         if ($dryRun) {
             $diff = self::extractDiffArrays($result->diff ?? $result->data['diff'] ?? null);
-            $diffPreview = $this->formViewBuilder->buildDiffPreview(
+            $diffPreview = $this->diffViewBuilder->buildDiffPreview(
                 sprintf('Restore revision #%d', $targetRevisionNumber),
                 $diff['before'],
                 $diff['after'],
@@ -1284,7 +1285,7 @@ final readonly class ContentAdminController
             $previousState = $hasPredecessor && is_string($previousRaw['state'] ?? null) ? $previousRaw['state'] : null;
 
             $diffRows = $hasPredecessor
-                ? $this->formViewBuilder->buildRevisionFieldDiff($previousFields, $rawFields, $fieldLabels)
+                ? $this->diffViewBuilder->buildRevisionFieldDiff($previousFields, $rawFields, $fieldLabels)
                 : [];
 
             $formattedFields = [];
@@ -1293,7 +1294,7 @@ final readonly class ContentAdminController
                 $formattedFields[] = [
                     'name' => $fieldKey,
                     'label' => $fieldLabels[$fieldKey] ?? $fieldKey,
-                    'value' => FormViewBuilder::formatDisplayValue($fieldValue),
+                    'value' => DiffViewBuilder::formatDisplayValue($fieldValue),
                 ];
             }
 

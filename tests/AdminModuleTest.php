@@ -20,7 +20,14 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Form\FormViewBuilder;
+use PhrameCms\Form\SchemaFormMapper;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\ThemeModule;
+use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Security\AuthenticatedActor;
 use PhrameCms\User\UserModule;
 use Psr\Container\ContainerInterface;
@@ -98,6 +105,8 @@ final class AdminModuleTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $customThemeModule,
         ]);
@@ -106,6 +115,39 @@ final class AdminModuleTest extends TestCase
         $container = $kernel->container();
         $responder = $container->get(AdminResponderInterface::class);
         self::assertInstanceOf(AdminResponder::class, $responder);
+
+        // Verify strict DI isolation between site and admin services
+        $siteRenderer = $container->get(TemplateRendererInterface::class);
+        $adminRenderer = $container->get(AdminModule::RENDERER_SERVICE);
+        self::assertInstanceOf(TemplateRendererInterface::class, $siteRenderer);
+        self::assertInstanceOf(TemplateRendererInterface::class, $adminRenderer);
+        self::assertNotSame($siteRenderer, $adminRenderer);
+
+        $siteThemeRegistry = $container->get(ThemeModule::SITE_THEME_REGISTRY_SERVICE);
+        $adminThemeRegistry = $container->get(AdminModule::THEME_REGISTRY_SERVICE);
+        self::assertInstanceOf(ThemeRegistry::class, $siteThemeRegistry);
+        self::assertInstanceOf(ThemeRegistry::class, $adminThemeRegistry);
+        self::assertNotSame($siteThemeRegistry, $adminThemeRegistry);
+        self::assertTrue($siteThemeRegistry->isEmpty());
+        self::assertFalse($adminThemeRegistry->isEmpty());
+
+        $siteAssetRegistry = $container->get(ThemeModule::SITE_ASSET_REGISTRY_SERVICE);
+        $adminAssetRegistry = $container->get(AdminModule::ASSET_REGISTRY_SERVICE);
+        self::assertInstanceOf(AssetRegistry::class, $siteAssetRegistry);
+        self::assertInstanceOf(AssetRegistry::class, $adminAssetRegistry);
+        self::assertNotSame($siteAssetRegistry, $adminAssetRegistry);
+
+        $siteMapper = $container->get(SchemaFormMapper::class);
+        $adminMapper = $container->get(AdminModule::FORM_MAPPER_SERVICE);
+        self::assertInstanceOf(SchemaFormMapper::class, $siteMapper);
+        self::assertInstanceOf(SchemaFormMapper::class, $adminMapper);
+        self::assertNotSame($siteMapper, $adminMapper);
+
+        $siteViewBuilder = $container->get(FormViewBuilder::class);
+        $adminViewBuilder = $container->get(AdminModule::FORM_VIEW_BUILDER_SERVICE);
+        self::assertInstanceOf(FormViewBuilder::class, $siteViewBuilder);
+        self::assertInstanceOf(FormViewBuilder::class, $adminViewBuilder);
+        self::assertNotSame($siteViewBuilder, $adminViewBuilder);
 
         $operationBus = $container->get(OperationBus::class);
         self::assertInstanceOf(OperationBus::class, $operationBus);

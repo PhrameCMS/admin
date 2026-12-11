@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin;
 
-use PhrameCms\Admin\Asset\AdminAssetRegistry;
-use PhrameCms\Admin\Bridge\TwigTemplateRenderer;
+use PhrameCms\Admin\Asset\FormAdminAssetProvider;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Contract\AdminDashboardWidgetInterface;
@@ -13,12 +12,7 @@ use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
-use PhrameCms\Admin\Contract\FieldFormWidgetInterface;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
-use PhrameCms\Admin\Form\FormViewBuilder;
-use PhrameCms\Admin\Form\SchemaFormMapper;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
@@ -36,8 +30,11 @@ use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Admin\Routing\AdminRouteProvider;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
-use PhrameCms\Admin\Theme\AdminThemeRegistry;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
+use PhrameCms\Admin\Theme\FormAdminTemplateNamespaceProvider;
+use PhrameCms\Admin\View\AdminPresenterFilterProvider;
+use PhrameCms\Admin\Widget\AdminJsonFieldWidget;
+use PhrameCms\Admin\Widget\AdminMarkdownFieldWidget;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigSchemaProviderInterface;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
@@ -52,10 +49,24 @@ use PhrameCms\Entity\Contract\EntitySchemaRegistryInterface;
 use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Url\EntityUrlResolver;
+use PhrameCms\Form\Contract\FieldFormWidgetInterface;
+use PhrameCms\Form\EntityReferenceOptionResolver;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Form\FormViewBuilder;
+use PhrameCms\Form\SchemaFormMapper;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
+use PhrameCms\Theme\Config\SiteSettingsResolver;
+use PhrameCms\Theme\Contract\SiteThemeInterface;
+use PhrameCms\Theme\Contract\TemplateFilterProviderInterface;
+use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\Http\StaticAssetResponder;
+use PhrameCms\Theme\ThemeModule;
+use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Http\SessionAuthMiddleware;
@@ -73,6 +84,11 @@ final readonly class AdminModule implements ModuleInterface
     public const string NAME = 'phrame.admin';
     public const string SESSION_AUTH_MIDDLEWARE_SERVICE = 'phrame.admin.session_auth_middleware';
     public const string LOGIN_CSRF_MIDDLEWARE_SERVICE = 'phrame.admin.login_csrf_middleware';
+    public const string THEME_REGISTRY_SERVICE = 'phrame.admin.theme_registry';
+    public const string ASSET_REGISTRY_SERVICE = 'phrame.admin.asset_registry';
+    public const string RENDERER_SERVICE = 'phrame.admin.template_renderer';
+    public const string FORM_MAPPER_SERVICE = 'phrame.admin.form_mapper';
+    public const string FORM_VIEW_BUILDER_SERVICE = 'phrame.admin.form_view_builder';
 
     /**
      * @param list<string> $templateOverridePaths
@@ -105,6 +121,8 @@ final readonly class AdminModule implements ModuleInterface
             UserModule::NAME,
             EntityModule::NAME,
             ConfigModule::NAME,
+            ThemeModule::NAME,
+            FormModule::NAME,
         ];
     }
 
@@ -128,6 +146,36 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            AdminPresenterFilterProvider::class,
+            static fn(): AdminPresenterFilterProvider => new AdminPresenterFilterProvider(),
+            [TemplateFilterProviderInterface::SERVICE_TAG],
+        );
+
+        $builder->singleton(
+            FormAdminTemplateNamespaceProvider::class,
+            static fn(): FormAdminTemplateNamespaceProvider => new FormAdminTemplateNamespaceProvider(),
+            [AdminTemplateNamespaceProviderInterface::SERVICE_TAG],
+        );
+
+        $builder->singleton(
+            FormAdminAssetProvider::class,
+            static fn(): FormAdminAssetProvider => new FormAdminAssetProvider(),
+            [AdminAssetProviderInterface::SERVICE_TAG],
+        );
+
+        $builder->singleton(
+            AdminMarkdownFieldWidget::class,
+            static fn(): AdminMarkdownFieldWidget => new AdminMarkdownFieldWidget(),
+        );
+        $builder->tag(AdminMarkdownFieldWidget::class, FieldFormWidgetInterface::SERVICE_TAG, priority: -100);
+
+        $builder->singleton(
+            AdminJsonFieldWidget::class,
+            static fn(): AdminJsonFieldWidget => new AdminJsonFieldWidget(),
+        );
+        $builder->tag(AdminJsonFieldWidget::class, FieldFormWidgetInterface::SERVICE_TAG, priority: -100);
+
+        $builder->singleton(
             DefaultAdminTheme::class,
             static fn(): DefaultAdminTheme => new DefaultAdminTheme(
                 templatesDir: $templatesDir,
@@ -137,8 +185,8 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            AdminThemeRegistry::class,
-            static function (ContainerInterface $container): AdminThemeRegistry {
+            self::THEME_REGISTRY_SERVICE,
+            static function (ContainerInterface $container): ThemeRegistry {
                 $themes = [];
 
                 if ($container instanceof TaggedContainerInterface) {
@@ -156,20 +204,29 @@ final readonly class AdminModule implements ModuleInterface
                     }
                 }
 
-                return new AdminThemeRegistry($themes);
+                return new ThemeRegistry(
+                    themes: $themes,
+                    fallbackTheme: self::resolveTyped($container, DefaultAdminTheme::class),
+                );
             },
         );
 
         $builder->singleton(
             AdminSettingsResolver::class,
-            static fn(ContainerInterface $container): AdminSettingsResolver => new AdminSettingsResolver(
-                themeRegistry: self::resolveTyped($container, AdminThemeRegistry::class),
-                configStorage: $container->has(ConfigStorageInterface::class)
-                    ? self::resolveTyped($container, ConfigStorageInterface::class)
-                    : null,
-                defaultTheme: $activeTheme,
-                defaultBrandName: $brandName,
-            ),
+            static function (ContainerInterface $container) use ($activeTheme, $brandName): AdminSettingsResolver {
+                /** @var ThemeRegistry<AdminThemeInterface> $themeRegistry */
+                $themeRegistry = self::resolveService($container, self::THEME_REGISTRY_SERVICE, ThemeRegistry::class);
+
+                return new AdminSettingsResolver(
+                    themeRegistry: $themeRegistry,
+                    configStorage: $container->has(ConfigStorageInterface::class)
+                        ? self::resolveTyped($container, ConfigStorageInterface::class)
+                        : null,
+                    defaultTheme: $activeTheme,
+                    defaultBrandName: $brandName,
+                    fallbackTheme: self::resolveTyped($container, DefaultAdminTheme::class),
+                );
+            },
         );
 
         $builder->factory(
@@ -178,7 +235,7 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            TwigTemplateRenderer::class,
+            self::RENDERER_SERVICE,
             static function (ContainerInterface $container) use (
                 $templateOverridePaths,
                 $templatesDir,
@@ -186,6 +243,7 @@ final readonly class AdminModule implements ModuleInterface
                 $debug,
             ): TwigTemplateRenderer {
                 $namespaceProviders = [];
+                $filterProviders = [];
 
                 if ($container instanceof TaggedContainerInterface) {
                     foreach ($container->tagged(AdminTemplateNamespaceProviderInterface::SERVICE_TAG) as $provider) {
@@ -200,24 +258,42 @@ final readonly class AdminModule implements ModuleInterface
 
                         $namespaceProviders[] = $provider;
                     }
+
+                    foreach ($container->tagged(TemplateFilterProviderInterface::SERVICE_TAG) as $provider) {
+                        if (!$provider instanceof TemplateFilterProviderInterface) {
+                            throw new AdminException(sprintf(
+                                'Service tagged "%s" must implement %s, got %s.',
+                                TemplateFilterProviderInterface::SERVICE_TAG,
+                                TemplateFilterProviderInterface::class,
+                                get_debug_type($provider),
+                            ));
+                        }
+
+                        $filterProviders[] = $provider;
+                    }
                 }
 
-                return TwigTemplateRenderer::fromSettingsResolver(
-                    settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
-                    projectOverridePaths: $templateOverridePaths,
-                    builtInTemplatesDir: $templatesDir,
+                $settingsResolver = self::resolveTyped($container, AdminSettingsResolver::class);
+
+                return new TwigTemplateRenderer(
                     cacheDir: $cacheDir,
                     debug: $debug,
+                    baseTemplatesDir: $templatesDir ?? dirname(__DIR__) . '/templates',
+                    baseNamespace: 'admin_base',
+                    scope: FormModule::ADMIN_SCOPE,
+                    activeThemePathsResolver: static fn(): array => $settingsResolver->activeTheme()->templatePaths(),
                     namespaceProviders: $namespaceProviders,
+                    projectOverridePaths: $templateOverridePaths,
+                    filterProviders: $filterProviders,
                 );
             },
         );
-        $builder->alias(TemplateRendererInterface::class, TwigTemplateRenderer::class);
 
         $builder->singleton(
-            SchemaFormMapper::class,
+            self::FORM_MAPPER_SERVICE,
             static fn(ContainerInterface $container): SchemaFormMapper => new SchemaFormMapper(
                 widgets: self::resolveFieldWidgets($container),
+                defaultScope: FormModule::ADMIN_SCOPE,
             ),
         );
 
@@ -294,8 +370,8 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            AdminAssetRegistry::class,
-            static function (ContainerInterface $container): AdminAssetRegistry {
+            self::ASSET_REGISTRY_SERVICE,
+            static function (ContainerInterface $container): AssetRegistry {
                 $providers = [];
 
                 if ($container instanceof TaggedContainerInterface) {
@@ -313,14 +389,14 @@ final readonly class AdminModule implements ModuleInterface
                     }
                 }
 
-                return new AdminAssetRegistry($providers);
+                return new AssetRegistry($providers);
             },
         );
 
         $builder->singleton(
             AdminResponder::class,
             static fn(ContainerInterface $container): AdminResponder => new AdminResponder(
-                renderer: self::resolveTyped($container, TemplateRendererInterface::class),
+                renderer: self::resolveService($container, self::RENDERER_SERVICE, TemplateRendererInterface::class),
                 responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
                 menuBuilder: self::resolveTyped($container, AdminMenuBuilder::class),
@@ -328,7 +404,7 @@ final readonly class AdminModule implements ModuleInterface
                 brandName: $brandName,
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
-                assetRegistry: self::resolveTyped($container, AdminAssetRegistry::class),
+                assetRegistry: self::resolveService($container, self::ASSET_REGISTRY_SERVICE, AssetRegistry::class),
             ),
         );
         $builder->alias(AdminResponderInterface::class, AdminResponder::class);
@@ -338,11 +414,14 @@ final readonly class AdminModule implements ModuleInterface
             static fn(ContainerInterface $container): AssetController => new AssetController(
                 responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                assetResponder: $container->has(StaticAssetResponder::class)
+                    ? self::resolveTyped($container, StaticAssetResponder::class)
+                    : null,
                 assetsDirectory: $assetsDir,
-                themes: [self::resolveTyped($container, DefaultAdminTheme::class)],
+                fallbackThemes: [self::resolveTyped($container, DefaultAdminTheme::class)],
                 overrideDirectory: $assetsOverrideDir,
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
-                assetRegistry: self::resolveTyped($container, AdminAssetRegistry::class),
+                assetRegistry: self::resolveService($container, self::ASSET_REGISTRY_SERVICE, AssetRegistry::class),
             ),
         );
 
@@ -363,9 +442,10 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            FormViewBuilder::class,
+            self::FORM_VIEW_BUILDER_SERVICE,
             static fn(ContainerInterface $container): FormViewBuilder => new FormViewBuilder(
                 widgets: self::resolveFieldWidgets($container),
+                defaultScope: FormModule::ADMIN_SCOPE,
             ),
         );
 
@@ -391,19 +471,12 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
-            EntityReferenceOptionResolver::class,
-            static fn(ContainerInterface $container): EntityReferenceOptionResolver => new EntityReferenceOptionResolver(
-                operationBus: self::resolveTyped($container, OperationBus::class),
-            ),
-        );
-
-        $builder->singleton(
             ContentAdminController::class,
             static fn(ContainerInterface $container): ContentAdminController => new ContentAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
-                schemaFormMapper: self::resolveTyped($container, SchemaFormMapper::class),
+                schemaFormMapper: self::resolveService($container, self::FORM_MAPPER_SERVICE, SchemaFormMapper::class),
                 responder: self::resolveTyped($container, AdminResponderInterface::class),
-                formViewBuilder: self::resolveTyped($container, FormViewBuilder::class),
+                formViewBuilder: self::resolveService($container, self::FORM_VIEW_BUILDER_SERVICE, FormViewBuilder::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
                 schemaRegistry: $container->has(EntitySchemaRegistryInterface::class)
                     ? self::resolveTyped($container, EntitySchemaRegistryInterface::class)
@@ -415,6 +488,7 @@ final readonly class AdminModule implements ModuleInterface
                 policyEnforcer: $container->has(PolicyEnforcerInterface::class)
                     ? self::resolveTyped($container, PolicyEnforcerInterface::class)
                     : null,
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
             ),
         );
 
@@ -474,17 +548,32 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             AppearanceAdminController::class,
-            static fn(ContainerInterface $container): AppearanceAdminController => new AppearanceAdminController(
-                operationBus: self::resolveTyped($container, OperationBus::class),
-                themeRegistry: self::resolveTyped($container, AdminThemeRegistry::class),
-                responder: self::resolveTyped($container, AdminResponderInterface::class),
-                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
-                defaultTheme: $activeTheme,
-                defaultBrandName: $brandName,
-                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
-                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
-                    : null,
-            ),
+            static function (ContainerInterface $container) use ($activeTheme, $brandName): AppearanceAdminController {
+                /** @var ThemeRegistry<AdminThemeInterface> $adminThemeRegistry */
+                $adminThemeRegistry = self::resolveService($container, self::THEME_REGISTRY_SERVICE, ThemeRegistry::class);
+
+                /** @var ThemeRegistry<SiteThemeInterface>|null $siteThemeRegistry */
+                $siteThemeRegistry = $container->has(ThemeModule::SITE_THEME_REGISTRY_SERVICE)
+                    ? self::resolveService($container, ThemeModule::SITE_THEME_REGISTRY_SERVICE, ThemeRegistry::class)
+                    : null;
+
+                return new AppearanceAdminController(
+                    operationBus: self::resolveTyped($container, OperationBus::class),
+                    themeRegistry: $adminThemeRegistry,
+                    responder: self::resolveTyped($container, AdminResponderInterface::class),
+                    diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                    defaultTheme: $activeTheme,
+                    defaultBrandName: $brandName,
+                    policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                        ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                        : null,
+                    siteThemeRegistry: $siteThemeRegistry,
+                    siteSettingsResolver: $container->has(SiteSettingsResolver::class)
+                        ? self::resolveTyped($container, SiteSettingsResolver::class)
+                        : null,
+                    fallbackTheme: self::resolveTyped($container, DefaultAdminTheme::class),
+                );
+            },
         );
 
         $builder->singleton(
@@ -575,13 +664,25 @@ final readonly class AdminModule implements ModuleInterface
      */
     private static function resolveTyped(ContainerInterface $container, string $type): object
     {
-        $service = $container->get($type);
+        return self::resolveService($container, $type, $type);
+    }
 
-        if (!$service instanceof $type) {
+    /**
+     * @template T of object
+     *
+     * @param class-string<T> $expectedClass
+     *
+     * @return T
+     */
+    private static function resolveService(ContainerInterface $container, string $serviceId, string $expectedClass): object
+    {
+        $service = $container->get($serviceId);
+
+        if (!$service instanceof $expectedClass) {
             throw new AdminException(sprintf(
                 'Service "%s" must be an instance of %s, got %s.',
-                $type,
-                $type,
+                $serviceId,
+                $expectedClass,
                 get_debug_type($service),
             ));
         }

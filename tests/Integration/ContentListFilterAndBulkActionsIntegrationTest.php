@@ -9,7 +9,9 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Admin\Form\SchemaFormMapper;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Form\SchemaFormMapper;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\ContentAdminController;
@@ -61,6 +63,8 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
         ]);
         $this->kernel->boot();

@@ -1,0 +1,16 @@
+<div class="json-editor" data-json-editor>
+    <div class="json-toolbar" data-json-toolbar hidden>
+        <span class="json-status muted-text" data-json-status aria-live="polite"></span>
+        <button type="button" class="btn btn-secondary btn-sm" data-json-format>Format JSON</button>
+    </div>
+    <textarea
+        class="form-textarea form-textarea-mono"
+        {% if input_id is not null %}id="{{ input_id }}"{% endif %}
+        {% if aria_label is not null %}aria-label="{{ aria_label }}"{% endif %}
+        name="{{ input_name }}"
+        rows="{{ field.multiple ? 3 : 6 }}"
+        {% if not field.multiple %}placeholder='{"key": "value"}'{% endif %}
+        data-json-input
+        {% if not field.multiple and field.required %}required{% endif %}
+    >{{ item_value }}</textarea>
+</div>

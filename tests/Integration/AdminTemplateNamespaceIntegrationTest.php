@@ -10,9 +10,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
-use PhrameCms\Admin\Contract\TemplateRendererInterface;
 use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Admin\Exception\AdminTemplateException;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Config\ConfigModule;
@@ -22,11 +20,14 @@ use PhrameCms\Core\Exception\ContainerException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\Exception\TemplateException;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -105,6 +106,8 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             $customModule,
         ]);
@@ -169,6 +172,8 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(templateOverridePaths: [$projectOverrideDir]),
             $customModule,
         ]);
@@ -210,6 +215,8 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             new class implements ModuleInterface {
                 public function name(): string
@@ -237,7 +244,7 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
         $brokenKernel->boot();
 
         try {
-            $brokenKernel->container()->get(TemplateRendererInterface::class);
+            $brokenKernel->container()->get(AdminModule::RENDERER_SERVICE);
             self::fail('Expected ContainerException wrapping AdminException for invalid tagged namespace provider.');
         } catch (ContainerException $exception) {
             self::assertInstanceOf(AdminException::class, $exception->getPrevious());
@@ -248,7 +255,7 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
         }
     }
 
-    public function testDuplicateAndInvalidTaggedNamespacesFailFastWithAdminTemplateException(): void
+    public function testDuplicateAndInvalidTaggedNamespacesFailFastWithTemplateException(): void
     {
         $dirA = $this->createTempDir();
         $dirB = $this->createTempDir();
@@ -260,6 +267,8 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createNamespaceOnlyModule('test.mod_a', ['shared_ns' => $dirA]),
             self::createNamespaceOnlyModule('test.mod_b', ['shared_ns' => $dirB]),
@@ -267,10 +276,10 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
         $duplicateKernel->boot();
 
         try {
-            $duplicateKernel->container()->get(TemplateRendererInterface::class);
-            self::fail('Expected ContainerException wrapping AdminTemplateException for duplicate namespace.');
+            $duplicateKernel->container()->get(AdminModule::RENDERER_SERVICE);
+            self::fail('Expected ContainerException wrapping TemplateException for duplicate namespace.');
         } catch (ContainerException $exception) {
-            self::assertInstanceOf(AdminTemplateException::class, $exception->getPrevious());
+            self::assertInstanceOf(TemplateException::class, $exception->getPrevious());
             self::assertStringContainsString('Duplicate template namespace "shared_ns".', $exception->getMessage());
         }
 
@@ -281,16 +290,18 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createNamespaceOnlyModule('test.reserved_ns', ['admin_base' => $dirA]),
         ]);
         $reservedKernel->boot();
 
         try {
-            $reservedKernel->container()->get(TemplateRendererInterface::class);
-            self::fail('Expected ContainerException wrapping AdminTemplateException for reserved namespace.');
+            $reservedKernel->container()->get(AdminModule::RENDERER_SERVICE);
+            self::fail('Expected ContainerException wrapping TemplateException for reserved namespace.');
         } catch (ContainerException $exception) {
-            self::assertInstanceOf(AdminTemplateException::class, $exception->getPrevious());
+            self::assertInstanceOf(TemplateException::class, $exception->getPrevious());
             self::assertStringContainsString('Template namespace "admin_base" is reserved.', $exception->getMessage());
         }
 
@@ -301,16 +312,18 @@ final class AdminTemplateNamespaceIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
             new AdminModule(),
             self::createNamespaceOnlyModule('test.missing_dir', ['ghost_mod' => '/nonexistent/phrame/ghost']),
         ]);
         $missingKernel->boot();
 
         try {
-            $missingKernel->container()->get(TemplateRendererInterface::class);
-            self::fail('Expected ContainerException wrapping AdminTemplateException for missing namespace directory.');
+            $missingKernel->container()->get(AdminModule::RENDERER_SERVICE);
+            self::fail('Expected ContainerException wrapping TemplateException for missing namespace directory.');
         } catch (ContainerException $exception) {
-            self::assertInstanceOf(AdminTemplateException::class, $exception->getPrevious());
+            self::assertInstanceOf(TemplateException::class, $exception->getPrevious());
             self::assertStringContainsString('must be an existing directory.', $exception->getMessage());
         }
     }

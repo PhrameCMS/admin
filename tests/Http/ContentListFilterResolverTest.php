@@ -5,9 +5,6 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Tests\Http;
 
 use PHPUnit\Framework\TestCase;
-use PhrameCms\Admin\Form\EntityReferenceOptionResolver;
-use PhrameCms\Admin\Form\EntityReferenceOptions;
-use PhrameCms\Admin\Form\FormFieldDescriptor;
 use PhrameCms\Admin\Http\ContentListFilterResolver;
 use PhrameCms\Admin\Http\ContentListFilterState;
 use PhrameCms\Core\Audit\NullAuditLogger;
@@ -25,6 +22,9 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Entity\Workflow\WorkflowState;
+use PhrameCms\Form\EntityReferenceOptionResolver;
+use PhrameCms\Form\EntityReferenceOptions;
+use PhrameCms\Form\FormFieldDescriptor;
 use PhrameCms\User\Security\AuthenticatedActor;
 
 final class ContentListFilterResolverTest extends TestCase

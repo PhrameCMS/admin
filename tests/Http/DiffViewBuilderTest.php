@@ -206,4 +206,136 @@ final class DiffViewBuilderTest extends TestCase
         self::assertSame('{}', $builder->encodeCanonicalJson([]));
         self::assertSame("{\n    \"a\": 1,\n    \"b\": 2\n}", $builder->encodeCanonicalJson(['b' => 2, 'a' => 1]));
     }
+
+    public function testBuildsDiffPreviewForCreateUpdateAndDelete(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $updateDiff = $builder->buildDiffPreview(
+            'Update',
+            [
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'Old Title',
+                    'subtitle' => 'Removed Sub',
+                    'featured' => true,
+                ],
+            ],
+            [
+                'state' => 'published',
+                'fields' => [
+                    'title' => 'New Title',
+                    'featured' => true,
+                    'tags' => ['php'],
+                ],
+            ],
+        );
+
+        self::assertSame('Update', $updateDiff['action']);
+        self::assertSame('draft', $updateDiff['state_before']);
+        self::assertSame('published', $updateDiff['state_after']);
+        self::assertNotNull($updateDiff['before_json']);
+        self::assertNotNull($updateDiff['after_json']);
+
+        $rowsByField = [];
+        foreach ($updateDiff['rows'] as $row) {
+            $rowsByField[$row['field']] = $row;
+        }
+
+        self::assertSame('changed', $rowsByField['title']['status']);
+        self::assertSame('Old Title', $rowsByField['title']['before']);
+        self::assertSame('New Title', $rowsByField['title']['after']);
+
+        self::assertSame('removed', $rowsByField['subtitle']['status']);
+        self::assertSame('—', $rowsByField['subtitle']['after']);
+
+        self::assertSame('unchanged', $rowsByField['featured']['status']);
+        self::assertSame('true', $rowsByField['featured']['before']);
+
+        self::assertSame('added', $rowsByField['tags']['status']);
+        self::assertSame('—', $rowsByField['tags']['before']);
+        self::assertStringContainsString('php', $rowsByField['tags']['after']);
+
+        $deleteDiff = $builder->buildDiffPreview('Delete', ['state' => 'draft', 'fields' => ['title' => 'Bye']], null);
+        self::assertSame('draft', $deleteDiff['state_before']);
+        self::assertNull($deleteDiff['state_after']);
+        self::assertNull($deleteDiff['after_json']);
+        self::assertSame('removed', $deleteDiff['rows'][0]['status']);
+        self::assertCount(1, $deleteDiff['changed_rows']);
+        self::assertSame([], $deleteDiff['unchanged_rows']);
+
+        $labeledDiff = $builder->buildDiffPreview(
+            'Update',
+            [
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'Old Title',
+                    'slug' => 'same-slug',
+                    'body' => "Line 1\nLine 2",
+                ],
+            ],
+            [
+                'state' => 'draft',
+                'fields' => [
+                    'title' => 'New Title',
+                    'slug' => 'same-slug',
+                    'body' => "Line 1\nLine 2",
+                    'summary' => 'Added summary',
+                ],
+            ],
+            [
+                'title' => 'Headline',
+                'slug' => 'URL Slug',
+                'body' => 'Body (Markdown)',
+                'summary' => 'Summary',
+            ],
+        );
+
+        self::assertCount(4, $labeledDiff['rows']);
+        self::assertCount(2, $labeledDiff['changed_rows']);
+        self::assertCount(2, $labeledDiff['unchanged_rows']);
+        self::assertSame(['title', 'summary'], array_column($labeledDiff['changed_rows'], 'field'));
+        self::assertSame(['Headline', 'Summary'], array_column($labeledDiff['changed_rows'], 'label'));
+        self::assertSame(['slug', 'body'], array_column($labeledDiff['unchanged_rows'], 'field'));
+        self::assertSame(['URL Slug', 'Body (Markdown)'], array_column($labeledDiff['unchanged_rows'], 'label'));
+
+        $revisionDiff = $builder->buildRevisionFieldDiff(
+            previousFields: [
+                'title' => 'First Title',
+                'slug' => 'unchanged-slug',
+                'body' => "Line 1\nLine 2",
+                'legacy' => 'Removed note',
+            ],
+            currentFields: [
+                'title' => 'Updated Title',
+                'slug' => 'unchanged-slug',
+                'body' => "Line 1\nLine 2\nLine 3",
+                'summary' => 'New summary',
+            ],
+            fieldLabels: [
+                'title' => 'Headline',
+                'summary' => 'Summary',
+                'body' => 'Body (Markdown)',
+                'legacy' => 'Legacy Note',
+            ],
+        );
+
+        self::assertSame(['title', 'summary', 'body', 'legacy'], array_column($revisionDiff, 'field'));
+        self::assertSame(['Headline', 'Summary', 'Body (Markdown)', 'Legacy Note'], array_column($revisionDiff, 'label'));
+        self::assertSame(['changed', 'added', 'changed', 'removed'], array_column($revisionDiff, 'status'));
+        self::assertSame("Line 1\nLine 2", $revisionDiff[2]['before']);
+        self::assertSame("Line 1\nLine 2\nLine 3", $revisionDiff[2]['after']);
+    }
+
+    public function testFormatsDisplayValues(): void
+    {
+        self::assertSame('—', DiffViewBuilder::formatDisplayValue(null));
+        self::assertSame('true', DiffViewBuilder::formatDisplayValue(true));
+        self::assertSame('false', DiffViewBuilder::formatDisplayValue(false));
+        self::assertSame('42', DiffViewBuilder::formatDisplayValue(42));
+        self::assertSame('3.14', DiffViewBuilder::formatDisplayValue(3.14));
+        self::assertSame('hello', DiffViewBuilder::formatDisplayValue('hello'));
+        self::assertStringContainsString('"a": 1', DiffViewBuilder::formatDisplayValue(['a' => 1]));
+        self::assertSame('stdClass', DiffViewBuilder::formatDisplayValue(new \stdClass()));
+    }
 }

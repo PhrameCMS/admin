@@ -7,7 +7,8 @@ namespace PhrameCms\Admin\Tests;
 use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Core\Contract\ModuleInterface;
-use Twig\Environment;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Theme\ThemeModule;
 
 final class BootstrapSmokeTest extends TestCase
 {
@@ -21,6 +22,7 @@ final class BootstrapSmokeTest extends TestCase
         self::assertArrayHasKey('PhrameCms\\Admin\\Tests\\', $psr4);
 
         self::assertNotFalse($autoloader->findFile(ModuleInterface::class));
-        self::assertNotFalse($autoloader->findFile(Environment::class));
+        self::assertNotFalse($autoloader->findFile(ThemeModule::class));
+        self::assertNotFalse($autoloader->findFile(FormModule::class));
     }
 }
