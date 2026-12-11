@@ -864,7 +864,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             new RoutingModule(),
             new UserModule(),
             new EntityModule(),
-            new ThemeModule(),
+            new ThemeModule(defaultSiteTheme: 'editorial'),
             new FormModule(),
             new AdminModule(),
             $siteThemesModule,
@@ -1006,6 +1006,28 @@ final class AppearanceAdminIntegrationTest extends TestCase
         );
         self::assertSame(302, $unchangedResp->getStatusCode());
         self::assertSame('/admin/appearance?status=site_unchanged', $unchangedResp->getHeaderLine('Location'));
+
+        // Saving empty theme persists theme: null and falls back to ThemeModule::$defaultSiteTheme ('editorial')
+        $resetResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $adminSession->session->csrfToken,
+                    'theme' => '',
+                    'site_name' => 'Acme Editorial',
+                ]),
+        );
+        self::assertSame(302, $resetResp->getStatusCode());
+        self::assertSame('/admin/appearance?status=site_saved', $resetResp->getHeaderLine('Location'));
+
+        $afterResetPage = $siteHttp->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken]),
+        );
+        self::assertSame(200, $afterResetPage->getStatusCode());
+        $afterResetHtml = (string) $afterResetPage->getBody();
+        self::assertStringContainsString('— Default (Auto) —', $afterResetHtml);
+        self::assertStringContainsString('Active site theme: <strong>Editorial Public Theme</strong> (<code>editorial</code>).', $afterResetHtml);
     }
 
     /**

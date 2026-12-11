@@ -244,7 +244,7 @@
                 <div class="form-field">
                     <label class="form-label" for="site-appearance-theme">Active Public Site Theme</label>
                     <select class="form-input" id="site-appearance-theme" name="theme">
-                        <option value=""{% if site_appearance.form_values.theme == '' %} selected{% endif %}>— None —</option>
+                        <option value=""{% if site_appearance.form_values.theme == '' %} selected{% endif %}>— Default (Auto) —</option>
                         {% for site_theme in site_appearance.themes %}
                             <option
                                 value="{{ site_theme.id }}"

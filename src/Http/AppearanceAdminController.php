@@ -564,7 +564,7 @@ final readonly class AppearanceAdminController
 
         $configuredSiteThemeId = is_string($storedSiteData['theme'] ?? null) && trim($storedSiteData['theme']) !== ''
             ? trim($storedSiteData['theme'])
-            : ($hasStoredSiteConfig ? null : $fallbackSiteSettings?->theme);
+            : $fallbackSiteSettings?->theme;
 
         $configuredSiteName = is_string($storedSiteData['site_name'] ?? null) && trim($storedSiteData['site_name']) !== ''
             ? trim($storedSiteData['site_name'])
