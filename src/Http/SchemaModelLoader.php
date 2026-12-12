@@ -444,7 +444,7 @@ final readonly class SchemaModelLoader
                 input: ['name' => sprintf('%s%s.%s', FieldStorageConfigSchemaProvider::PREFIX, $entityType, $fieldName)],
                 context: $context,
             ));
-        } catch (AuthorizationException|OperationNotFoundException|ConfigException) {
+        } catch (AuthorizationException|ValidationException|OperationNotFoundException|ConfigException) {
             return '';
         }
 
