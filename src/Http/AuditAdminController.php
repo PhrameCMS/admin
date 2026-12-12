@@ -459,9 +459,7 @@ final readonly class AuditAdminController
     private function resolveMutationsOnly(array $query, string $operation, string $correlationId): bool
     {
         if (array_key_exists('mutations_only', $query)) {
-            $raw = $query['mutations_only'];
-
-            return is_string($raw) && in_array(strtolower(trim($raw)), ['1', 'true', 'on', 'yes'], true);
+            return RequestHelper::isTruthyFlag($query['mutations_only']);
         }
 
         if ($correlationId !== '') {

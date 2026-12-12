@@ -134,8 +134,6 @@ final class AdminPresenter
     {
         return match ($actorType) {
             ActorType::Agent->value => 'AI Agent',
-            ActorType::Human->value => 'Human',
-            ActorType::System->value => 'System',
             default => ucfirst($actorType !== '' ? $actorType : 'Unknown'),
         };
     }

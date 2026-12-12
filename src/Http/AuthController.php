@@ -6,9 +6,8 @@ namespace PhrameCms\Admin\Http;
 
 use DateTimeInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
-use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Core\Security\ActorType;
-use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -157,7 +156,7 @@ final readonly class AuthController
             );
         }
 
-        $rawToken = self::extractRouteParam($request, 'token');
+        $rawToken = trim(RequestHelper::routeParam($request, 'token'));
         if ($rawToken === '') {
             return $this->oneTimeLoginErrorResponse(
                 'This one-time login link is invalid or unavailable. Please sign in normally or request a new link.',
@@ -312,18 +311,6 @@ final readonly class AuthController
         }
 
         return $this->dashboardPath;
-    }
-
-    private static function extractRouteParam(ServerRequestInterface $request, string $name): string
-    {
-        $params = $request->getAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE);
-        if (!is_array($params)) {
-            return '';
-        }
-
-        $value = $params[$name] ?? null;
-
-        return is_string($value) ? trim($value) : '';
     }
 
     private static function extractCsrfToken(ServerRequestInterface $request): string

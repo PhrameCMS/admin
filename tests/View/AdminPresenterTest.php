@@ -96,5 +96,7 @@ final class AdminPresenterTest extends TestCase
             'fallback-id',
             AdminPresenter::resolveEntityDisplayLabel([], ['title' => '  '], 'fallback-id'),
         );
+        self::assertSame('My Name', AdminPresenter::extractDisplayTitle(['name' => 'My Name'], 'fb'));
+        self::assertSame('My Label', AdminPresenter::extractDisplayTitle(['label' => 'My Label'], 'fb'));
     }
 }

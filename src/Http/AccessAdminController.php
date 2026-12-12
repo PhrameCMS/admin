@@ -34,6 +34,14 @@ final readonly class AccessAdminController
         ?RoleAccessAdminController $roleController = null,
         ?AgentTokenAdminController $tokenController = null,
     ) {
+        if ($userController !== null && $roleController !== null && $tokenController !== null) {
+            $this->userController = $userController;
+            $this->roleController = $roleController;
+            $this->tokenController = $tokenController;
+
+            return;
+        }
+
         $catalog = new AccessControlCatalog(
             operationBus: $operationBus,
             actorLabelResolver: $actorLabelResolver,
