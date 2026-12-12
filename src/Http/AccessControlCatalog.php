@@ -1,0 +1,540 @@
+<?php
+
+declare(strict_types=1);
+
+namespace PhrameCms\Admin\Http;
+
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\OperationNotFoundException;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\User\Security\ActorLabelResolver;
+
+/**
+ * Shared discovery, directory lookup, and permission/scope catalog helper used by
+ * `UserAccessAdminController`, `RoleAccessAdminController`, and `AgentTokenAdminController`.
+ */
+final readonly class AccessControlCatalog
+{
+    public const int LIST_LIMIT = 200;
+
+    /** @var list<string> */
+    private const array ROLE_ENTITY_ACTIONS = [
+        'read',
+        'create',
+        'update',
+        'delete',
+        'transition',
+    ];
+
+    /** @var list<string> */
+    private const array AGENT_ENTITY_ACTIONS = [
+        'read',
+        'create',
+        'update',
+        'transition',
+    ];
+
+    /** @var array<string, string> */
+    private const array ENTITY_ACTION_DESCRIPTIONS = [
+        'read' => 'View %s items',
+        'create' => 'Create %s items',
+        'update' => 'Edit %s items',
+        'delete' => 'Delete %s items',
+        'transition' => 'Change %s workflow states',
+    ];
+
+    public function __construct(
+        private OperationBus $operationBus,
+        private ?ActorLabelResolver $actorLabelResolver = null,
+        private ?OperationRegistry $operationRegistry = null,
+    ) {}
+
+    public function hasOperation(string $operationName): bool
+    {
+        return $this->operationRegistry !== null && $this->operationRegistry->has($operationName);
+    }
+
+    public function resolveActorLabel(?string $actorId, ?string $actorType = null): ?string
+    {
+        if ($actorId === null) {
+            return null;
+        }
+
+        return $this->actorLabelResolver !== null
+            ? $this->actorLabelResolver->resolveNullable($actorId, $actorType)
+            : $actorId;
+    }
+
+    /**
+     * Discovers defined entity types via `entity.schema` when the actor is permitted,
+     * falling back to `['content']` if the schema is empty or inaccessible.
+     *
+     * @return list<string>
+     */
+    public function discoverEntityTypes(ExecutionContext $context): array
+    {
+        $entityTypes = [];
+
+        try {
+            $result = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.schema',
+                input: [],
+                context: $context,
+            ));
+            $schemas = $result->data['schemas'] ?? null;
+            if (is_array($schemas)) {
+                foreach (array_keys($schemas) as $entityType) {
+                    if (is_string($entityType) && trim($entityType) !== '') {
+                        $entityTypes[] = trim($entityType);
+                    }
+                }
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return ['content'];
+        }
+
+        if ($entityTypes === []) {
+            return ['content'];
+        }
+
+        $entityTypes = array_values(array_unique($entityTypes));
+        usort(
+            $entityTypes,
+            static function (string $a, string $b): int {
+                if ($a === 'content' && $b !== 'content') {
+                    return -1;
+                }
+                if ($b === 'content' && $a !== 'content') {
+                    return 1;
+                }
+
+                return strcmp($a, $b);
+            },
+        );
+
+        return $entityTypes;
+    }
+
+    /**
+     * @return list<array{
+     *     id: string,
+     *     name: string,
+     *     label: string,
+     *     permissions: list<string>,
+     * }>
+     *
+     * @throws AuthorizationException
+     */
+    public function loadRoles(ExecutionContext $context, bool $throwOnForbidden): array
+    {
+        $roles = [];
+
+        try {
+            $rolesResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'role.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawRoles = is_array($rolesResult->data['roles'] ?? null) ? $rolesResult->data['roles'] : [];
+            foreach ($rawRoles as $rawRole) {
+                if (!is_array($rawRole)) {
+                    continue;
+                }
+
+                $roles[] = [
+                    'id' => is_string($rawRole['id'] ?? null) ? $rawRole['id'] : '',
+                    'name' => is_string($rawRole['name'] ?? null) ? $rawRole['name'] : '',
+                    'label' => is_string($rawRole['label'] ?? null) ? $rawRole['label'] : '',
+                    'permissions' => self::extractStringArray($rawRole['permissions'] ?? null),
+                ];
+            }
+        } catch (AuthorizationException $exception) {
+            if ($throwOnForbidden) {
+                throw $exception;
+            }
+        } catch (OperationNotFoundException) {
+            return [];
+        }
+
+        return $roles;
+    }
+
+    /**
+     * @return list<array{
+     *     id: string,
+     *     username: string,
+     *     email: string,
+     *     label: string,
+     * }>
+     */
+    public function loadUserOptions(ExecutionContext $context): array
+    {
+        $options = [];
+        $preloadLabels = [];
+
+        try {
+            $usersResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'user.list',
+                input: ['limit' => self::LIST_LIMIT],
+                context: $context,
+            ));
+            $rawUsers = is_array($usersResult->data['users'] ?? null) ? $usersResult->data['users'] : [];
+            foreach ($rawUsers as $rawUser) {
+                if (!is_array($rawUser)) {
+                    continue;
+                }
+
+                $id = is_string($rawUser['id'] ?? null) ? trim($rawUser['id']) : '';
+                if ($id === '') {
+                    continue;
+                }
+
+                $username = is_string($rawUser['username'] ?? null) ? trim($rawUser['username']) : '';
+                $email = is_string($rawUser['email'] ?? null) ? trim($rawUser['email']) : '';
+                $displayName = $username !== '' ? $username : $id;
+
+                $preloadLabels[$id] = $displayName;
+                $options[] = [
+                    'id' => $id,
+                    'username' => $displayName,
+                    'email' => $email,
+                    'label' => $email !== '' ? sprintf('%s (%s)', $displayName, $email) : $displayName,
+                ];
+            }
+        } catch (AuthorizationException|OperationNotFoundException) {
+            return [];
+        }
+
+        if ($preloadLabels !== []) {
+            $this->actorLabelResolver?->preload($preloadLabels);
+        }
+
+        return $options;
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }>
+     */
+    public static function buildRolePermissionGroups(array $entityTypes): array
+    {
+        $entityItems = [];
+        foreach ($entityTypes as $entityType) {
+            $typeLabel = self::humanizeEntityType($entityType);
+            foreach (self::ROLE_ENTITY_ACTIONS as $action) {
+                $entityItems[] = [
+                    'value' => sprintf('entity.%s.%s', $entityType, $action),
+                    'description' => sprintf(self::ENTITY_ACTION_DESCRIPTIONS[$action], $typeLabel),
+                ];
+            }
+        }
+
+        return [
+            [
+                'id' => 'content_entities',
+                'label' => 'Content & Entities',
+                'description' => 'Read, create, edit, delete, and transition entities across defined entity types.',
+                'items' => $entityItems,
+            ],
+            [
+                'id' => 'schema_modeling',
+                'label' => 'Schema & Modeling',
+                'description' => 'Inspect compiled JSON Schemas and manage entity types, bundles, and fields.',
+                'items' => [
+                    ['value' => 'schema.read', 'description' => 'Inspect entity types, bundles, and JSON Schemas'],
+                    ['value' => 'schema.modify', 'description' => 'Create and modify entity types, bundles, and fields'],
+                ],
+            ],
+            [
+                'id' => 'config_sync',
+                'label' => 'Configuration Sync',
+                'description' => 'Read, update, export, import, and roll back system configuration.',
+                'items' => [
+                    ['value' => 'config.read', 'description' => 'Read active configuration, diffs, and snapshots'],
+                    ['value' => 'config.write', 'description' => 'Update configuration objects such as Appearance settings'],
+                    ['value' => 'config.export', 'description' => 'Export active configuration to sync storage'],
+                    ['value' => 'config.import', 'description' => 'Import configuration from sync storage and roll back snapshots'],
+                ],
+            ],
+            [
+                'id' => 'users_roles',
+                'label' => 'Users & Roles',
+                'description' => 'View and manage human accounts, credentials, and RBAC roles.',
+                'items' => [
+                    ['value' => 'user.read', 'description' => 'View user accounts'],
+                    ['value' => 'user.write', 'description' => 'Create user accounts and set passwords'],
+                    ['value' => 'user.admin', 'description' => 'Assign RBAC roles to users'],
+                    ['value' => 'role.read', 'description' => 'View RBAC roles and permissions'],
+                    ['value' => 'role.admin', 'description' => 'Create RBAC roles'],
+                ],
+            ],
+            [
+                'id' => 'ai_audit',
+                'label' => 'AI Governance & Audit',
+                'description' => 'Manage scoped AI Agent Tokens and inspect the immutable audit trail.',
+                'items' => [
+                    ['value' => 'agent_token.read', 'description' => 'View issued AI Agent Tokens'],
+                    ['value' => 'agent_token.write', 'description' => 'Mint and revoke AI Agent Tokens'],
+                    ['value' => 'audit.read', 'description' => 'View the immutable audit log'],
+                ],
+            ],
+            [
+                'id' => 'proposals',
+                'label' => 'Proposals',
+                'description' => 'Submit, inspect, and review human-in-the-loop change proposals.',
+                'items' => [
+                    ['value' => 'proposal.read', 'description' => 'View proposals and proposed diffs'],
+                    ['value' => 'proposal.create', 'description' => 'Submit new change proposals'],
+                    ['value' => 'proposal.review', 'description' => 'Approve, force-approve, or reject proposals'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }>
+     */
+    public static function buildAgentScopeGroups(array $entityTypes): array
+    {
+        $entityItems = [];
+        $proposalItems = [
+            ['value' => 'proposal.read', 'description' => 'View proposals and proposed diffs'],
+            ['value' => 'proposal.create', 'description' => 'Submit new change proposals'],
+            ['value' => 'propose.schema.modify', 'description' => 'Propose schema changes for human review'],
+            ['value' => 'propose.config.write', 'description' => 'Propose configuration updates for human review'],
+        ];
+
+        foreach ($entityTypes as $entityType) {
+            $typeLabel = self::humanizeEntityType($entityType);
+            foreach (self::AGENT_ENTITY_ACTIONS as $action) {
+                $entityItems[] = [
+                    'value' => sprintf('entity.%s.%s', $entityType, $action),
+                    'description' => sprintf(self::ENTITY_ACTION_DESCRIPTIONS[$action], $typeLabel),
+                ];
+            }
+
+            $proposalItems[] = [
+                'value' => sprintf('propose.entity.%s.create', $entityType),
+                'description' => sprintf('Propose creating %s items', $typeLabel),
+            ];
+            $proposalItems[] = [
+                'value' => sprintf('propose.entity.%s.update', $entityType),
+                'description' => sprintf('Propose updating %s items', $typeLabel),
+            ];
+        }
+
+        return [
+            [
+                'id' => 'content_entities',
+                'label' => 'Content & Entities',
+                'description' => 'Direct read and editorial operations across defined entity types.',
+                'items' => $entityItems,
+            ],
+            [
+                'id' => 'schema_modeling',
+                'label' => 'Schema & Modeling',
+                'description' => 'Inspect compiled JSON Schemas for entity discovery.',
+                'items' => [
+                    ['value' => 'schema.read', 'description' => 'Inspect entity types, bundles, and JSON Schemas'],
+                ],
+            ],
+            [
+                'id' => 'config_sync',
+                'label' => 'Configuration Sync',
+                'description' => 'Read active configuration and inspect sync diffs.',
+                'items' => [
+                    ['value' => 'config.read', 'description' => 'Read active configuration, diffs, and snapshots'],
+                ],
+            ],
+            [
+                'id' => 'users_roles',
+                'label' => 'Users & Roles',
+                'description' => 'Read-only access to human user and role directories.',
+                'items' => [
+                    ['value' => 'user.read', 'description' => 'View user accounts'],
+                    ['value' => 'role.read', 'description' => 'View RBAC roles and permissions'],
+                ],
+            ],
+            [
+                'id' => 'ai_audit',
+                'label' => 'AI Governance & Audit',
+                'description' => 'Inspect agent tokens and the immutable audit trail.',
+                'items' => [
+                    ['value' => 'agent_token.read', 'description' => 'View issued AI Agent Tokens'],
+                    ['value' => 'audit.read', 'description' => 'View the immutable audit log'],
+                ],
+            ],
+            [
+                'id' => 'proposals',
+                'label' => 'Proposals',
+                'description' => 'Submit dry-run validated change proposals without direct write access.',
+                'items' => $proposalItems,
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $entityTypes
+     *
+     * @return list<array{id: string, label: string, description: string, scopes: list<string>}>
+     */
+    public static function buildAgentScopePresets(array $entityTypes): array
+    {
+        $editorialScopes = ['schema.read'];
+        $proposalScopes = [
+            'schema.read',
+            'proposal.read',
+            'proposal.create',
+            'propose.schema.modify',
+            'propose.config.write',
+        ];
+        $auditorScopes = [
+            'schema.read',
+            'config.read',
+            'user.read',
+            'role.read',
+            'agent_token.read',
+            'audit.read',
+            'proposal.read',
+        ];
+
+        foreach ($entityTypes as $entityType) {
+            $editorialScopes[] = sprintf('entity.%s.read', $entityType);
+            $editorialScopes[] = sprintf('entity.%s.create', $entityType);
+            $editorialScopes[] = sprintf('entity.%s.update', $entityType);
+
+            $proposalScopes[] = sprintf('entity.%s.read', $entityType);
+            $proposalScopes[] = sprintf('propose.entity.%s.create', $entityType);
+            $proposalScopes[] = sprintf('propose.entity.%s.update', $entityType);
+
+            $auditorScopes[] = sprintf('entity.%s.read', $entityType);
+        }
+
+        return [
+            [
+                'id' => 'editorial_drafter',
+                'label' => 'Editorial Drafter',
+                'description' => 'Read schemas and draft/edit content without publishing or deleting.',
+                'scopes' => array_values(array_unique($editorialScopes)),
+            ],
+            [
+                'id' => 'proposal_only',
+                'label' => 'Proposal-Only Agent',
+                'description' => 'Submit dry-run validated change proposals for human approval without direct writes.',
+                'scopes' => array_values(array_unique($proposalScopes)),
+            ],
+            [
+                'id' => 'read_only_auditor',
+                'label' => 'Read-Only Auditor',
+                'description' => 'Inspect content, schemas, config, access directory, and audit logs with zero writes.',
+                'scopes' => array_values(array_unique($auditorScopes)),
+            ],
+        ];
+    }
+
+    /**
+     * @param list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }> $groups
+     *
+     * @return list<string>
+     */
+    public static function flattenPermissionGroups(array $groups): array
+    {
+        $values = [];
+        foreach ($groups as $group) {
+            foreach ($group['items'] as $item) {
+                $values[] = $item['value'];
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function extractStringArray(mixed $value): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($value as $item) {
+            if (!is_string($item)) {
+                continue;
+            }
+            $trimmed = trim($item);
+            if ($trimmed !== '') {
+                $result[] = $trimmed;
+            }
+        }
+
+        return array_values(array_unique($result));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function extractTokenList(mixed $selected, string $delimitedText = ''): array
+    {
+        $values = self::extractStringArray($selected);
+
+        if (is_string($selected) && trim($selected) !== '') {
+            $delimitedText = $delimitedText !== '' ? $selected . "\n" . $delimitedText : $selected;
+        }
+
+        if ($delimitedText !== '') {
+            $parts = preg_split('/[\r\n,]+/', $delimitedText);
+            if (is_array($parts)) {
+                foreach ($parts as $part) {
+                    $trimmed = trim($part);
+                    if ($trimmed !== '') {
+                        $values[] = $trimmed;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($values));
+    }
+
+    /**
+     * @param array<array-key, mixed> $query
+     * @param array<string, string> $notices
+     */
+    public static function resolveStatusNotice(array $query, array $notices): ?string
+    {
+        $status = $query['status'] ?? null;
+        if (!is_string($status)) {
+            return null;
+        }
+
+        return $notices[$status] ?? null;
+    }
+
+    private static function humanizeEntityType(string $entityType): string
+    {
+        return ucwords(str_replace(['_', '-'], ' ', $entityType));
+    }
+}

@@ -10,8 +10,12 @@ use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Routing\AdminRoute;
+use PhrameCms\Admin\Routing\AdminRouteProvider;
+use PhrameCms\Routing\RouteCollection;
+use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use RuntimeException;
 
 final class AdminRouteTest extends TestCase
 {
@@ -132,5 +136,36 @@ final class AdminRouteTest extends TestCase
             self::assertSame('Session auth middleware service ID must not be empty.', $exception->getMessage());
             self::assertInstanceOf(InvalidArgumentException::class, $exception->getPrevious());
         }
+    }
+
+    public function testAdminRouteProviderDefaultsToAdminSessionAuthMiddlewareService(): void
+    {
+        $container = new class implements ContainerInterface {
+            public function get(string $id): mixed
+            {
+                throw new RuntimeException('Not expected to resolve during route registration: ' . $id);
+            }
+
+            public function has(string $id): bool
+            {
+                return false;
+            }
+        };
+
+        $provider = new AdminRouteProvider($container);
+        $routes = new RouteCollection();
+        $provider->registerRoutes($routes);
+
+        $dashboardRoute = null;
+        foreach ($routes->all() as $route) {
+            if ($route->name === 'admin.dashboard') {
+                $dashboardRoute = $route;
+                break;
+            }
+        }
+
+        self::assertNotNull($dashboardRoute);
+        self::assertSame([AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE], $dashboardRoute->middlewares);
+        self::assertSame(['auth' => 'session'], $dashboardRoute->meta);
     }
 }

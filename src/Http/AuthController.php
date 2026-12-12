@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Http;
 
 use DateTimeInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Middleware\CsrfMiddleware;
@@ -78,7 +79,7 @@ final readonly class AuthController
 
     public function loginSubmit(ServerRequestInterface $request): ResponseInterface
     {
-        $form = self::extractFormData($request);
+        $form = RequestHelper::extractFormData($request);
         $rawUsername = $form['username'] ?? null;
         $rawPassword = $form['password'] ?? null;
 
@@ -212,7 +213,7 @@ final readonly class AuthController
             );
         }
 
-        $form = self::extractFormData($request);
+        $form = RequestHelper::extractFormData($request);
         $rawToken = $form['token'] ?? null;
         $token = is_string($rawToken) ? trim($rawToken) : '';
 
@@ -347,30 +348,5 @@ final readonly class AuthController
         }
 
         return strtolower($request->getUri()->getScheme()) === 'https';
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        $parsedBody = $request->getParsedBody();
-
-        if (is_array($parsedBody) && $parsedBody !== []) {
-            return $parsedBody;
-        }
-
-        $contentType = strtolower($request->getHeaderLine('Content-Type'));
-        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            $rawBody = (string) $request->getBody();
-            if ($rawBody !== '') {
-                $decoded = [];
-                parse_str($rawBody, $decoded);
-
-                return $decoded;
-            }
-        }
-
-        return is_array($parsedBody) ? $parsedBody : [];
     }
 }

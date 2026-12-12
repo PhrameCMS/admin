@@ -14,8 +14,10 @@ use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AccessAdminController;
+use PhrameCms\Admin\Http\AccessControlCatalog;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AgentTokenAdminController;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuditAdminController;
@@ -25,7 +27,9 @@ use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Http\DiffViewBuilder;
 use PhrameCms\Admin\Http\ProposalAdminController;
+use PhrameCms\Admin\Http\RoleAccessAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
+use PhrameCms\Admin\Http\UserAccessAdminController;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
 use PhrameCms\Admin\Routing\AdminRouteProvider;
@@ -519,6 +523,49 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            AccessControlCatalog::class,
+            static fn(ContainerInterface $container): AccessControlCatalog => new AccessControlCatalog(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                operationRegistry: $container->has(OperationRegistry::class)
+                    ? self::resolveTyped($container, OperationRegistry::class)
+                    : null,
+            ),
+        );
+
+        $builder->singleton(
+            UserAccessAdminController::class,
+            static fn(ContainerInterface $container): UserAccessAdminController => new UserAccessAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
+                catalog: self::resolveTyped($container, AccessControlCatalog::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+            ),
+        );
+
+        $builder->singleton(
+            RoleAccessAdminController::class,
+            static fn(ContainerInterface $container): RoleAccessAdminController => new RoleAccessAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
+                catalog: self::resolveTyped($container, AccessControlCatalog::class),
+                diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+            ),
+        );
+
+        $builder->singleton(
+            AgentTokenAdminController::class,
+            static fn(ContainerInterface $container): AgentTokenAdminController => new AgentTokenAdminController(
+                operationBus: self::resolveTyped($container, OperationBus::class),
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
+                catalog: self::resolveTyped($container, AccessControlCatalog::class),
+                clock: $container->has(ClockInterface::class)
+                    ? self::resolveTyped($container, ClockInterface::class)
+                    : new SystemClock(),
+            ),
+        );
+
+        $builder->singleton(
             AccessAdminController::class,
             static fn(ContainerInterface $container): AccessAdminController => new AccessAdminController(
                 operationBus: self::resolveTyped($container, OperationBus::class),
@@ -531,6 +578,9 @@ final readonly class AdminModule implements ModuleInterface
                     ? self::resolveTyped($container, OperationRegistry::class)
                     : null,
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                userController: self::resolveTyped($container, UserAccessAdminController::class),
+                roleController: self::resolveTyped($container, RoleAccessAdminController::class),
+                tokenController: self::resolveTyped($container, AgentTokenAdminController::class),
             ),
         );
 

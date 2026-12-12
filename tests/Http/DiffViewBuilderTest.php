@@ -338,4 +338,23 @@ final class DiffViewBuilderTest extends TestCase
         self::assertStringContainsString('"a": 1', DiffViewBuilder::formatDisplayValue(['a' => 1]));
         self::assertSame('stdClass', DiffViewBuilder::formatDisplayValue(new \stdClass()));
     }
+
+    public function testExtractsObjectDiffArraysAndNormalizesStringKeys(): void
+    {
+        self::assertSame(
+            ['before' => null, 'after' => null],
+            DiffViewBuilder::extractObjectDiffArrays('not-an-array'),
+        );
+        self::assertSame(
+            ['before' => ['0' => 'old', 'label' => 'Before'], 'after' => ['label' => 'After']],
+            DiffViewBuilder::extractObjectDiffArrays([
+                'before' => [0 => 'old', 'label' => 'Before'],
+                'after' => ['label' => 'After'],
+            ]),
+        );
+        self::assertSame(
+            ['before' => null, 'after' => ['k' => 'v']],
+            DiffViewBuilder::extractObjectDiffArrays(['before' => 'invalid', 'after' => ['k' => 'v']]),
+        );
+    }
 }

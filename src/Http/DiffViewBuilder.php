@@ -398,6 +398,47 @@ final readonly class DiffViewBuilder
     }
 
     /**
+     * Extracts normalized `before` and `after` string-keyed arrays from a raw `{before, after}` diff payload.
+     *
+     * @return array{before: array<string, mixed>|null, after: array<string, mixed>|null}
+     */
+    public static function extractObjectDiffArrays(mixed $rawDiff): array
+    {
+        if (!is_array($rawDiff)) {
+            return ['before' => null, 'after' => null];
+        }
+
+        $before = is_array($rawDiff['before'] ?? null)
+            ? self::normalizeStringKeyedArray($rawDiff['before'])
+            : null;
+        $after = is_array($rawDiff['after'] ?? null)
+            ? self::normalizeStringKeyedArray($rawDiff['after'])
+            : null;
+
+        return [
+            'before' => $before,
+            'after' => $after,
+        ];
+    }
+
+    /**
+     * Coerces arbitrary array keys to strings for strict PHPStan/JSON object map typing.
+     *
+     * @param array<array-key, mixed> $input
+     *
+     * @return array<string, mixed>
+     */
+    public static function normalizeStringKeyedArray(array $input): array
+    {
+        $normalized = [];
+        foreach ($input as $key => $value) {
+            $normalized[(string) $key] = $value;
+        }
+
+        return $normalized;
+    }
+
+    /**
      * @return list<array{name: string, before_json: ?string, after_json: ?string}>
      */
     private function normalizeChangeList(mixed $rawList): array
