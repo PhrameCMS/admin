@@ -1684,6 +1684,249 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertFalse($unchangedCfg['apiVisible'] ?? true);
     }
 
+    public function testAttachFieldInstancePreservesExistingDefaultValueAndHandlesMissingConfigRead(): void
+    {
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        self::assertSame(302, $this->post('/admin/schema/entity-types', $cookie, [
+            '_csrf' => $csrf,
+            'id' => 'content',
+            'label' => 'Content',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/bundles', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'id' => 'memo',
+            'label' => 'Memo',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'secret_code',
+            'type' => 'string',
+            'cardinality' => '1',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'priority',
+            'type' => 'integer',
+            'cardinality' => '1',
+        ])->getStatusCode());
+        self::assertSame(302, $this->post('/admin/schema/field-storages', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'name' => 'notes',
+            'type' => 'string',
+            'cardinality' => '1',
+        ])->getStatusCode());
+
+        // Seed existing field instances with non-null default_value (including falsy integer 0) via OperationBus
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'field_instance.attach',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'memo',
+                'field_name' => 'secret_code',
+                'label' => 'Secret Code',
+                'description' => 'Original help text',
+                'weight' => 10,
+                'required' => true,
+                'default_value' => 'DEFAULT-CODE',
+                'constraints' => ['minLength' => 4, 'maxLength' => 32],
+                'api_visible' => false,
+            ],
+            context: $this->systemContext(),
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'field_instance.attach',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'memo',
+                'field_name' => 'priority',
+                'label' => 'Priority',
+                'weight' => 20,
+                'default_value' => 0,
+            ],
+            context: $this->systemContext(),
+        ));
+
+        // 1. Dry-run edit of label/weight/constraints preserves existing default_value in diff and does not mutate stored config
+        $dryRunResp = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Updated Secret Code',
+            'description' => 'Updated help text',
+            'weight' => '5',
+            'required' => '1',
+            'api_visible' => '0',
+            'constraints_json' => '{"minLength":6,"maxLength":64}',
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview', $dryRunHtml);
+        self::assertStringContainsString('Updated Secret Code', $dryRunHtml);
+        self::assertStringContainsString('DEFAULT-CODE', $dryRunHtml);
+
+        $afterDryRunCfg = $this->getConfig('field.instance.content.memo.secret_code');
+        self::assertSame('Secret Code', $afterDryRunCfg['label'] ?? null);
+        self::assertSame(10, $afterDryRunCfg['weight'] ?? null);
+        self::assertSame('DEFAULT-CODE', $afterDryRunCfg['defaultValue'] ?? null);
+
+        // 2. Live save updates label/weight/constraints while preserving default_value unchanged
+        $liveResp = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Updated Secret Code',
+            'description' => 'Updated help text',
+            'weight' => '5',
+            'required' => '1',
+            'api_visible' => '0',
+            'constraints_json' => '{"minLength":6,"maxLength":64}',
+        ]);
+        self::assertSame(302, $liveResp->getStatusCode());
+        self::assertSame('/admin/schema?status=field_instance_attached', $liveResp->getHeaderLine('Location'));
+
+        $afterLiveCfg = $this->getConfig('field.instance.content.memo.secret_code');
+        self::assertSame('Updated Secret Code', $afterLiveCfg['label'] ?? null);
+        self::assertSame('Updated help text', $afterLiveCfg['description'] ?? null);
+        self::assertSame(5, $afterLiveCfg['weight'] ?? null);
+        self::assertSame(['maxLength' => 64, 'minLength' => 6], $afterLiveCfg['constraints'] ?? null);
+        self::assertFalse($afterLiveCfg['apiVisible'] ?? true);
+        self::assertSame('DEFAULT-CODE', $afterLiveCfg['defaultValue'] ?? null);
+
+        // Falsy non-null default_value (0) is also preserved
+        $liveZeroResp = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'priority',
+            'label' => 'Sort Priority',
+            'weight' => '15',
+            'api_visible' => '1',
+        ]);
+        self::assertSame(302, $liveZeroResp->getStatusCode());
+        $afterZeroCfg = $this->getConfig('field.instance.content.memo.priority');
+        self::assertSame('Sort Priority', $afterZeroCfg['label'] ?? null);
+        self::assertSame(15, $afterZeroCfg['weight'] ?? null);
+        self::assertSame(0, $afterZeroCfg['defaultValue'] ?? null);
+
+        // 3. Actor with schema.read + schema.modify but WITHOUT config.read fails gracefully (403) on edit without crashing or wiping default_value
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+
+        $roles->save(new Role(
+            id: 'role_schema_editor_no_cfg',
+            name: 'schema_editor_no_cfg',
+            label: 'Schema Editor Without Config Read',
+            permissions: ['schema.read', 'schema.modify'],
+        ));
+        $roles->save(new Role(
+            id: 'role_schema_modify_only',
+            name: 'schema_modify_only',
+            label: 'Schema Modify Only',
+            permissions: ['schema.modify'],
+        ));
+        $now = new DateTimeImmutable('2026-12-12T07:00:00Z', new DateTimeZone('UTC'));
+        $users->save(new User(
+            id: 'user_schema_editor_no_cfg',
+            username: 'schema_editor_no_cfg',
+            email: 'schema-editor-no-cfg@example.test',
+            active: true,
+            roleIds: ['role_schema_editor_no_cfg'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('editor-password', PASSWORD_ARGON2ID),
+        ));
+        $users->save(new User(
+            id: 'user_schema_modify_only',
+            username: 'schema_modify_only',
+            email: 'schema-modify-only@example.test',
+            active: true,
+            roleIds: ['role_schema_modify_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('modify-only-password', PASSWORD_ARGON2ID),
+        ));
+
+        [$noCfgCookie, $noCfgCsrf] = $this->login('schema_editor_no_cfg', 'editor-password');
+        $blockedEdit = $this->post('/admin/schema/field-instances', $noCfgCookie, [
+            '_csrf' => $noCfgCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Attempted Wipe',
+            'weight' => '1',
+            'api_visible' => '1',
+        ]);
+        self::assertSame(403, $blockedEdit->getStatusCode());
+        self::assertStringContainsString('config.read', (string) $blockedEdit->getBody());
+
+        // Stored config and default_value remain untouched
+        $untouchedCfg = $this->getConfig('field.instance.content.memo.secret_code');
+        self::assertSame('Updated Secret Code', $untouchedCfg['label'] ?? null);
+        self::assertSame('DEFAULT-CODE', $untouchedCfg['defaultValue'] ?? null);
+
+        // Attaching a brand-new field instance without config.read still succeeds when entity.schema confirms it does not exist yet
+        $newAttachResp = $this->post('/admin/schema/field-instances', $noCfgCookie, [
+            '_csrf' => $noCfgCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'notes',
+            'label' => 'Notes',
+            'weight' => '30',
+            'api_visible' => '1',
+        ]);
+        self::assertSame(302, $newAttachResp->getStatusCode());
+        self::assertSame('/admin/schema?status=field_instance_attached', $newAttachResp->getHeaderLine('Location'));
+        $notesCfg = $this->getConfig('field.instance.content.memo.notes');
+        self::assertSame('Notes', $notesCfg['label'] ?? null);
+
+        // Actor lacking both config.read and schema.read also fails closed gracefully (403) without crashing
+        [$modifyOnlyCookie, $modifyOnlyCsrf] = $this->login('schema_modify_only', 'modify-only-password');
+        $blockedModifyOnly = $this->post('/admin/schema/field-instances', $modifyOnlyCookie, [
+            '_csrf' => $modifyOnlyCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Should Be Blocked',
+            'weight' => '2',
+            'api_visible' => '1',
+        ]);
+        self::assertSame(403, $blockedModifyOnly->getStatusCode());
+        self::assertStringContainsString('config.read', (string) $blockedModifyOnly->getBody());
+        self::assertSame('DEFAULT-CODE', $this->getConfig('field.instance.content.memo.secret_code')['defaultValue'] ?? null);
+
+        // Actor without schema.modify receives schema.modify 403 rather than config.read 403
+        [$noPermCookie, $noPermCsrf] = $this->login('noperm_user', 'noperm-password');
+        $blockedNoPerm = $this->post('/admin/schema/field-instances', $noPermCookie, [
+            '_csrf' => $noPermCsrf,
+            'entity_type' => 'content',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Unauthorized',
+        ]);
+        self::assertSame(403, $blockedNoPerm->getStatusCode());
+        self::assertStringContainsString('schema.modify', (string) $blockedNoPerm->getBody());
+
+        // Invalid machine name falls through to field_instance.attach validation (422) without crashing
+        $invalidNameResp = $this->post('/admin/schema/field-instances', $cookie, [
+            '_csrf' => $csrf,
+            'entity_type' => 'INVALID NAME!',
+            'bundle' => 'memo',
+            'field_name' => 'secret_code',
+            'label' => 'Invalid',
+        ]);
+        self::assertSame(422, $invalidNameResp->getStatusCode());
+    }
+
     public function testSchemaBuilderReorderUsesAtomicSchemaApplyWhenOperationSupportsWeight(): void
     {
         [$cookie, $csrf] = $this->login('admin', 'admin-password');

@@ -323,6 +323,18 @@ final readonly class SchemaAdminController
     public function attachFieldInstance(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-field-instance-attach');
+        if ($this->policyEnforcer !== null) {
+            try {
+                $this->policyEnforcer->assertAllowed(
+                    actor: $context->actor,
+                    operation: 'field_instance.attach',
+                    requiredPermissions: ['schema.modify'],
+                );
+            } catch (AuthorizationException $exception) {
+                return $this->renderForbidden($request, $exception->getMessage());
+            }
+        }
+
         $form = self::extractFormData($request);
         $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
 
@@ -407,6 +419,14 @@ final readonly class SchemaAdminController
             $constraints = $mergedConstraints;
         }
 
+        $existingDefault = $this->resolveExistingFieldInstanceDefaultValue($context, $entityType, $bundle, $fieldName);
+        if ($existingDefault['forbidden']) {
+            return $this->renderForbidden(
+                $request,
+                'Editing an existing field instance requires "config.read" permission so existing default values are preserved.',
+            );
+        }
+
         $input = [
             'entity_type' => $entityType,
             'bundle' => $bundle,
@@ -424,6 +444,9 @@ final readonly class SchemaAdminController
         }
         if ($hasApiVisible) {
             $input['api_visible'] = $apiVisible;
+        }
+        if ($existingDefault['default_value'] !== null) {
+            $input['default_value'] = $existingDefault['default_value'];
         }
         if ($constraints !== null) {
             $input['constraints'] = $constraints;
@@ -2061,6 +2084,88 @@ final readonly class SchemaAdminController
                 'field_instance_count' => $totalInstances,
             ],
         ];
+    }
+
+    /**
+     * Loads the existing `defaultValue` of a field instance via OperationBus (`config.get`)
+     * so editing label/weight/constraints through the Admin UI does not silently wipe it to `null`.
+     *
+     * When `config.read` is denied and the field instance already exists (or existence cannot be
+     * verified), returns `forbidden: true` so the caller fails closed with 403 rather than wiping data.
+     *
+     * @return array{forbidden: bool, default_value: mixed}
+     */
+    private function resolveExistingFieldInstanceDefaultValue(
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        string $fieldName,
+    ): array {
+        try {
+            $getResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'config.get',
+                input: [
+                    'name' => sprintf(
+                        '%s%s.%s.%s',
+                        FieldInstanceConfigSchemaProvider::PREFIX,
+                        $entityType,
+                        $bundle,
+                        $fieldName,
+                    ),
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException) {
+            return [
+                'forbidden' => $this->fieldInstanceExistsOrUnknownInSchema($context, $entityType, $bundle, $fieldName),
+                'default_value' => null,
+            ];
+        } catch (ValidationException|OperationNotFoundException|ConfigException) {
+            return ['forbidden' => false, 'default_value' => null];
+        }
+
+        $data = $getResult->data['data'] ?? null;
+        if (!is_array($data)) {
+            return ['forbidden' => false, 'default_value' => null];
+        }
+
+        return [
+            'forbidden' => false,
+            'default_value' => $data['defaultValue'] ?? null,
+        ];
+    }
+
+    /**
+     * Checks via `entity.schema` whether a field instance already exists on the bundle.
+     * Returns `true` if the field exists or if `entity.schema` authorization fails (fail closed).
+     */
+    private function fieldInstanceExistsOrUnknownInSchema(
+        ExecutionContext $context,
+        string $entityType,
+        string $bundle,
+        string $fieldName,
+    ): bool {
+        try {
+            $schemaResult = $this->operationBus->execute(new OperationRequest(
+                operation: 'entity.schema',
+                input: [
+                    'entity_type' => $entityType,
+                    'bundle' => $bundle,
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException) {
+            return true;
+        } catch (EntityException|ValidationException|OperationNotFoundException) {
+            return false;
+        }
+
+        $schema = $schemaResult->data['schema'] ?? null;
+        if (!is_array($schema) || !is_array($schema['properties'] ?? null)) {
+            return false;
+        }
+
+        return array_key_exists($fieldName, $schema['properties']);
     }
 
     /**
