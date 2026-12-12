@@ -4,20 +4,45 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Http;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Http\AuditRecordNormalizer;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\User\Model\AgentToken;
+use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\ActorLabelResolver;
 
 final class AuditRecordNormalizerTest extends TestCase
 {
     public function testNormalizesSuccessfulAgentRecordWithAndWithoutLabelResolver(): void
     {
+        $now = new DateTimeImmutable('2026-12-12T06:00:00Z', new DateTimeZone('UTC'));
         $resolver = new ActorLabelResolver();
-        $resolver->preload([
-            'tok_bot' => 'editorial-bot',
-            'usr_alice' => 'alice',
+        $resolver->preloadAgentTokens([
+            new AgentToken(
+                id: 'tok_bot',
+                name: 'editorial-bot',
+                tokenPrefix: 'phm_agent_1234',
+                scopes: ['entity.create'],
+                onBehalfOf: 'usr_alice',
+                expiresAt: null,
+                revokedAt: null,
+                lastUsedAt: null,
+                createdAt: $now,
+            ),
+        ]);
+        $resolver->preloadUsers([
+            new User(
+                id: 'usr_alice',
+                username: 'alice',
+                email: 'alice@example.test',
+                active: true,
+                roleIds: [],
+                createdAt: $now,
+                updatedAt: $now,
+            ),
         ]);
 
         $raw = [
