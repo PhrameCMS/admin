@@ -1917,15 +1917,48 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSame(403, $blockedNoPerm->getStatusCode());
         self::assertStringContainsString('schema.modify', (string) $blockedNoPerm->getBody());
 
-        // Invalid machine name falls through to field_instance.attach validation (422) without crashing
-        $invalidNameResp = $this->post('/admin/schema/field-instances', $cookie, [
-            '_csrf' => $csrf,
-            'entity_type' => 'INVALID NAME!',
-            'bundle' => 'memo',
-            'field_name' => 'secret_code',
-            'label' => 'Invalid',
-        ]);
-        self::assertSame(422, $invalidNameResp->getStatusCode());
+        // Invalid machine names fall through both resolveStorageFieldType() and
+        // resolveExistingFieldInstanceDefaultValue() to field_instance.attach HTML form validation (422 text/html)
+        $invalidFieldInstancePayloads = [
+            'invalid entity_type' => [
+                'entity_type' => 'INVALID NAME!',
+                'bundle' => 'memo',
+                'field_name' => 'secret_code',
+                'label' => 'Invalid Entity Type',
+            ],
+            'invalid field_name' => [
+                'entity_type' => 'content',
+                'bundle' => 'memo',
+                'field_name' => 'INVALID FIELD!',
+                'label' => 'Invalid Field Name',
+            ],
+            'invalid bundle' => [
+                'entity_type' => 'content',
+                'bundle' => 'INVALID BUNDLE!',
+                'field_name' => 'secret_code',
+                'label' => 'Invalid Bundle',
+            ],
+        ];
+
+        foreach ($invalidFieldInstancePayloads as $case => $payload) {
+            $invalidResp = $this->post('/admin/schema/field-instances', $cookie, [
+                '_csrf' => $csrf,
+                ...$payload,
+            ]);
+            self::assertSame(422, $invalidResp->getStatusCode(), sprintf('Expected 422 for %s.', $case));
+            self::assertStringContainsString(
+                'text/html',
+                $invalidResp->getHeaderLine('Content-Type'),
+                sprintf('Expected HTML response (not problem+json) for %s.', $case),
+            );
+            self::assertSecurityHeadersPresent($invalidResp);
+            $invalidHtml = (string) $invalidResp->getBody();
+            self::assertStringContainsString(
+                'Schema update failed',
+                $invalidHtml,
+                sprintf('Expected Schema Builder form error banner for %s.', $case),
+            );
+        }
     }
 
     public function testSchemaBuilderReorderUsesAtomicSchemaApplyWhenOperationSupportsWeight(): void
