@@ -12,6 +12,7 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminAssetProviderInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
@@ -358,7 +359,7 @@ final class AdminAssetProviderIntegrationTest extends TestCase
             id: 'usr_admin',
             username: 'admin',
             email: 'admin@example.test',
-            passwordHash: password_hash('test-password-123', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('test-password-123'),
             roleIds: ['role_admin'],
             active: true,
             createdAt: $now,

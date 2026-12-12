@@ -12,6 +12,7 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\ContentAdminController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -20,11 +21,11 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
-use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -1083,7 +1084,7 @@ final class ContentAdminIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $users->save(new User(
             id: 'user_schema_viewer',
@@ -1093,7 +1094,7 @@ final class ContentAdminIntegrationTest extends TestCase
             roleIds: ['role_schema_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('viewer-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('viewer-password'),
         ));
         $users->save(new User(
             id: 'user_draft_author',
@@ -1103,7 +1104,7 @@ final class ContentAdminIntegrationTest extends TestCase
             roleIds: ['role_draft_author'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('author-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('author-password'),
         ));
         $users->save(new User(
             id: 'user_basic',
@@ -1113,7 +1114,7 @@ final class ContentAdminIntegrationTest extends TestCase
             roleIds: ['role_basic'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('basic-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('basic-password'),
         ));
     }
 

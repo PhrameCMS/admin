@@ -9,12 +9,10 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
-use PhrameCms\Form\FormModule;
-use PhrameCms\Form\SchemaFormMapper;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\ContentAdminController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Audit\NullAuditLogger;
 use PhrameCms\Core\Contract\ActorInterface;
@@ -34,8 +32,11 @@ use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Entity\Schema\FieldStorageDefinition;
+use PhrameCms\Form\FormModule;
+use PhrameCms\Form\SchemaFormMapper;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -1174,7 +1175,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $users->save(new User(
             id: 'user_schema_viewer',
@@ -1184,7 +1185,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             roleIds: ['role_schema_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('viewer-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('viewer-password'),
         ));
         $users->save(new User(
             id: 'user_draft_author',
@@ -1194,7 +1195,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             roleIds: ['role_draft_author'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('author-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('author-password'),
         ));
         $users->save(new User(
             id: 'user_article_editor',
@@ -1204,7 +1205,7 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
             roleIds: ['role_article_editor'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('editor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('editor-password'),
         ));
     }
 

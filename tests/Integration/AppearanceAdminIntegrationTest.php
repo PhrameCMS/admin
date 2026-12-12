@@ -13,17 +13,30 @@ use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
+use PhrameCms\Config\Exception\ConfigException;
 use PhrameCms\Config\Storage\InMemoryConfigStorage;
+use PhrameCms\Core\Audit\NullAuditLogger;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Contract\OperationInterface;
+use PhrameCms\Core\Exception\AuthorizationException;
+use PhrameCms\Core\Exception\ValidationException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Operation\OperationResult;
+use PhrameCms\Core\Schema\JsonSchemaValidator;
+use PhrameCms\Core\Schema\ValidationError;
+use PhrameCms\Core\Schema\ValidationResult;
 use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
@@ -890,7 +903,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             id: 'usr_admin',
             username: 'admin',
             email: 'admin@example.test',
-            passwordHash: password_hash('admin-password', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
             roleIds: ['role_admin'],
             active: true,
             createdAt: $now,
@@ -900,7 +913,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             id: 'usr_reader',
             username: 'reader',
             email: 'reader@example.test',
-            passwordHash: password_hash('reader-password', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('reader-password'),
             roleIds: ['role_reader'],
             active: true,
             createdAt: $now,
@@ -1030,6 +1043,356 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Active site theme: <strong>Editorial Public Theme</strong> (<code>editorial</code>).', $afterResetHtml);
     }
 
+    public function testPublicSiteAppearanceRbacBeforeValidationWriteOnlyFlowsErrorHandlingAndActiveBadge(): void
+    {
+        // 1. Headless mode (zero site themes installed): unauthorized reader gets 403 (RBAC before 422),
+        //    while write-only actor (config.write without config.read) gets 422 "No public site themes are installed."
+        [$readerCookie, $readerCsrf] = $this->login('config_reader', 'reader-password');
+        $headlessUnauthorized = $this->post('/admin/appearance/site', $readerCookie, [
+            '_csrf' => $readerCsrf,
+            'theme' => 'nonexistent_theme',
+            'site_name' => 'Headless Unauthorized',
+        ]);
+        self::assertSame(403, $headlessUnauthorized->getStatusCode());
+        self::assertStringNotContainsString('No public site themes are installed.', (string) $headlessUnauthorized->getBody());
+
+        [$writerCookie, $writerCsrf] = $this->login('config_writer', 'writer-password');
+        $headlessWriteOnly = $this->post('/admin/appearance/site', $writerCookie, [
+            '_csrf' => $writerCsrf,
+            'theme' => 'starter',
+            'site_name' => 'Headless Write Only',
+        ]);
+        self::assertSame(422, $headlessWriteOnly->getStatusCode());
+        self::assertStringContainsString('No public site themes are installed.', (string) $headlessWriteOnly->getBody());
+
+        // 2. Site-theme-enabled kernel with two installed themes
+        $starterTheme = self::createSiteTheme('starter', 'Starter Public Theme', ['/themes/starter/site.css']);
+        $editorialTheme = self::createSiteTheme('editorial', 'Editorial Public Theme', ['/themes/editorial/site.css']);
+
+        $siteThemesModule = new class ($starterTheme, $editorialTheme) implements ModuleInterface {
+            public function __construct(
+                private readonly SiteThemeInterface $starter,
+                private readonly SiteThemeInterface $editorial,
+            ) {}
+
+            public function name(): string
+            {
+                return 'test.site_themes_coverage';
+            }
+
+            public function dependencies(): array
+            {
+                return [ThemeModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $starter = $this->starter;
+                $editorial = $this->editorial;
+                $builder->singleton('test.site_theme.starter', static fn(): SiteThemeInterface => $starter, [SiteThemeInterface::SERVICE_TAG]);
+                $builder->singleton('test.site_theme.editorial', static fn(): SiteThemeInterface => $editorial, [SiteThemeInterface::SERVICE_TAG]);
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $siteKernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(defaultSiteTheme: 'editorial'),
+            new FormModule(),
+            new AdminModule(secureCookie: false),
+            $siteThemesModule,
+        ]);
+        $siteKernel->boot();
+
+        $siteContainer = $siteKernel->container();
+        $siteHttp = $siteContainer->get(HttpKernel::class);
+        $roles = $siteContainer->get(RoleRepositoryInterface::class);
+        $users = $siteContainer->get(UserRepositoryInterface::class);
+        $sessions = $siteContainer->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(HttpKernel::class, $siteHttp);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $sessions);
+
+        $now = new DateTimeImmutable('2026-12-12T08:00:00Z', new DateTimeZone('UTC'));
+        $roles->save(new Role(id: 'role_admin', name: 'admin', label: 'Administrator', permissions: ['*']));
+        $roles->save(new Role(id: 'role_reader', name: 'reader', label: 'Reader', permissions: ['config.read']));
+        $roles->save(new Role(id: 'role_writer', name: 'writer', label: 'Writer Only', permissions: ['config.write']));
+
+        $users->save(new User(
+            id: 'usr_admin',
+            username: 'admin',
+            email: 'admin@example.test',
+            passwordHash: TestPasswordHasher::hash('admin-password'),
+            roleIds: ['role_admin'],
+            active: true,
+            createdAt: $now,
+            updatedAt: $now,
+        ));
+        $users->save(new User(
+            id: 'usr_reader',
+            username: 'reader',
+            email: 'reader@example.test',
+            passwordHash: TestPasswordHasher::hash('reader-password'),
+            roleIds: ['role_reader'],
+            active: true,
+            createdAt: $now,
+            updatedAt: $now,
+        ));
+        $users->save(new User(
+            id: 'usr_writer',
+            username: 'writer',
+            email: 'writer@example.test',
+            passwordHash: TestPasswordHasher::hash('writer-password'),
+            roleIds: ['role_writer'],
+            active: true,
+            createdAt: $now,
+            updatedAt: $now,
+        ));
+
+        $adminSession = $sessions->loginWithPassword('admin', 'admin-password');
+        $readerSession = $sessions->loginWithPassword('reader', 'reader-password');
+        $writerSession = $sessions->loginWithPassword('writer', 'writer-password');
+
+        // Unauthorized reader submitting an unknown theme receives 403 (RBAC checked before theme validation)
+        $unauthorizedUnknownTheme = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $readerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $readerSession->session->csrfToken,
+                    'theme' => 'nonexistent_site_theme',
+                    'site_name' => 'Unauthorized',
+                ]),
+        );
+        self::assertSame(403, $unauthorizedUnknownTheme->getStatusCode());
+        self::assertStringNotContainsString('Unknown site theme', (string) $unauthorizedUnknownTheme->getBody());
+
+        // Write-only actor (without config.read) submitting unknown theme gets 422 with preserved form inputs
+        $writeOnlyUnknown = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $writerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $writerSession->session->csrfToken,
+                    'theme' => 'nonexistent_site_theme',
+                    'site_name' => 'Preserved Unknown Site Name',
+                    'reason' => 'Preserved Unknown Reason',
+                ]),
+        );
+        self::assertSame(422, $writeOnlyUnknown->getStatusCode());
+        $writeOnlyUnknownHtml = (string) $writeOnlyUnknown->getBody();
+        self::assertStringContainsString('Unknown site theme', $writeOnlyUnknownHtml);
+        self::assertStringContainsString('value="Preserved Unknown Site Name"', $writeOnlyUnknownHtml);
+        self::assertStringContainsString('value="Preserved Unknown Reason"', $writeOnlyUnknownHtml);
+
+        // Write-only actor triggering ConfigValidationException (empty site_name) gets 422 with preserved inputs
+        $configValidationResp = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $writerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $writerSession->session->csrfToken,
+                    'theme' => 'starter',
+                    'site_name' => '',
+                    'reason' => 'Preserved Validation Reason',
+                ]),
+        );
+        self::assertSame(422, $configValidationResp->getStatusCode());
+        $configValidationHtml = (string) $configValidationResp->getBody();
+        self::assertStringContainsString('Public site appearance update failed:', $configValidationHtml);
+        self::assertStringContainsString('value="Preserved Validation Reason"', $configValidationHtml);
+
+        // Write-only actor dry-run preview succeeds (200) without config.read
+        $writeOnlyDryRun = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $writerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $writerSession->session->csrfToken,
+                    'theme' => 'starter',
+                    'site_name' => 'Writer Preview Site',
+                    'reason' => 'Preview without config.read',
+                    'dry_run' => '1',
+                ]),
+        );
+        self::assertSame(200, $writeOnlyDryRun->getStatusCode());
+        $writeOnlyDryRunHtml = (string) $writeOnlyDryRun->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Update Public Site Appearance Settings', $writeOnlyDryRunHtml);
+        self::assertStringContainsString('name="reason" value="Preview without config.read"', $writeOnlyDryRunHtml);
+
+        // Write-only actor live save persists starter theme and redirects to ?status=site_saved
+        $writeOnlySave = $siteHttp->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $writerSession->plaintextToken])
+                ->withParsedBody([
+                    '_csrf' => $writerSession->session->csrfToken,
+                    'theme' => 'starter',
+                    'site_name' => 'Starter Live Site',
+                    'reason' => 'Activate starter theme',
+                ]),
+        );
+        self::assertSame(302, $writeOnlySave->getStatusCode());
+        self::assertSame('/admin/appearance?status=site_saved', $writeOnlySave->getHeaderLine('Location'));
+
+        // Verify snapshot reason was forwarded into config.set
+        $siteBus = $siteContainer->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $siteBus);
+        $snapshotsResult = $siteBus->execute(new OperationRequest(
+            operation: 'config.snapshots',
+            input: [],
+            context: new ExecutionContext(
+                actor: new AuthenticatedActor(id: 'usr_admin', type: ActorType::Human, roleIds: ['role_admin']),
+                correlationId: 'verify-site-snapshot-reason',
+            ),
+        ));
+        $snapshots = is_array($snapshotsResult->data['snapshots'] ?? null) ? $snapshotsResult->data['snapshots'] : [];
+        self::assertNotEmpty($snapshots);
+        $latestSnapshot = $snapshots[0] ?? null;
+        self::assertIsArray($latestSnapshot);
+        self::assertSame('Activate starter theme', $latestSnapshot['reason'] ?? null);
+
+        // Active site theme indicator marks ONLY starter as Active and editorial as Available,
+        // and the select control pre-selects the active site theme ("starter")
+        $afterStarterPage = $siteHttp->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken]),
+        );
+        self::assertSame(200, $afterStarterPage->getStatusCode());
+        $afterStarterHtml = (string) $afterStarterPage->getBody();
+        self::assertMatchesRegularExpression(
+            '#<td><strong>Starter Public Theme</strong></td>\s*<td><code>starter</code></td>\s*<td>\s*<span class="badge badge-success">Active</span>#',
+            $afterStarterHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '#<td><strong>Editorial Public Theme</strong></td>\s*<td><code>editorial</code></td>\s*<td>\s*<span class="badge badge-draft">Available</span>#',
+            $afterStarterHtml,
+        );
+        self::assertMatchesRegularExpression(
+            '#<option\s+value="starter"\s+selected\s*>Starter Public Theme \(starter\)</option>#',
+            $afterStarterHtml,
+        );
+        self::assertStringNotContainsString('<option value="" selected>', $afterStarterHtml);
+
+        // 3. Verify all remaining OperationBus catch blocks in AppearanceAdminController::updateSite()
+        //    (AuthorizationException -> 403, ValidationException -> 422, ConfigException -> 422)
+        $responder = $siteContainer->get(AdminResponder::class);
+        $existingRegistry = $siteContainer->get(OperationRegistry::class);
+        $adminThemeRegistry = $siteContainer->get(AdminModule::THEME_REGISTRY_SERVICE);
+        $siteThemeRegistry = $siteContainer->get(ThemeModule::SITE_THEME_REGISTRY_SERVICE);
+        self::assertInstanceOf(AdminResponder::class, $responder);
+        self::assertInstanceOf(OperationRegistry::class, $existingRegistry);
+        self::assertInstanceOf(ThemeRegistry::class, $adminThemeRegistry);
+        self::assertInstanceOf(ThemeRegistry::class, $siteThemeRegistry);
+        /** @var ThemeRegistry<AdminThemeInterface> $adminThemeRegistry */
+        /** @var ThemeRegistry<SiteThemeInterface> $siteThemeRegistry */
+
+        $actor = new AuthenticatedActor(id: 'usr_writer', type: ActorType::Human, roleIds: ['role_writer']);
+
+        $makeThrowingController = static function (AuthorizationException|ValidationException|ConfigException $toThrow) use (
+            $responder,
+            $existingRegistry,
+            $adminThemeRegistry,
+            $siteThemeRegistry,
+        ): AppearanceAdminController {
+            $registry = new OperationRegistry();
+            foreach ($existingRegistry->all() as $op) {
+                if ($op->metadata()->name !== 'config.set') {
+                    $registry->register($op);
+                }
+            }
+            $registry->register(new class ($toThrow) implements OperationInterface {
+                public function __construct(
+                    private readonly AuthorizationException|ValidationException|ConfigException $toThrow,
+                ) {}
+
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'config.set',
+                        description: 'Stub throwing config.set',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        requiredPermissions: [],
+                        mutatesState: true,
+                        supportsDryRun: true,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    throw $this->toThrow;
+                }
+            });
+
+            $bus = new OperationBus(
+                registry: $registry,
+                policyEnforcer: new AllowAllPolicyEnforcer(),
+                schemaValidator: new JsonSchemaValidator(),
+                auditLogger: new NullAuditLogger(),
+            );
+
+            return new AppearanceAdminController(
+                operationBus: $bus,
+                themeRegistry: $adminThemeRegistry,
+                responder: $responder,
+                policyEnforcer: null,
+                siteThemeRegistry: $siteThemeRegistry,
+            );
+        };
+
+        $authController = $makeThrowingController(AuthorizationException::denied(
+            actorId: 'usr_writer',
+            operation: 'config.set',
+            requiredPermissions: ['config.site.settings.write'],
+            reason: 'Scoped site config write denied.',
+        ));
+        $authResp = $authController->updateSite(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $actor)
+                ->withParsedBody(['theme' => 'starter', 'site_name' => 'Blocked Site']),
+        );
+        self::assertSame(403, $authResp->getStatusCode());
+        self::assertStringContainsString('Scoped site config write denied.', (string) $authResp->getBody());
+
+        $validationController = $makeThrowingController(ValidationException::fromResult(
+            new ValidationResult([
+                new ValidationError('/reason', 'Reason failed input schema validation.'),
+            ]),
+        ));
+        $validationResp = $validationController->updateSite(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $actor)
+                ->withParsedBody([
+                    'theme' => 'starter',
+                    'site_name' => 'Preserved After ValidationException',
+                    'reason' => 'Preserved Reason After ValidationException',
+                ]),
+        );
+        self::assertSame(422, $validationResp->getStatusCode());
+        $validationHtml = (string) $validationResp->getBody();
+        self::assertStringContainsString('Reason failed input schema validation.', $validationHtml);
+        self::assertStringContainsString('value="Preserved After ValidationException"', $validationHtml);
+        self::assertStringContainsString('value="Preserved Reason After ValidationException"', $validationHtml);
+
+        $configErrorController = $makeThrowingController(new ConfigException('Config storage backend unavailable.'));
+        $configErrorResp = $configErrorController->updateSite(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/appearance/site')
+                ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $actor)
+                ->withParsedBody([
+                    'theme' => 'starter',
+                    'site_name' => 'Preserved After ConfigException',
+                    'reason' => 'Preserved Reason After ConfigException',
+                ]),
+        );
+        self::assertSame(422, $configErrorResp->getStatusCode());
+        $configErrorHtml = (string) $configErrorResp->getBody();
+        self::assertStringContainsString('Config storage backend unavailable.', $configErrorHtml);
+        self::assertStringContainsString('value="Preserved After ConfigException"', $configErrorHtml);
+        self::assertStringContainsString('value="Preserved Reason After ConfigException"', $configErrorHtml);
+    }
+
     /**
      * @param list<string> $stylesheets
      */
@@ -1105,7 +1468,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $users->save(new User(
             id: 'user_config_reader',
@@ -1115,7 +1478,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             roleIds: ['role_config_reader'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('reader-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('reader-password'),
         ));
         $users->save(new User(
             id: 'user_config_writer',
@@ -1125,7 +1488,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             roleIds: ['role_config_writer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('writer-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('writer-password'),
         ));
         $users->save(new User(
             id: 'user_scoped_config_writer',
@@ -1135,7 +1498,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             roleIds: ['role_scoped_config_writer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('scoped-writer-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('scoped-writer-password'),
         ));
         $users->save(new User(
             id: 'user_no_config',
@@ -1145,7 +1508,7 @@ final class AppearanceAdminIntegrationTest extends TestCase
             roleIds: ['role_no_config'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('noconfig-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('noconfig-password'),
         ));
     }
 

@@ -13,6 +13,7 @@ use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Routing\AdminRoute;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
@@ -22,11 +23,11 @@ use PhrameCms\Core\Kernel;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -518,7 +519,7 @@ final class CustomAdminDxIntegrationTest extends TestCase
             id: 'usr_' . $username,
             username: $username,
             email: $username . '@example.test',
-            passwordHash: password_hash('test-password-123', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('test-password-123'),
             roleIds: [$roleId],
             active: true,
             createdAt: $now,

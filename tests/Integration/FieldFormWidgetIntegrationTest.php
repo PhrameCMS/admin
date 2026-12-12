@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
@@ -461,7 +462,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('secret'),
         ));
 
         $issued = $authenticator->loginWithPassword('admin', 'secret');

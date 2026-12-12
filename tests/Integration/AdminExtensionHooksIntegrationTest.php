@@ -17,6 +17,7 @@ use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Navigation\AdminMenuItem;
 use PhrameCms\Admin\Navigation\CoreAdminMenuProvider;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
@@ -34,11 +35,11 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\Contract\EntityUrlProviderInterface;
 use PhrameCms\Entity\EntityModule;
-use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Entity\Exception\EntityException;
+use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
@@ -862,7 +863,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
             id: 'usr_' . $username,
             username: $username,
             email: $username . '@example.test',
-            passwordHash: password_hash('test-password-123', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('test-password-123'),
             roleIds: [$roleId],
             active: true,
             createdAt: $now,

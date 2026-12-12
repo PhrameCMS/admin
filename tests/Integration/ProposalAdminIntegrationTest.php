@@ -15,6 +15,7 @@ use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Tests\Integration\Support\InMemoryProposalStore;
 use PhrameCms\Admin\Tests\Integration\Support\TestProposalConflictException;
 use PhrameCms\Admin\Tests\Integration\Support\TestProposalNotFoundException;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
@@ -32,9 +33,9 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -1277,7 +1278,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-secret'),
         ));
 
         $users->save(new User(
@@ -1288,7 +1289,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('alice-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('alice-secret'),
         ));
 
         $users->save(new User(
@@ -1299,7 +1300,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('viewer-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('viewer-secret'),
         ));
 
         $users->save(new User(
@@ -1310,7 +1311,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_none'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('noperms-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('noperms-secret'),
         ));
 
         $tokens->save(new AgentToken(

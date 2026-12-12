@@ -10,6 +10,7 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
@@ -684,7 +685,7 @@ final class EntityReferenceFormIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $users->save(new User(
             id: 'user_article_editor',
@@ -694,7 +695,7 @@ final class EntityReferenceFormIntegrationTest extends TestCase
             roleIds: ['role_article_editor'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('editor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('editor-password'),
         ));
     }
 

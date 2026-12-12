@@ -11,6 +11,7 @@ use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Audit\AuditRecord;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
@@ -29,9 +30,9 @@ use PhrameCms\Database\Contract\QueryBuilderInterface;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -852,7 +853,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $userRepo->save(new User(
             id: 'usr_auditor',
@@ -862,7 +863,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_auditor'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('auditor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('auditor-password'),
         ));
         $userRepo->save(new User(
             id: 'usr_limited',
@@ -872,7 +873,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_limited'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('limited-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('limited-password'),
         ));
 
         $tokenRepo->save(new AgentToken(
