@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
-use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -17,6 +16,7 @@ use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Admin\View\AdminPresenterFilterProvider;
 use PhrameCms\Config\ConfigModule;

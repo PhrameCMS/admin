@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
-use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -13,6 +12,7 @@ use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AuditAdminController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Audit\AuditRecord;
 use PhrameCms\Core\Contract\AuditLoggerInterface;
@@ -26,9 +26,9 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;

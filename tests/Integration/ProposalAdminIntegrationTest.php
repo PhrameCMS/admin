@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
-use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -16,6 +15,7 @@ use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Tests\Integration\Support\InMemoryProposalStore;
 use PhrameCms\Admin\Tests\Integration\Support\TestProposalConflictException;
 use PhrameCms\Admin\Tests\Integration\Support\TestProposalNotFoundException;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
@@ -33,9 +33,9 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Database\DatabaseModule;
 use PhrameCms\Entity\EntityModule;
 use PhrameCms\Form\FormModule;
-use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\RoutingModule;
+use PhrameCms\Theme\ThemeModule;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;

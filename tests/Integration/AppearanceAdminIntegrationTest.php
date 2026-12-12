@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
-use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -14,6 +13,7 @@ use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
@@ -1218,7 +1218,9 @@ final class AppearanceAdminIntegrationTest extends TestCase
                 ]),
         );
         self::assertSame(200, $writeOnlyDryRun->getStatusCode());
-        self::assertStringContainsString('Dry-Run Preview — Update Public Site Appearance Settings', (string) $writeOnlyDryRun->getBody());
+        $writeOnlyDryRunHtml = (string) $writeOnlyDryRun->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Update Public Site Appearance Settings', $writeOnlyDryRunHtml);
+        self::assertStringContainsString('name="reason" value="Preview without config.read"', $writeOnlyDryRunHtml);
 
         // Write-only actor live save persists starter theme and redirects to ?status=site_saved
         $writeOnlySave = $siteHttp->handle(
@@ -1234,7 +1236,25 @@ final class AppearanceAdminIntegrationTest extends TestCase
         self::assertSame(302, $writeOnlySave->getStatusCode());
         self::assertSame('/admin/appearance?status=site_saved', $writeOnlySave->getHeaderLine('Location'));
 
-        // Active site theme indicator marks ONLY starter as Active and editorial as Available
+        // Verify snapshot reason was forwarded into config.set
+        $siteBus = $siteContainer->get(OperationBus::class);
+        self::assertInstanceOf(OperationBus::class, $siteBus);
+        $snapshotsResult = $siteBus->execute(new OperationRequest(
+            operation: 'config.snapshots',
+            input: [],
+            context: new ExecutionContext(
+                actor: new AuthenticatedActor(id: 'usr_admin', type: ActorType::Human, roleIds: ['role_admin']),
+                correlationId: 'verify-site-snapshot-reason',
+            ),
+        ));
+        $snapshots = is_array($snapshotsResult->data['snapshots'] ?? null) ? $snapshotsResult->data['snapshots'] : [];
+        self::assertNotEmpty($snapshots);
+        $latestSnapshot = $snapshots[0] ?? null;
+        self::assertIsArray($latestSnapshot);
+        self::assertSame('Activate starter theme', $latestSnapshot['reason'] ?? null);
+
+        // Active site theme indicator marks ONLY starter as Active and editorial as Available,
+        // and the select control pre-selects the active site theme ("starter")
         $afterStarterPage = $siteHttp->handle(
             $this->psr17->createServerRequest('GET', 'http://localhost/admin/appearance')
                 ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken]),
@@ -1249,6 +1269,11 @@ final class AppearanceAdminIntegrationTest extends TestCase
             '#<td><strong>Editorial Public Theme</strong></td>\s*<td><code>editorial</code></td>\s*<td>\s*<span class="badge badge-draft">Available</span>#',
             $afterStarterHtml,
         );
+        self::assertMatchesRegularExpression(
+            '#<option\s+value="starter"\s+selected\s*>Starter Public Theme \(starter\)</option>#',
+            $afterStarterHtml,
+        );
+        self::assertStringNotContainsString('<option value="" selected>', $afterStarterHtml);
 
         // 3. Verify all remaining OperationBus catch blocks in AppearanceAdminController::updateSite()
         //    (AuthorizationException -> 403, ValidationException -> 422, ConfigException -> 422)
