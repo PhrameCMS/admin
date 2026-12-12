@@ -691,6 +691,9 @@ final readonly class ProposalAdminController
             array_key_exists('created', $rawDiff)
             || array_key_exists('updated', $rawDiff)
             || array_key_exists('deleted', $rawDiff)
+            || array_key_exists('added', $rawDiff)
+            || array_key_exists('modified', $rawDiff)
+            || array_key_exists('removed', $rawDiff)
         ) {
             return $this->diffViewBuilder->buildConfigDiff(
                 rawDiff: $rawDiff,

@@ -1974,7 +1974,7 @@ final readonly class ContentAdminController
                     'next_offset' => $nextOffset,
                     'next_url' => $filterState->buildListUrl($basePath, $stateFilter?->value, $limit, $nextOffset, [], $sortKey, $sortDir),
                     'showing_from' => $items === [] ? 0 : $offset + 1,
-                    'showing_to' => $offset + count($items),
+                    'showing_to' => $items === [] ? 0 : min($total, $offset + count($items)),
                     'current_page' => $currentPage,
                     'total_pages' => $totalPages,
                 ],
@@ -2378,9 +2378,12 @@ final readonly class ContentAdminController
         array $currentFields,
         array $descriptors,
     ): array {
+        /** @var array<string, bool> $attachedFields */
+        $attachedFields = [];
         /** @var array<string, bool> $optionalFields */
         $optionalFields = [];
         foreach ($descriptors as $descriptor) {
+            $attachedFields[$descriptor->name] = true;
             if (!$descriptor->required) {
                 $optionalFields[$descriptor->name] = true;
             }
@@ -2388,7 +2391,11 @@ final readonly class ContentAdminController
 
         $payload = [];
         foreach ($targetFields as $fieldName => $value) {
-            $payload[(string) $fieldName] = $value;
+            $name = (string) $fieldName;
+            if (!isset($attachedFields[$name])) {
+                continue;
+            }
+            $payload[$name] = $value;
         }
 
         foreach (array_keys($currentFields) as $existingField) {

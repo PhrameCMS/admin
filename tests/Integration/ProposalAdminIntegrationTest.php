@@ -270,6 +270,191 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertStringContainsString('already decided', (string) $repeatResp->getBody());
     }
 
+    public function testSchemaApplyProposalRendersStructuredConfigDiffRowsAndEmptyDiff(): void
+    {
+        $store = new InMemoryProposalStore([
+            'prop_schema_full' => [
+                'id' => 'prop_schema_full',
+                'operation' => 'schema.apply',
+                'input' => ['fields' => []],
+                'target' => 'schema',
+                'status' => 'pending',
+                'displayLabel' => 'schema.apply (content.article)',
+                'diff' => [
+                    'added' => [
+                        [
+                            'name' => 'field.storage.content.subtitle',
+                            'before' => null,
+                            'after' => ['entityType' => 'content', 'name' => 'subtitle', 'type' => 'string'],
+                        ],
+                    ],
+                    'modified' => [
+                        [
+                            'name' => 'field.instance.content.article.title',
+                            'before' => ['label' => 'Title'],
+                            'after' => ['label' => 'Headline'],
+                        ],
+                    ],
+                    'removed' => [
+                        [
+                            'name' => 'field.instance.content.article.legacy',
+                            'before' => ['label' => 'Legacy'],
+                            'after' => null,
+                        ],
+                    ],
+                ],
+                'beforeHash' => 'sha256_before_schema_full',
+                'afterHash' => 'sha256_after_schema_full',
+                'reason' => 'Apply schema changes',
+                'proposedBy' => 'tok_proposer_bot',
+                'proposedByType' => ActorType::Agent->value,
+                'onBehalfOf' => 'usr_alice',
+                'reviewedBy' => null,
+                'reviewNote' => null,
+                'appliedCorrelationId' => null,
+                'createdAt' => '2026-12-12T08:00:00+00:00',
+                'updatedAt' => '2026-12-12T08:00:00+00:00',
+                'reviewedAt' => null,
+            ],
+            'prop_schema_empty' => [
+                'id' => 'prop_schema_empty',
+                'operation' => 'schema.apply',
+                'input' => ['fields' => []],
+                'target' => 'schema',
+                'status' => 'pending',
+                'displayLabel' => 'schema.apply (no-op)',
+                'diff' => [
+                    'added' => [],
+                    'modified' => [],
+                    'removed' => [],
+                ],
+                'beforeHash' => null,
+                'afterHash' => null,
+                'reason' => 'No-op schema sync',
+                'proposedBy' => 'tok_proposer_bot',
+                'proposedByType' => ActorType::Agent->value,
+                'onBehalfOf' => 'usr_alice',
+                'reviewedBy' => null,
+                'reviewNote' => null,
+                'appliedCorrelationId' => null,
+                'createdAt' => '2026-12-12T08:01:00+00:00',
+                'updatedAt' => '2026-12-12T08:01:00+00:00',
+                'reviewedAt' => null,
+            ],
+            'prop_schema_added_only' => [
+                'id' => 'prop_schema_added_only',
+                'operation' => 'schema.apply',
+                'input' => ['fields' => []],
+                'target' => 'schema',
+                'status' => 'pending',
+                'displayLabel' => 'schema.apply (added only)',
+                'diff' => [
+                    'added' => [
+                        ['name' => 'field.storage.content.kicker', 'before' => null, 'after' => ['type' => 'string']],
+                    ],
+                ],
+                'beforeHash' => null,
+                'afterHash' => null,
+                'reason' => 'Add kicker storage',
+                'proposedBy' => 'tok_proposer_bot',
+                'proposedByType' => ActorType::Agent->value,
+                'onBehalfOf' => 'usr_alice',
+                'reviewedBy' => null,
+                'reviewNote' => null,
+                'appliedCorrelationId' => null,
+                'createdAt' => '2026-12-12T08:02:00+00:00',
+                'updatedAt' => '2026-12-12T08:02:00+00:00',
+                'reviewedAt' => null,
+            ],
+            'prop_schema_modified_only' => [
+                'id' => 'prop_schema_modified_only',
+                'operation' => 'schema.apply',
+                'input' => ['fields' => []],
+                'target' => 'schema',
+                'status' => 'pending',
+                'displayLabel' => 'schema.apply (modified only)',
+                'diff' => [
+                    'modified' => [
+                        ['name' => 'field.instance.content.article.title', 'before' => ['label' => 'Old'], 'after' => ['label' => 'New']],
+                    ],
+                ],
+                'beforeHash' => null,
+                'afterHash' => null,
+                'reason' => 'Modify title label',
+                'proposedBy' => 'tok_proposer_bot',
+                'proposedByType' => ActorType::Agent->value,
+                'onBehalfOf' => 'usr_alice',
+                'reviewedBy' => null,
+                'reviewNote' => null,
+                'appliedCorrelationId' => null,
+                'createdAt' => '2026-12-12T08:03:00+00:00',
+                'updatedAt' => '2026-12-12T08:03:00+00:00',
+                'reviewedAt' => null,
+            ],
+            'prop_schema_removed_only' => [
+                'id' => 'prop_schema_removed_only',
+                'operation' => 'schema.apply',
+                'input' => ['fields' => []],
+                'target' => 'schema',
+                'status' => 'pending',
+                'displayLabel' => 'schema.apply (removed only)',
+                'diff' => [
+                    'removed' => [
+                        ['name' => 'field.instance.content.article.obsolete', 'before' => ['label' => 'Obsolete'], 'after' => null],
+                    ],
+                ],
+                'beforeHash' => null,
+                'afterHash' => null,
+                'reason' => 'Remove obsolete field',
+                'proposedBy' => 'tok_proposer_bot',
+                'proposedByType' => ActorType::Agent->value,
+                'onBehalfOf' => 'usr_alice',
+                'reviewedBy' => null,
+                'reviewNote' => null,
+                'appliedCorrelationId' => null,
+                'createdAt' => '2026-12-12T08:04:00+00:00',
+                'updatedAt' => '2026-12-12T08:04:00+00:00',
+                'reviewedAt' => null,
+            ],
+        ]);
+        [$kernel, $httpKernel] = $this->bootKernelWithProposals($store);
+        $this->seedUsersRolesAndTokens($kernel);
+
+        [$adminCookie] = $this->login($kernel, 'admin', 'admin-secret');
+
+        // 1. Full schema.apply diff with added, modified, and removed renders structured config_diff sections
+        $fullResp = $this->get($httpKernel, '/admin/proposals/prop_schema_full', $adminCookie);
+        self::assertSame(200, $fullResp->getStatusCode());
+        $fullHtml = (string) $fullResp->getBody();
+        self::assertStringContainsString('Created: 1', $fullHtml);
+        self::assertStringContainsString('Updated: 1', $fullHtml);
+        self::assertStringContainsString('Deleted: 1', $fullHtml);
+        self::assertStringContainsString('field.storage.content.subtitle', $fullHtml);
+        self::assertStringContainsString('field.instance.content.article.title', $fullHtml);
+        self::assertStringContainsString('field.instance.content.article.legacy', $fullHtml);
+        self::assertStringContainsString('Headline', $fullHtml);
+        self::assertStringNotContainsString('No configuration differences detected.', $fullHtml);
+
+        // 2. Empty schema.apply diff renders is_empty config_diff state (not object_diff with changed: true)
+        $emptyResp = $this->get($httpKernel, '/admin/proposals/prop_schema_empty', $adminCookie);
+        self::assertSame(200, $emptyResp->getStatusCode());
+        $emptyHtml = (string) $emptyResp->getBody();
+        self::assertStringContainsString('No configuration differences detected.', $emptyHtml);
+
+        // 3. Individual added / modified / removed keys each route through config_diff mode
+        $addedOnlyHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_schema_added_only', $adminCookie)->getBody();
+        self::assertStringContainsString('Created: 1', $addedOnlyHtml);
+        self::assertStringContainsString('field.storage.content.kicker', $addedOnlyHtml);
+
+        $modifiedOnlyHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_schema_modified_only', $adminCookie)->getBody();
+        self::assertStringContainsString('Updated: 1', $modifiedOnlyHtml);
+        self::assertStringContainsString('field.instance.content.article.title', $modifiedOnlyHtml);
+
+        $removedOnlyHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_schema_removed_only', $adminCookie)->getBody();
+        self::assertStringContainsString('Deleted: 1', $removedOnlyHtml);
+        self::assertStringContainsString('field.instance.content.article.obsolete', $removedOnlyHtml);
+    }
+
     public function testStaleConflictReturns409WithFreshDiffAndForceApproveSucceeds(): void
     {
         $store = $this->createSeededStore();

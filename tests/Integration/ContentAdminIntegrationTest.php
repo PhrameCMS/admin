@@ -2393,6 +2393,108 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertSame("First\nSecond\nThird", $createdFormFields['body'] ?? null);
     }
 
+    public function testRestoringRevisionWithDetachedFieldSucceedsAndOutOfRangePaginationClampsShowingTo(): void
+    {
+        $this->seedArticleBundle();
+        $ctx = $this->adminContext();
+
+        $this->operationBus->execute(new OperationRequest('field_storage.create', [
+            'entity_type' => 'content',
+            'name' => 'summary',
+            'type' => 'string',
+            'cardinality' => 1,
+        ], $ctx));
+        $this->operationBus->execute(new OperationRequest('field_instance.attach', [
+            'entity_type' => 'content',
+            'bundle' => 'article',
+            'field_name' => 'summary',
+            'label' => 'Summary',
+        ], $ctx));
+
+        // 1. Create article in revision #1 with optional "summary" field populated, then update to revision #2
+        $created = $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.create',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'fields' => [
+                    'title' => 'Revision 1 Title',
+                    'slug' => 'detached-field-restore',
+                    'summary' => 'Historical summary before detach',
+                    'body' => 'Revision 1 body',
+                ],
+                'log_message' => 'Initial version with summary',
+            ],
+            context: $ctx,
+        ));
+        $createdEntity = $created->data['entity'] ?? null;
+        self::assertIsArray($createdEntity);
+        $entityId = $createdEntity['id'] ?? null;
+        $rev1Id = $createdEntity['revisionId'] ?? null;
+        self::assertIsString($entityId);
+        self::assertIsString($rev1Id);
+
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity.update',
+            input: [
+                'id' => $entityId,
+                'fields' => [
+                    'title' => 'Revision 2 Title',
+                    'body' => 'Revision 2 body',
+                ],
+                'log_message' => 'Second version',
+            ],
+            context: $ctx,
+        ));
+
+        // 2. Detach "summary" from content.article after revision #1 was recorded
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'field_instance.detach',
+            input: [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'field_name' => 'summary',
+            ],
+            context: $ctx,
+        ));
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 3. Dry-run preview of restoring revision #1 succeeds (200, not 422)
+        $dryRunRestore = $this->post("/admin/content/content/article/{$entityId}/revisions/{$rev1Id}/restore", $cookie, [
+            '_csrf' => $csrf,
+            'dry_run' => '1',
+        ]);
+        self::assertSame(200, $dryRunRestore->getStatusCode());
+        self::assertStringContainsString('Revision 1 Title', (string) $dryRunRestore->getBody());
+
+        // 4. Live restore of revision #1 succeeds (302, not 422) and restores attached fields cleanly
+        $liveRestore = $this->post("/admin/content/content/article/{$entityId}/revisions/{$rev1Id}/restore", $cookie, [
+            '_csrf' => $csrf,
+        ]);
+        self::assertSame(302, $liveRestore->getStatusCode());
+        self::assertSame(
+            "/admin/content/content/article/{$entityId}/revisions?status=restored&restored_from=1",
+            $liveRestore->getHeaderLine('Location'),
+        );
+
+        $afterRestore = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
+        $restoredEntity = $afterRestore->data['entity'] ?? null;
+        self::assertIsArray($restoredEntity);
+        $restoredFields = $restoredEntity['fields'] ?? null;
+        self::assertIsArray($restoredFields);
+        self::assertSame('Revision 1 Title', $restoredFields['title'] ?? null);
+        self::assertSame('Revision 1 body', $restoredFields['body'] ?? null);
+        self::assertArrayNotHasKey('summary', $restoredFields);
+
+        // 5. Out-of-range pagination (?offset=20 on a 1-item bundle) renders Showing 0–0 of 1 (not 0–20 of 1)
+        $outOfRangeResp = $this->get('/admin/content/content/article?offset=20', $cookie);
+        self::assertSame(200, $outOfRangeResp->getStatusCode());
+        $outOfRangeHtml = (string) $outOfRangeResp->getBody();
+        self::assertStringContainsString('Showing 0–0 of 1', $outOfRangeHtml);
+        self::assertStringNotContainsString('Showing 0–20 of 1', $outOfRangeHtml);
+    }
+
     /**
      * @param list<string> $expectedFields
      */
