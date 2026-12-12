@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -684,7 +685,7 @@ final class EntityReferenceFormIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $users->save(new User(
             id: 'user_article_editor',
@@ -694,7 +695,7 @@ final class EntityReferenceFormIntegrationTest extends TestCase
             roleIds: ['role_article_editor'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('editor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('editor-password'),
         ));
     }
 

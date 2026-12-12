@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use Closure;
 use DateTimeImmutable;
 use DateTimeInterface;
@@ -852,7 +853,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
         $userRepo->save(new User(
             id: 'usr_auditor',
@@ -862,7 +863,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_auditor'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('auditor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('auditor-password'),
         ));
         $userRepo->save(new User(
             id: 'usr_limited',
@@ -872,7 +873,7 @@ final class AuditServerSideFilterIntegrationTest extends TestCase
             roleIds: ['role_limited'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('limited-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('limited-password'),
         ));
 
         $tokenRepo->save(new AgentToken(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -1277,7 +1278,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-secret'),
         ));
 
         $users->save(new User(
@@ -1288,7 +1289,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('alice-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('alice-secret'),
         ));
 
         $users->save(new User(
@@ -1299,7 +1300,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('viewer-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('viewer-secret'),
         ));
 
         $users->save(new User(
@@ -1310,7 +1311,7 @@ final class ProposalAdminIntegrationTest extends TestCase
             roleIds: ['role_none'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('noperms-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('noperms-secret'),
         ));
 
         $tokens->save(new AgentToken(

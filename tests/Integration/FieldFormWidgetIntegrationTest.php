@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -461,7 +462,7 @@ final class FieldFormWidgetIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('secret'),
         ));
 
         $issued = $authenticator->loginWithPassword('admin', 'secret');

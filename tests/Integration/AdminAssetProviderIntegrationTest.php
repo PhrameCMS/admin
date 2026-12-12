@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -358,7 +359,7 @@ final class AdminAssetProviderIntegrationTest extends TestCase
             id: 'usr_admin',
             username: 'admin',
             email: 'admin@example.test',
-            passwordHash: password_hash('test-password-123', PASSWORD_BCRYPT),
+            passwordHash: TestPasswordHasher::hash('test-password-123'),
             roleIds: ['role_admin'],
             active: true,
             createdAt: $now,

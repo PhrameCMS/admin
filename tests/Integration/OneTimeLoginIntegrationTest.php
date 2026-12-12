@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -122,7 +123,7 @@ final class OneTimeLoginIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $this->currentTime,
             updatedAt: $this->currentTime,
-            passwordHash: password_hash('InitialPass123!', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('InitialPass123!'),
         ));
     }
 

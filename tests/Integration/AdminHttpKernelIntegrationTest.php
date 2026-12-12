@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use DateTimeImmutable;
 use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -837,7 +838,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('alice-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('alice-secret'),
         ));
 
         $tokens->save(new AgentToken(
@@ -1052,7 +1053,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
                 roleIds: ['role_admin'],
                 createdAt: $now,
                 updatedAt: $now,
-                passwordHash: password_hash('secret', PASSWORD_ARGON2ID),
+                passwordHash: TestPasswordHasher::hash('secret'),
             ));
             $session = $authenticator->loginWithPassword('admin', 'secret');
 
@@ -1231,7 +1232,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('super-secret-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('super-secret-password'),
         ));
 
         $users->save(new User(
@@ -1242,7 +1243,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             roleIds: ['role_schema_viewer'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('viewer-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('viewer-password'),
         ));
 
         $users->save(new User(
@@ -1253,7 +1254,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             roleIds: ['role_basic'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('basic-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('basic-password'),
         ));
     }
 
@@ -1795,7 +1796,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             roleIds: ['role_published_reader'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('published-reader-secret', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('published-reader-secret'),
         ));
 
         $session = $authenticator->loginWithPassword('published_reader', 'published-reader-secret');

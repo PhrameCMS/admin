@@ -6,13 +6,17 @@ namespace PhrameCms\Admin\Tests;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
+use PhrameCms\Admin\Contract\AdminMenuProviderInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminResponder;
+use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Config\ConfigModule;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
+use PhrameCms\Core\Exception\ContainerException;
 use PhrameCms\Core\Kernel;
 use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
@@ -25,12 +29,14 @@ use PhrameCms\Form\FormViewBuilder;
 use PhrameCms\Form\SchemaFormMapper;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Contract\TemplateFilterProviderInterface;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
 use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Security\AuthenticatedActor;
 use PhrameCms\User\UserModule;
 use Psr\Container\ContainerInterface;
+use stdClass;
 
 final class AdminModuleTest extends TestCase
 {
@@ -193,5 +199,166 @@ final class AdminModuleTest extends TestCase
         $revertedTheme = $container->get(AdminThemeInterface::class);
         self::assertInstanceOf(DefaultAdminTheme::class, $revertedTheme);
         self::assertSame('default', $revertedTheme->id());
+    }
+
+    public function testInvalidTemplateFilterProviderTagThrowsAdminException(): void
+    {
+        $invalidFilterModule = new class implements ModuleInterface {
+            public function name(): string
+            {
+                return 'test.invalid_filter_provider';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $builder->singleton(
+                    'test.invalid_filter_provider.service',
+                    static fn(): stdClass => new stdClass(),
+                    [TemplateFilterProviderInterface::SERVICE_TAG],
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
+            new AdminModule(),
+            $invalidFilterModule,
+        ]);
+        $kernel->boot();
+
+        try {
+            $kernel->container()->get(AdminModule::RENDERER_SERVICE);
+            self::fail('Expected ContainerException wrapping AdminException.');
+        } catch (ContainerException $exception) {
+            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
+            self::assertSame(
+                sprintf(
+                    'Service tagged "%s" must implement %s, got stdClass.',
+                    TemplateFilterProviderInterface::SERVICE_TAG,
+                    TemplateFilterProviderInterface::class,
+                ),
+                $exception->getPrevious()->getMessage(),
+            );
+        }
+    }
+
+    public function testInvalidAdminMenuProviderTagThrowsAdminException(): void
+    {
+        $invalidMenuModule = new class implements ModuleInterface {
+            public function name(): string
+            {
+                return 'test.invalid_menu_provider';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $builder->singleton(
+                    'test.invalid_menu_provider.service',
+                    static fn(): stdClass => new stdClass(),
+                    [AdminMenuProviderInterface::SERVICE_TAG],
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
+            new AdminModule(),
+            $invalidMenuModule,
+        ]);
+        $kernel->boot();
+
+        try {
+            $kernel->container()->get(AdminMenuBuilder::class);
+            self::fail('Expected ContainerException wrapping AdminException.');
+        } catch (ContainerException $exception) {
+            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
+            self::assertSame(
+                sprintf(
+                    'Service tagged "%s" must implement %s, got stdClass.',
+                    AdminMenuProviderInterface::SERVICE_TAG,
+                    AdminMenuProviderInterface::class,
+                ),
+                $exception->getPrevious()->getMessage(),
+            );
+        }
+    }
+
+    public function testResolveServiceTypeMismatchThrowsAdminException(): void
+    {
+        $mismatchedServiceModule = new class implements ModuleInterface {
+            public function name(): string
+            {
+                return 'test.mismatched_renderer_service';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $builder->singleton(
+                    AdminModule::RENDERER_SERVICE,
+                    static fn(): stdClass => new stdClass(),
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
+            new AdminModule(),
+            $mismatchedServiceModule,
+        ]);
+        $kernel->boot();
+
+        try {
+            $kernel->container()->get(AdminResponder::class);
+            self::fail('Expected ContainerException wrapping AdminException.');
+        } catch (ContainerException $exception) {
+            self::assertInstanceOf(AdminException::class, $exception->getPrevious());
+            self::assertSame(
+                sprintf(
+                    'Service "%s" must be an instance of %s, got stdClass.',
+                    AdminModule::RENDERER_SERVICE,
+                    TemplateRendererInterface::class,
+                ),
+                $exception->getPrevious()->getMessage(),
+            );
+        }
     }
 }

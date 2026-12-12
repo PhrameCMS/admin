@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Integration;
 
+use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use ArrayObject;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -1024,7 +1025,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_admin'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('admin-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('admin-password'),
         ));
 
         $users->save(new User(
@@ -1035,7 +1036,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_readonly'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('readonly-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('readonly-password'),
         ));
 
         $users->save(new User(
@@ -1046,7 +1047,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_schema_only'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('reader-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('reader-password'),
         ));
 
         $users->save(new User(
@@ -1057,7 +1058,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_noperm'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('noperm-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('noperm-password'),
         ));
     }
 
@@ -1663,7 +1664,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_schema_only'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('schema-only-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('schema-only-password'),
         ));
 
         [$schemaOnlyCookie, $schemaOnlyCsrf] = $this->login('schema_only', 'schema-only-password');
@@ -1843,7 +1844,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_schema_editor_no_cfg'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('editor-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('editor-password'),
         ));
         $users->save(new User(
             id: 'user_schema_modify_only',
@@ -1853,7 +1854,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
             roleIds: ['role_schema_modify_only'],
             createdAt: $now,
             updatedAt: $now,
-            passwordHash: password_hash('modify-only-password', PASSWORD_ARGON2ID),
+            passwordHash: TestPasswordHasher::hash('modify-only-password'),
         ));
 
         [$noCfgCookie, $noCfgCsrf] = $this->login('schema_editor_no_cfg', 'editor-password');
