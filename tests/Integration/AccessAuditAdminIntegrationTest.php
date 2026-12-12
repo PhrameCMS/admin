@@ -700,10 +700,19 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(200, $partialUsersResp->getStatusCode());
         self::assertStringContainsString('admin@example.com', (string) $partialUsersResp->getBody());
 
+        // Permission attenuation (phramecms/user v0.3.0): partial lacks schema.read, so minting it is denied (403).
+        $escalatedMintResp = $this->post('/admin/agent-tokens/create', $partialCookie, [
+            '_csrf' => $partialCsrf,
+            'name' => 'partial-escalated-bot',
+            'scopes' => ['schema.read'],
+        ]);
+        self::assertSame(403, $escalatedMintResp->getStatusCode());
+
+        // Minting within partial's own granted permissions (user.read) succeeds even without agent_token.read.
         $partialMintResp = $this->post('/admin/agent-tokens/create', $partialCookie, [
             '_csrf' => $partialCsrf,
             'name' => 'partial-writer-bot',
-            'scopes' => ['schema.read'],
+            'scopes' => ['user.read'],
         ]);
         self::assertSame(201, $partialMintResp->getStatusCode());
         self::assertMatchesRegularExpression('/phm_agent_[a-f0-9]{64}/', (string) $partialMintResp->getBody());

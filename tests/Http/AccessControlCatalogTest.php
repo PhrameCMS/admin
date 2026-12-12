@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Http;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Http\AccessControlCatalog;
 use PhrameCms\Core\Audit\NullAuditLogger;
@@ -11,6 +13,7 @@ use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Schema\JsonSchemaValidator;
 use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
+use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\ActorLabelResolver;
 
 final class AccessControlCatalogTest extends TestCase
@@ -83,12 +86,25 @@ final class AccessControlCatalogTest extends TestCase
             auditLogger: new NullAuditLogger(),
         );
 
+        $now = new DateTimeImmutable('2026-12-12T06:00:00Z', new DateTimeZone('UTC'));
         $resolver = new ActorLabelResolver();
-        $resolver->preload(['usr_1' => 'alice']);
+        $resolver->preloadUsers([
+            new User(
+                id: 'usr_1',
+                username: 'alice',
+                email: 'alice@example.test',
+                active: true,
+                roleIds: [],
+                createdAt: $now,
+                updatedAt: $now,
+            ),
+        ]);
+        $resolver->preload(['usr_2' => 'bob']);
 
         $catalogWithResolver = new AccessControlCatalog($bus, $resolver, $registry);
         self::assertNull($catalogWithResolver->resolveActorLabel(null));
         self::assertSame('alice', $catalogWithResolver->resolveActorLabel('usr_1', 'human'));
+        self::assertSame('bob', $catalogWithResolver->resolveActorLabel('usr_2'));
         self::assertFalse($catalogWithResolver->hasOperation('nonexistent.op'));
 
         $catalogWithoutResolver = new AccessControlCatalog($bus);
