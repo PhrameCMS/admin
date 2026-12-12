@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\View;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Entity\Workflow\WorkflowState;
 use PhrameCms\Form\EnumLabelFormatter;
 use Throwable;
@@ -124,6 +125,51 @@ final class AdminPresenter
     public static function humanizeEnumValue(string $value): string
     {
         return EnumLabelFormatter::humanize($value);
+    }
+
+    /**
+     * Formats an actor type token (`agent`, `human`, `system`, or custom) into a consistent UI badge label.
+     */
+    public static function actorTypeLabel(string $actorType): string
+    {
+        return match ($actorType) {
+            ActorType::Agent->value => 'AI Agent',
+            default => ucfirst($actorType !== '' ? $actorType : 'Unknown'),
+        };
+    }
+
+    /**
+     * Resolves an entity's human-readable display label, preferring `displayLabel` from the
+     * entity payload and falling back to common title-like field values.
+     *
+     * @param array<array-key, mixed> $rawEntity
+     * @param array<array-key, mixed> $fields
+     */
+    public static function resolveEntityDisplayLabel(array $rawEntity, array $fields, string $fallback): string
+    {
+        $displayLabel = $rawEntity['displayLabel'] ?? null;
+        if (is_string($displayLabel) && trim($displayLabel) !== '') {
+            return $displayLabel;
+        }
+
+        return self::extractDisplayTitle($fields, $fallback);
+    }
+
+    /**
+     * Extracts a display title from common candidate fields (`title`, `name`, `label`, `slug`).
+     *
+     * @param array<array-key, mixed> $fields
+     */
+    public static function extractDisplayTitle(array $fields, string $fallback): string
+    {
+        foreach (['title', 'name', 'label', 'slug'] as $candidate) {
+            $value = $fields[$candidate] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                return $value;
+            }
+        }
+
+        return $fallback;
     }
 
     private static function parseUtcDateTime(string $timestamp): ?DateTimeImmutable

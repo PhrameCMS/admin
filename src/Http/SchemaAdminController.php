@@ -17,11 +17,6 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Entity\Contract\FieldTypeRegistryInterface;
 use PhrameCms\Entity\Exception\EntityException;
-use PhrameCms\Entity\Schema\Config\BundleConfigSchemaProvider;
-use PhrameCms\Entity\Schema\Config\EntityTypeConfigSchemaProvider;
-use PhrameCms\Entity\Schema\Config\FieldInstanceConfigSchemaProvider;
-use PhrameCms\Entity\Schema\Config\FieldStorageConfigSchemaProvider;
-use PhrameCms\Entity\Schema\FieldStorageDefinition;
 use PhrameCms\Entity\Workflow\WorkflowState;
 use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\User\Http\HttpRequestContext;
@@ -30,22 +25,6 @@ use Psr\Http\Message\ServerRequestInterface;
 
 final readonly class SchemaAdminController
 {
-    /** @var array<string, string> */
-    private const array BUILTIN_FIELD_TYPES = [
-        'string' => 'String (Single-line text)',
-        'text' => 'Text (Multi-line / rich text)',
-        'integer' => 'Integer',
-        'float' => 'Float (Decimal number)',
-        'boolean' => 'Boolean (True / False)',
-        'datetime' => 'Date & Time (ISO 8601)',
-        'json' => 'JSON (Structured data)',
-        'slug' => 'Slug (URL-safe identifier)',
-        'entity_reference' => 'Entity Reference',
-        'url' => 'URL (Web address)',
-        'email' => 'Email (Email address)',
-        'color' => 'Color (6-digit hex #rrggbb)',
-    ];
-
     /** @var array<string, string> */
     private const array STATUS_NOTICES = [
         'entity_type_created' => 'Entity type saved successfully.',
@@ -61,15 +40,30 @@ final readonly class SchemaAdminController
         'entity_type_deleted' => 'Entity type deleted successfully.',
     ];
 
+    private SchemaModelLoader $modelLoader;
+    private SchemaEditPrefillResolver $editPrefillResolver;
+
     public function __construct(
         private OperationBus $operationBus,
         private AdminResponderInterface $responder,
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
-        private ?FieldTypeRegistryInterface $fieldTypeRegistry = null,
+        ?FieldTypeRegistryInterface $fieldTypeRegistry = null,
         private ?OperationRegistry $operationRegistry = null,
         private SchemaGuidedConfigSerializer $guidedSerializer = new SchemaGuidedConfigSerializer(),
         private ?PolicyEnforcerInterface $policyEnforcer = null,
-    ) {}
+        ?SchemaModelLoader $modelLoader = null,
+        ?SchemaEditPrefillResolver $editPrefillResolver = null,
+    ) {
+        $this->modelLoader = $modelLoader ?? new SchemaModelLoader(
+            operationBus: $operationBus,
+            diffViewBuilder: $diffViewBuilder,
+            fieldTypeRegistry: $fieldTypeRegistry,
+        );
+        $this->editPrefillResolver = $editPrefillResolver ?? new SchemaEditPrefillResolver(
+            diffViewBuilder: $diffViewBuilder,
+            guidedSerializer: $guidedSerializer,
+        );
+    }
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
@@ -88,16 +82,16 @@ final readonly class SchemaAdminController
     public function createEntityType(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-entity-type-create');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $id = self::stringParam($form, 'id');
-        $label = self::stringParam($form, 'label');
-        $description = self::stringParam($form, 'description');
+        $id = RequestHelper::stringParam($form, 'id');
+        $label = RequestHelper::stringParam($form, 'label');
+        $description = RequestHelper::stringParam($form, 'description');
         $hasRevisionable = array_key_exists('revisionable', $form);
-        $revisionable = $hasRevisionable ? self::isTruthyFlag($form['revisionable']) : true;
+        $revisionable = $hasRevisionable ? RequestHelper::isTruthyFlag($form['revisionable']) : true;
         $hasTranslatable = array_key_exists('translatable', $form);
-        $translatable = $hasTranslatable ? self::isTruthyFlag($form['translatable']) : false;
+        $translatable = $hasTranslatable ? RequestHelper::isTruthyFlag($form['translatable']) : false;
 
         $formValues = [
             'entity_type' => [
@@ -148,15 +142,15 @@ final readonly class SchemaAdminController
     public function createBundle(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-bundle-create');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $id = self::stringParam($form, 'id');
-        $label = self::stringParam($form, 'label');
-        $description = self::stringParam($form, 'description');
-        $defaultState = self::stringParam($form, 'default_state');
-        $labelTemplate = self::stringParam($form, 'label_template');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $id = RequestHelper::stringParam($form, 'id');
+        $label = RequestHelper::stringParam($form, 'label');
+        $description = RequestHelper::stringParam($form, 'description');
+        $defaultState = RequestHelper::stringParam($form, 'default_state');
+        $labelTemplate = RequestHelper::stringParam($form, 'label_template');
 
         $formValues = [
             'bundle' => [
@@ -216,14 +210,14 @@ final readonly class SchemaAdminController
     public function createFieldStorage(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-field-storage-create');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $name = self::stringParam($form, 'name');
-        $type = self::stringParam($form, 'type');
-        $rawCardinality = self::stringParam($form, 'cardinality');
-        $rawSettingsJson = self::stringParam($form, 'settings_json');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $name = RequestHelper::stringParam($form, 'name');
+        $type = RequestHelper::stringParam($form, 'type');
+        $rawCardinality = RequestHelper::stringParam($form, 'cardinality');
+        $rawSettingsJson = RequestHelper::stringParam($form, 'settings_json');
         $guidedValues = $this->guidedSerializer->collectSubmittedGuidedValues($form);
 
         $formValues = [
@@ -253,7 +247,7 @@ final readonly class SchemaAdminController
 
         $settings = null;
         if (array_key_exists('settings', $form) && is_array($form['settings'])) {
-            $settings = self::normalizeStringKeyedArray($form['settings']);
+            $settings = DiffViewBuilder::normalizeStringKeyedArray($form['settings']);
         } elseif ($rawSettingsJson !== '') {
             $parsedSettings = self::decodeOptionalJsonObject($rawSettingsJson, 'Settings JSON');
             if (is_string($parsedSettings)) {
@@ -335,21 +329,21 @@ final readonly class SchemaAdminController
             }
         }
 
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $bundle = self::stringParam($form, 'bundle');
-        $fieldName = self::stringParam($form, 'field_name');
-        $label = self::stringParam($form, 'label');
-        $description = self::stringParam($form, 'description');
-        $rawWeight = self::stringParam($form, 'weight');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $bundle = RequestHelper::stringParam($form, 'bundle');
+        $fieldName = RequestHelper::stringParam($form, 'field_name');
+        $label = RequestHelper::stringParam($form, 'label');
+        $description = RequestHelper::stringParam($form, 'description');
+        $rawWeight = RequestHelper::stringParam($form, 'weight');
         $hasRequired = array_key_exists('required', $form);
-        $required = $hasRequired && self::isTruthyFlag($form['required']);
+        $required = $hasRequired && RequestHelper::isTruthyFlag($form['required']);
         $hasApiVisible = array_key_exists('api_visible', $form);
-        $apiVisible = $hasApiVisible ? self::isTruthyFlag($form['api_visible']) : true;
-        $rawConstraintsJson = self::stringParam($form, 'constraints_json');
-        $guidedFieldType = self::stringParam($form, 'guided_field_type');
+        $apiVisible = $hasApiVisible ? RequestHelper::isTruthyFlag($form['api_visible']) : true;
+        $rawConstraintsJson = RequestHelper::stringParam($form, 'constraints_json');
+        $guidedFieldType = RequestHelper::stringParam($form, 'guided_field_type');
         $guidedValues = $this->guidedSerializer->collectSubmittedGuidedValues($form);
 
         $formValues = [
@@ -385,7 +379,7 @@ final readonly class SchemaAdminController
 
         $constraints = null;
         if (array_key_exists('constraints', $form) && is_array($form['constraints'])) {
-            $constraints = self::normalizeStringKeyedArray($form['constraints']);
+            $constraints = DiffViewBuilder::normalizeStringKeyedArray($form['constraints']);
         } elseif ($rawConstraintsJson !== '') {
             $parsedConstraints = self::decodeOptionalJsonObject($rawConstraintsJson, 'Constraints JSON');
             if (is_string($parsedConstraints)) {
@@ -403,7 +397,7 @@ final readonly class SchemaAdminController
 
         $resolvedFieldType = $guidedFieldType !== ''
             ? $guidedFieldType
-            : $this->resolveStorageFieldType($context, $entityType, $fieldName);
+            : $this->modelLoader->resolveStorageFieldType($context, $entityType, $fieldName);
         if ($resolvedFieldType !== '') {
             $mergedConstraints = $this->guidedSerializer->buildInstanceConstraints($resolvedFieldType, $form, $constraints);
             if (is_string($mergedConstraints)) {
@@ -419,7 +413,7 @@ final readonly class SchemaAdminController
             $constraints = $mergedConstraints;
         }
 
-        $existingDefault = $this->resolveExistingFieldInstanceDefaultValue($context, $entityType, $bundle, $fieldName);
+        $existingDefault = $this->modelLoader->resolveExistingFieldInstanceDefaultValue($context, $entityType, $bundle, $fieldName);
         if ($existingDefault['forbidden']) {
             return $this->renderForbidden(
                 $request,
@@ -502,11 +496,11 @@ final readonly class SchemaAdminController
             }
         }
 
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $bundle = self::stringParam($form, 'bundle');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $bundle = RequestHelper::stringParam($form, 'bundle');
         $rawWeights = $form['weights'] ?? null;
 
         if ($entityType === '' || $bundle === '' || !is_array($rawWeights) || $rawWeights === []) {
@@ -554,12 +548,12 @@ final readonly class SchemaAdminController
             );
         }
 
-        $model = $this->loadSchemaModel($context, enforceReadPermission: false);
+        $model = $this->modelLoader->loadSchemaModel($context, enforceReadPermission: false);
         if ($model instanceof AuthorizationException) {
             return $this->renderForbidden($request, $model->getMessage());
         }
 
-        $bundleData = self::findBundleInModel($model['entity_types'], $entityType, $bundle);
+        $bundleData = SchemaModelLoader::findBundleInModel($model['entity_types'], $entityType, $bundle);
         if ($bundleData === null) {
             return $this->renderSchemaPage(
                 request: $request,
@@ -688,7 +682,7 @@ final readonly class SchemaAdminController
                 return $this->renderSchemaPage(
                     request: $request,
                     context: $context,
-                    formErrors: self::extractValidationMessages($exception),
+                    formErrors: RequestHelper::extractValidationMessages($exception),
                     status: 422,
                 );
             } catch (EntityException|ConfigException|OperationNotFoundException $exception) {
@@ -762,7 +756,7 @@ final readonly class SchemaAdminController
             return $this->renderSchemaPage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 status: 422,
             );
         } catch (EntityException|ConfigException|OperationNotFoundException $exception) {
@@ -800,26 +794,26 @@ final readonly class SchemaAdminController
     public function addBundleField(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-bundle-add-field');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $bundle = self::stringParam($form, 'bundle');
-        $mode = self::stringParam($form, 'mode') === 'reuse' ? 'reuse' : 'create';
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $bundle = RequestHelper::stringParam($form, 'bundle');
+        $mode = RequestHelper::stringParam($form, 'mode') === 'reuse' ? 'reuse' : 'create';
         $name = $mode === 'reuse'
-            ? self::stringParam($form, 'existing_field_name')
-            : self::stringParam($form, 'name');
-        $type = self::stringParam($form, 'type');
-        $rawCardinality = self::stringParam($form, 'cardinality');
-        $label = self::stringParam($form, 'label');
-        $description = self::stringParam($form, 'description');
-        $rawWeight = self::stringParam($form, 'weight');
-        $required = self::isTruthyFlag($form['required'] ?? null);
+            ? RequestHelper::stringParam($form, 'existing_field_name')
+            : RequestHelper::stringParam($form, 'name');
+        $type = RequestHelper::stringParam($form, 'type');
+        $rawCardinality = RequestHelper::stringParam($form, 'cardinality');
+        $label = RequestHelper::stringParam($form, 'label');
+        $description = RequestHelper::stringParam($form, 'description');
+        $rawWeight = RequestHelper::stringParam($form, 'weight');
+        $required = RequestHelper::isTruthyFlag($form['required'] ?? null);
         $apiVisible = array_key_exists('api_visible', $form)
-            ? self::isTruthyFlag($form['api_visible'])
+            ? RequestHelper::isTruthyFlag($form['api_visible'])
             : true;
-        $rawSettingsJson = self::stringParam($form, 'settings_json');
-        $rawConstraintsJson = self::stringParam($form, 'constraints_json');
+        $rawSettingsJson = RequestHelper::stringParam($form, 'settings_json');
+        $rawConstraintsJson = RequestHelper::stringParam($form, 'constraints_json');
         $guidedValues = $this->guidedSerializer->collectSubmittedGuidedValues($form);
 
         $bundleKey = $entityType . '.' . $bundle;
@@ -895,7 +889,7 @@ final readonly class SchemaAdminController
                 );
             }
 
-            $storageType = $this->resolveStorageFieldType($context, $entityType, $name);
+            $storageType = $this->modelLoader->resolveStorageFieldType($context, $entityType, $name);
             $constraints = $storageType !== ''
                 ? $this->guidedSerializer->buildInstanceConstraints($storageType, $form, $advancedConstraints)
                 : $advancedConstraints;
@@ -1077,7 +1071,7 @@ final readonly class SchemaAdminController
             return $this->renderSchemaPage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 activeAddFieldBundle: $bundleKey,
                 addFieldValues: $addFieldValues,
                 status: 422,
@@ -1144,12 +1138,12 @@ final readonly class SchemaAdminController
     public function detachFieldInstance(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-field-instance-detach');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $bundle = self::stringParam($form, 'bundle');
-        $fieldName = self::stringParam($form, 'field_name');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $bundle = RequestHelper::stringParam($form, 'bundle');
+        $fieldName = RequestHelper::stringParam($form, 'field_name');
 
         return $this->executeSchemaDeleteMutation(
             request: $request,
@@ -1176,11 +1170,11 @@ final readonly class SchemaAdminController
     public function deleteFieldStorage(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-field-storage-delete');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $name = self::stringParam($form, 'name');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $name = RequestHelper::stringParam($form, 'name');
 
         return $this->executeSchemaDeleteMutation(
             request: $request,
@@ -1205,11 +1199,11 @@ final readonly class SchemaAdminController
     public function deleteBundle(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-bundle-delete');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $entityType = self::stringParam($form, 'entity_type');
-        $id = self::stringParam($form, 'id');
+        $entityType = RequestHelper::stringParam($form, 'entity_type');
+        $id = RequestHelper::stringParam($form, 'id');
 
         return $this->executeSchemaDeleteMutation(
             request: $request,
@@ -1234,10 +1228,10 @@ final readonly class SchemaAdminController
     public function deleteEntityType(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-schema-entity-type-delete');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
 
-        $id = self::stringParam($form, 'id');
+        $id = RequestHelper::stringParam($form, 'id');
 
         return $this->executeSchemaDeleteMutation(
             request: $request,
@@ -1295,7 +1289,7 @@ final readonly class SchemaAdminController
             return $this->renderSchemaPage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 formValues: $formValues,
                 status: 422,
                 openAdvancedForms: $openAdvancedForms,
@@ -1316,7 +1310,7 @@ final readonly class SchemaAdminController
         }
 
         if ($dryRun) {
-            $diff = self::extractObjectDiffArrays($result->diff ?? $result->data['diff'] ?? null);
+            $diff = DiffViewBuilder::extractObjectDiffArrays($result->diff ?? $result->data['diff'] ?? null);
             $changed = (bool) ($result->data['changed'] ?? true);
             $target = $result->target ?? $operation;
 
@@ -1387,7 +1381,7 @@ final readonly class SchemaAdminController
             return $this->renderSchemaPage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 status: 422,
             );
         } catch (EntityException|ConfigException $exception) {
@@ -1400,7 +1394,7 @@ final readonly class SchemaAdminController
         }
 
         if ($dryRun) {
-            $diff = self::extractObjectDiffArrays($result->diff ?? $result->data['diff'] ?? null);
+            $diff = DiffViewBuilder::extractObjectDiffArrays($result->diff ?? $result->data['diff'] ?? null);
             $target = $result->target ?? $operation;
             $impactSummary = self::formatDeleteImpactSummary($operation, $result->data['impact'] ?? null);
 
@@ -1450,53 +1444,16 @@ final readonly class SchemaAdminController
         ?string $activeAddFieldBundle = null,
         ?array $addFieldValues = null,
     ): ResponseInterface {
-        $model = $this->loadSchemaModel($context, $enforceReadPermission);
+        $model = $this->modelLoader->loadSchemaModel($context, $enforceReadPermission);
         if ($model instanceof AuthorizationException) {
             return $this->renderForbidden($request, $model->getMessage());
         }
 
-        $emptyGuided = SchemaGuidedConfigSerializer::emptyGuidedValues();
-
-        $defaults = [
-            'entity_type' => [
-                'id' => '',
-                'label' => '',
-                'description' => '',
-                'revisionable' => true,
-                'translatable' => false,
-            ],
-            'bundle' => [
-                'entity_type' => '',
-                'id' => '',
-                'label' => '',
-                'description' => '',
-                'default_state' => WorkflowState::Draft->value,
-                'label_template' => '',
-            ],
-            'field_storage' => array_merge([
-                'entity_type' => '',
-                'name' => '',
-                'type' => 'string',
-                'cardinality' => '1',
-                'settings_json' => '',
-            ], $emptyGuided),
-            'field_instance' => array_merge([
-                'entity_type' => '',
-                'bundle' => '',
-                'field_name' => '',
-                'label' => '',
-                'description' => '',
-                'weight' => '0',
-                'required' => false,
-                'api_visible' => true,
-                'constraints_json' => '',
-                'guided_field_type' => '',
-            ], $emptyGuided),
-        ];
+        $defaults = SchemaEditPrefillResolver::defaultFormValues();
 
         $editing = null;
         if ($editQuery !== []) {
-            $resolvedEdit = $this->resolveEditPrefill($editQuery, $model);
+            $resolvedEdit = $this->editPrefillResolver->resolve($editQuery, $model);
             if ($resolvedEdit !== null) {
                 $formKey = $resolvedEdit['form_key'];
                 $formValues[$formKey] = array_merge($resolvedEdit['values'], $formValues[$formKey] ?? []);
@@ -1505,7 +1462,7 @@ final readonly class SchemaAdminController
             }
 
             if ($activeAddFieldBundle === null) {
-                $requestedAddField = self::stringParam($editQuery, 'add_field');
+                $requestedAddField = RequestHelper::stringParam($editQuery, 'add_field');
                 if ($requestedAddField !== '') {
                     $activeAddFieldBundle = $requestedAddField;
                 }
@@ -1517,20 +1474,7 @@ final readonly class SchemaAdminController
             $mergedForms[$key] = array_merge($defaultFields, $formValues[$key] ?? []);
         }
 
-        $defaultAddField = array_merge([
-            'mode' => 'create',
-            'name' => '',
-            'existing_field_name' => '',
-            'type' => 'string',
-            'cardinality' => '1',
-            'label' => '',
-            'description' => '',
-            'weight' => '0',
-            'required' => false,
-            'api_visible' => true,
-            'settings_json' => '',
-            'constraints_json' => '',
-        ], $emptyGuided);
+        $defaultAddField = SchemaEditPrefillResolver::defaultAddFieldValues();
 
         $mergedAddField = $addFieldValues !== null
             ? array_merge($defaultAddField, $addFieldValues)
@@ -1551,7 +1495,7 @@ final readonly class SchemaAdminController
                 'advanced_forms_open' => $advancedOpen,
                 'active_add_field_bundle' => $activeAddFieldBundle,
                 'add_field_form' => $mergedAddField,
-                'field_types' => $this->resolveFieldTypeOptions(),
+                'field_types' => $this->modelLoader->resolveFieldTypeOptions(),
                 'workflow_states' => WorkflowState::values(),
                 'entity_types' => $model['entity_types'],
                 'field_storages' => $model['field_storages'],
@@ -1567,633 +1511,6 @@ final readonly class SchemaAdminController
             ],
             status: $status,
         );
-    }
-
-    /**
-     * Resolves `?edit_entity_type=...`, `?edit_bundle=...`, `?edit_field_storage=...`, or
-     * `?edit_field_instance=...` query parameters into pre-populated form values.
-     *
-     * @param array<array-key, mixed> $query
-     * @param array{
-     *     entity_types: list<array{
-     *         id: string,
-     *         label: string,
-     *         description: string,
-     *         revisionable: bool,
-     *         translatable: bool,
-     *         bundles: list<array{
-     *             id: string,
-     *             label: string,
-     *             description: string,
-     *             default_state: string,
-     *             label_template: ?string,
-     *             fields: list<array{
-     *                 name: string,
-     *                 label: string,
-     *                 description: string,
-     *                 type: string,
-     *                 weight: int,
-     *                 required: bool,
-     *                 cardinality: string,
-     *                 api_visible: bool,
-     *                 default_value: mixed,
-     *                 constraints: array<string, mixed>,
-     *                 has_config_metadata: bool,
-     *             }>,
-     *             reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
-     *             schema_json: string,
-     *         }>,
-     *     }>,
-     *     field_storages: list<array{
-     *         entity_type: string,
-     *         name: string,
-     *         type: string,
-     *         cardinality: int,
-     *         cardinality_label: string,
-     *         settings: array<string, mixed>,
-     *     }>,
-     *     bundle_names: list<string>,
-     *     stats: array<string, int>,
-     * } $model
-     *
-     * @return array{
-     *     form_key: string,
-     *     values: array<string, mixed>,
-     *     meta: array{type: string, target: string, label: string},
-     * }|null
-     */
-    private function resolveEditPrefill(array $query, array $model): ?array
-    {
-        $editEntityType = self::stringParam($query, 'edit_entity_type');
-        if ($editEntityType !== '') {
-            foreach ($model['entity_types'] as $et) {
-                if ($et['id'] === $editEntityType) {
-                    return [
-                        'form_key' => 'entity_type',
-                        'values' => [
-                            'id' => $et['id'],
-                            'label' => $et['label'],
-                            'description' => $et['description'],
-                            'revisionable' => $et['revisionable'],
-                            'translatable' => $et['translatable'],
-                        ],
-                        'meta' => [
-                            'type' => 'entity_type',
-                            'target' => $et['id'],
-                            'label' => sprintf('Entity Type "%s" (%s)', $et['label'], $et['id']),
-                        ],
-                    ];
-                }
-            }
-        }
-
-        $editBundle = self::stringParam($query, 'edit_bundle');
-        if ($editBundle !== '' && str_contains($editBundle, '.')) {
-            [$etId, $bundleId] = explode('.', $editBundle, 2);
-            $bundle = self::findBundleInModel($model['entity_types'], $etId, $bundleId);
-            if ($bundle !== null) {
-                return [
-                    'form_key' => 'bundle',
-                    'values' => [
-                        'entity_type' => $etId,
-                        'id' => $bundle['id'],
-                        'label' => $bundle['label'],
-                        'description' => $bundle['description'],
-                        'default_state' => $bundle['default_state'],
-                        'label_template' => $bundle['label_template'] ?? '',
-                    ],
-                    'meta' => [
-                        'type' => 'bundle',
-                        'target' => $editBundle,
-                        'label' => sprintf('Bundle "%s" (%s.%s)', $bundle['label'], $etId, $bundle['id']),
-                    ],
-                ];
-            }
-        }
-
-        $editStorage = self::stringParam($query, 'edit_field_storage');
-        if ($editStorage !== '' && str_contains($editStorage, '.')) {
-            [$etId, $fieldName] = explode('.', $editStorage, 2);
-            foreach ($model['field_storages'] as $storage) {
-                if ($storage['entity_type'] === $etId && $storage['name'] === $fieldName) {
-                    $remainingSettings = $this->guidedSerializer->stripGuidedKeys(
-                        $storage['type'],
-                        $storage['settings'],
-                        isStorage: true,
-                    );
-                    $settingsJson = $remainingSettings !== []
-                        ? $this->diffViewBuilder->encodeCanonicalJson($remainingSettings)
-                        : '';
-
-                    return [
-                        'form_key' => 'field_storage',
-                        'values' => array_merge([
-                            'entity_type' => $storage['entity_type'],
-                            'name' => $storage['name'],
-                            'type' => $storage['type'],
-                            'cardinality' => (string) $storage['cardinality'],
-                            'settings_json' => $settingsJson,
-                        ], $this->guidedSerializer->extractGuidedFormValues($storage['settings'])),
-                        'meta' => [
-                            'type' => 'field_storage',
-                            'target' => $editStorage,
-                            'label' => sprintf('Field Storage "%s.%s"', $storage['entity_type'], $storage['name']),
-                        ],
-                    ];
-                }
-            }
-        }
-
-        $editInstance = self::stringParam($query, 'edit_field_instance');
-        if ($editInstance !== '') {
-            $parts = explode('.', $editInstance, 3);
-            if (count($parts) === 3) {
-                [$etId, $bundleId, $fieldName] = $parts;
-                $bundle = self::findBundleInModel($model['entity_types'], $etId, $bundleId);
-                if ($bundle !== null) {
-                    foreach ($bundle['fields'] as $field) {
-                        if ($field['name'] === $fieldName) {
-                            $remainingConstraints = $this->guidedSerializer->stripGuidedKeys(
-                                $field['type'],
-                                $field['constraints'],
-                                isStorage: false,
-                            );
-                            $constraintsJson = $remainingConstraints !== []
-                                ? $this->diffViewBuilder->encodeCanonicalJson($remainingConstraints)
-                                : '';
-
-                            return [
-                                'form_key' => 'field_instance',
-                                'values' => array_merge([
-                                    'entity_type' => $etId,
-                                    'bundle' => $bundleId,
-                                    'field_name' => $field['name'],
-                                    'label' => $field['label'],
-                                    'description' => $field['description'],
-                                    'weight' => (string) $field['weight'],
-                                    'required' => $field['required'],
-                                    'api_visible' => $field['api_visible'],
-                                    'constraints_json' => $constraintsJson,
-                                    'guided_field_type' => $field['type'],
-                                ], $this->guidedSerializer->extractGuidedFormValues($field['constraints'])),
-                                'meta' => [
-                                    'type' => 'field_instance',
-                                    'target' => $editInstance,
-                                    'label' => sprintf('Field Instance "%s" (%s.%s.%s)', $field['label'], $etId, $bundleId, $field['name']),
-                                ],
-                            ];
-                        }
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Loads content-model definitions strictly through OperationBus (`entity.schema`, plus
-     * optional `config.list` / `config.get` enrichment when the actor also holds `config.read`).
-     *
-     * @return AuthorizationException|array{
-     *     entity_types: list<array{
-     *         id: string,
-     *         label: string,
-     *         description: string,
-     *         revisionable: bool,
-     *         translatable: bool,
-     *         bundles: list<array{
-     *             id: string,
-     *             label: string,
-     *             description: string,
-     *             default_state: string,
-     *             label_template: ?string,
-     *             fields: list<array{
-     *                 name: string,
-     *                 label: string,
-     *                 description: string,
-     *                 type: string,
-     *                 weight: int,
-     *                 required: bool,
-     *                 cardinality: string,
-     *                 api_visible: bool,
-     *                 default_value: mixed,
-     *                 constraints: array<string, mixed>,
-     *                 has_config_metadata: bool,
-     *             }>,
-     *             reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
-     *             schema_json: string,
-     *         }>,
-     *     }>,
-     *     field_storages: list<array{
-     *         entity_type: string,
-     *         name: string,
-     *         type: string,
-     *         cardinality: int,
-     *         cardinality_label: string,
-     *         settings: array<string, mixed>,
-     *     }>,
-     *     bundle_names: list<string>,
-     *     stats: array{
-     *         entity_type_count: int,
-     *         bundle_count: int,
-     *         field_storage_count: int,
-     *         field_instance_count: int,
-     *     },
-     * }
-     */
-    private function loadSchemaModel(ExecutionContext $context, bool $enforceReadPermission): array|AuthorizationException
-    {
-        $rawSchemas = [];
-
-        try {
-            $schemaResult = $this->operationBus->execute(new OperationRequest(
-                operation: 'entity.schema',
-                input: [],
-                context: $context,
-            ));
-            $rawSchemas = is_array($schemaResult->data['schemas'] ?? null) ? $schemaResult->data['schemas'] : [];
-        } catch (AuthorizationException $exception) {
-            if ($enforceReadPermission) {
-                return $exception;
-            }
-        } catch (OperationNotFoundException) {
-            $rawSchemas = [];
-        }
-
-        // Optional enrichment through OperationBus (config.list + config.get) so entity types
-        // with zero bundles and unattached field storages are also displayed.
-        $configEntityTypes = $this->loadConfigEntriesByPrefix($context, EntityTypeConfigSchemaProvider::PREFIX);
-        $configBundles = $this->loadConfigEntriesByPrefix($context, BundleConfigSchemaProvider::PREFIX);
-        $configStorages = $this->loadConfigEntriesByPrefix($context, FieldStorageConfigSchemaProvider::PREFIX);
-        $configInstances = $this->loadConfigEntriesByPrefix($context, FieldInstanceConfigSchemaProvider::PREFIX);
-
-        /** @var array<string, array{id: string, label: string, description: string, revisionable: bool, translatable: bool}> $entityTypeMap */
-        $entityTypeMap = [];
-        foreach ($configEntityTypes as $data) {
-            $id = is_string($data['id'] ?? null) ? $data['id'] : '';
-            if ($id === '') {
-                continue;
-            }
-
-            $entityTypeMap[$id] = [
-                'id' => $id,
-                'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $id,
-                'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
-                'revisionable' => is_bool($data['revisionable'] ?? null) ? $data['revisionable'] : true,
-                'translatable' => is_bool($data['translatable'] ?? null) ? $data['translatable'] : false,
-            ];
-        }
-
-        /** @var array<string, array<string, array{id: string, label: string, description: string, default_state: string, label_template: ?string}>> $bundleMetaMap */
-        $bundleMetaMap = [];
-        foreach ($configBundles as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
-            $bundleId = is_string($data['id'] ?? null) ? $data['id'] : '';
-            if ($entityType === '' || $bundleId === '') {
-                continue;
-            }
-
-            $rawLabelTemplate = $data['labelTemplate'] ?? null;
-            $labelTemplate = is_string($rawLabelTemplate) && trim($rawLabelTemplate) !== ''
-                ? trim($rawLabelTemplate)
-                : null;
-
-            $bundleMetaMap[$entityType][$bundleId] = [
-                'id' => $bundleId,
-                'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $bundleId,
-                'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
-                'default_state' => is_string($data['defaultState'] ?? null) ? $data['defaultState'] : WorkflowState::Draft->value,
-                'label_template' => $labelTemplate,
-            ];
-        }
-
-        /** @var array<string, array{entity_type: string, name: string, type: string, cardinality: int, cardinality_label: string, settings: array<string, mixed>}> $storageMap */
-        $storageMap = [];
-        foreach ($configStorages as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
-            $name = is_string($data['name'] ?? null) ? $data['name'] : '';
-            if ($entityType === '' || $name === '') {
-                continue;
-            }
-
-            $cardinality = is_int($data['cardinality'] ?? null) ? $data['cardinality'] : 1;
-            $settings = is_array($data['settings'] ?? null)
-                ? self::normalizeStringKeyedArray($data['settings'])
-                : [];
-            $storageMap[$entityType . '.' . $name] = [
-                'entity_type' => $entityType,
-                'name' => $name,
-                'type' => is_string($data['type'] ?? null) ? $data['type'] : 'string',
-                'cardinality' => $cardinality,
-                'cardinality_label' => self::formatCardinality($cardinality),
-                'settings' => $settings,
-            ];
-        }
-
-        /** @var array<string, array<string, array<string, array{label: string, description: string, required: bool, api_visible: bool, weight: int, default_value: mixed, constraints: array<string, mixed>}>>> $instanceMetaMap */
-        $instanceMetaMap = [];
-        foreach ($configInstances as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
-            $bundleId = is_string($data['bundle'] ?? null) ? $data['bundle'] : '';
-            $fieldName = is_string($data['fieldName'] ?? null) ? $data['fieldName'] : '';
-            if ($entityType === '' || $bundleId === '' || $fieldName === '') {
-                continue;
-            }
-
-            $constraints = is_array($data['constraints'] ?? null)
-                ? self::normalizeStringKeyedArray($data['constraints'])
-                : [];
-
-            $instanceMetaMap[$entityType][$bundleId][$fieldName] = [
-                'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $fieldName,
-                'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
-                'required' => (bool) ($data['required'] ?? false),
-                'api_visible' => is_bool($data['apiVisible'] ?? null) ? $data['apiVisible'] : true,
-                'weight' => is_int($data['weight'] ?? null) ? $data['weight'] : 0,
-                'default_value' => $data['defaultValue'] ?? null,
-                'constraints' => $constraints,
-            ];
-        }
-
-        // Ensure entity types present in entity.schema are included even without config.read
-        foreach ($rawSchemas as $entityType => $bundleMap) {
-            if (!is_string($entityType) || !is_array($bundleMap)) {
-                continue;
-            }
-
-            if (!isset($entityTypeMap[$entityType])) {
-                $entityTypeMap[$entityType] = [
-                    'id' => $entityType,
-                    'label' => $entityType,
-                    'description' => '',
-                    'revisionable' => true,
-                    'translatable' => false,
-                ];
-            }
-        }
-
-        ksort($entityTypeMap, SORT_STRING);
-        ksort($storageMap, SORT_STRING);
-
-        $entityTypes = [];
-        $allBundleNames = [];
-        $totalBundles = 0;
-        $totalInstances = 0;
-
-        foreach ($entityTypeMap as $entityTypeId => $entityTypeMeta) {
-            $compiledBundlesForType = is_array($rawSchemas[$entityTypeId] ?? null) ? $rawSchemas[$entityTypeId] : [];
-            $bundleIds = array_values(array_unique([
-                ...array_keys($bundleMetaMap[$entityTypeId] ?? []),
-                ...array_filter(array_keys($compiledBundlesForType), 'is_string'),
-            ]));
-            sort($bundleIds, SORT_STRING);
-
-            $storagesForEntityType = [];
-            foreach ($storageMap as $storageInfo) {
-                if ($storageInfo['entity_type'] === $entityTypeId) {
-                    $storagesForEntityType[] = $storageInfo;
-                }
-            }
-
-            $bundles = [];
-            foreach ($bundleIds as $bundleId) {
-                $compiled = is_array($compiledBundlesForType[$bundleId] ?? null)
-                    ? $compiledBundlesForType[$bundleId]
-                    : [];
-                $meta = $bundleMetaMap[$entityTypeId][$bundleId] ?? null;
-
-                $bundleLabel = $meta !== null
-                    ? $meta['label']
-                    : (is_string($compiled['title'] ?? null) && $compiled['title'] !== '' ? $compiled['title'] : $bundleId);
-                $bundleDesc = $meta !== null
-                    ? $meta['description']
-                    : (is_string($compiled['description'] ?? null) ? $compiled['description'] : '');
-                $defaultState = $meta !== null ? $meta['default_state'] : WorkflowState::Draft->value;
-                $compiledLabelTemplate = $compiled['x-phrame-label-template'] ?? null;
-                $labelTemplate = $meta !== null
-                    ? $meta['label_template']
-                    : (is_string($compiledLabelTemplate) && trim($compiledLabelTemplate) !== ''
-                        ? trim($compiledLabelTemplate)
-                        : null);
-
-                $properties = is_array($compiled['properties'] ?? null) ? $compiled['properties'] : [];
-                $requiredFields = is_array($compiled['required'] ?? null) ? $compiled['required'] : [];
-                $requiredLookup = [];
-                foreach ($requiredFields as $reqField) {
-                    if (is_string($reqField)) {
-                        $requiredLookup[$reqField] = true;
-                    }
-                }
-
-                $fields = [];
-                $attachedFieldNames = [];
-                foreach ($properties as $fieldName => $propSchema) {
-                    if (!is_string($fieldName) || !is_array($propSchema)) {
-                        continue;
-                    }
-
-                    $attachedFieldNames[$fieldName] = true;
-                    $storageInfo = $storageMap[$entityTypeId . '.' . $fieldName] ?? null;
-                    $instMeta = $instanceMetaMap[$entityTypeId][$bundleId][$fieldName] ?? null;
-
-                    $fieldType = $storageInfo !== null
-                        ? $storageInfo['type']
-                        : self::inferSchemaType($propSchema);
-                    $cardinalityLabel = $storageInfo !== null
-                        ? $storageInfo['cardinality_label']
-                        : (($propSchema['type'] ?? null) === 'array' ? 'Multiple' : 'Single (1)');
-
-                    $weight = is_int($propSchema['x-phrame-weight'] ?? null)
-                        ? $propSchema['x-phrame-weight']
-                        : ($instMeta !== null ? $instMeta['weight'] : 0);
-
-                    $fields[] = [
-                        'name' => $fieldName,
-                        'label' => $instMeta !== null
-                            ? $instMeta['label']
-                            : (is_string($propSchema['title'] ?? null) && $propSchema['title'] !== '' ? $propSchema['title'] : $fieldName),
-                        'description' => $instMeta !== null
-                            ? $instMeta['description']
-                            : (is_string($propSchema['description'] ?? null) ? $propSchema['description'] : ''),
-                        'type' => $fieldType,
-                        'weight' => $weight,
-                        'required' => $instMeta !== null ? $instMeta['required'] : isset($requiredLookup[$fieldName]),
-                        'cardinality' => $cardinalityLabel,
-                        'api_visible' => $instMeta !== null ? $instMeta['api_visible'] : true,
-                        'default_value' => $instMeta !== null ? $instMeta['default_value'] : ($propSchema['default'] ?? null),
-                        'constraints' => $instMeta !== null ? $instMeta['constraints'] : [],
-                        'has_config_metadata' => $instMeta !== null && $storageInfo !== null,
-                    ];
-                }
-
-                usort(
-                    $fields,
-                    static fn(array $a, array $b): int => ($a['weight'] <=> $b['weight']) ?: strcmp($a['name'], $b['name']),
-                );
-
-                $reusableStorages = [];
-                foreach ($storagesForEntityType as $storageInfo) {
-                    if (!isset($attachedFieldNames[$storageInfo['name']])) {
-                        $reusableStorages[] = [
-                            'name' => $storageInfo['name'],
-                            'type' => $storageInfo['type'],
-                            'cardinality_label' => $storageInfo['cardinality_label'],
-                        ];
-                    }
-                }
-
-                $totalInstances += count($fields);
-                ++$totalBundles;
-                $allBundleNames[] = $bundleId;
-
-                $bundles[] = [
-                    'id' => $bundleId,
-                    'label' => $bundleLabel,
-                    'description' => $bundleDesc,
-                    'default_state' => $defaultState,
-                    'label_template' => $labelTemplate,
-                    'fields' => $fields,
-                    'reusable_storages' => $reusableStorages,
-                    'schema_json' => $this->diffViewBuilder->encodeCanonicalJson($compiled),
-                ];
-            }
-
-            $entityTypes[] = [
-                'id' => $entityTypeMeta['id'],
-                'label' => $entityTypeMeta['label'],
-                'description' => $entityTypeMeta['description'],
-                'revisionable' => $entityTypeMeta['revisionable'],
-                'translatable' => $entityTypeMeta['translatable'],
-                'bundles' => $bundles,
-            ];
-        }
-
-        $fieldStorages = array_values($storageMap);
-        $uniqueBundleNames = array_values(array_unique($allBundleNames));
-        sort($uniqueBundleNames, SORT_STRING);
-
-        return [
-            'entity_types' => $entityTypes,
-            'field_storages' => $fieldStorages,
-            'bundle_names' => $uniqueBundleNames,
-            'stats' => [
-                'entity_type_count' => count($entityTypes),
-                'bundle_count' => $totalBundles,
-                'field_storage_count' => count($fieldStorages),
-                'field_instance_count' => $totalInstances,
-            ],
-        ];
-    }
-
-    /**
-     * Loads the existing `defaultValue` of a field instance via OperationBus (`config.get`)
-     * so editing label/weight/constraints through the Admin UI does not silently wipe it to `null`.
-     *
-     * When `config.read` is denied and the field instance already exists (or existence cannot be
-     * verified), returns `forbidden: true` so the caller fails closed with 403 rather than wiping data.
-     *
-     * @return array{forbidden: bool, default_value: mixed}
-     */
-    private function resolveExistingFieldInstanceDefaultValue(
-        ExecutionContext $context,
-        string $entityType,
-        string $bundle,
-        string $fieldName,
-    ): array {
-        try {
-            $getResult = $this->operationBus->execute(new OperationRequest(
-                operation: 'config.get',
-                input: [
-                    'name' => sprintf(
-                        '%s%s.%s.%s',
-                        FieldInstanceConfigSchemaProvider::PREFIX,
-                        $entityType,
-                        $bundle,
-                        $fieldName,
-                    ),
-                ],
-                context: $context,
-            ));
-        } catch (AuthorizationException) {
-            return [
-                'forbidden' => $this->fieldInstanceExistsOrUnknownInSchema($context, $entityType, $bundle, $fieldName),
-                'default_value' => null,
-            ];
-        } catch (ValidationException|OperationNotFoundException|ConfigException) {
-            return ['forbidden' => false, 'default_value' => null];
-        }
-
-        $data = $getResult->data['data'] ?? null;
-        if (!is_array($data)) {
-            return ['forbidden' => false, 'default_value' => null];
-        }
-
-        return [
-            'forbidden' => false,
-            'default_value' => $data['defaultValue'] ?? null,
-        ];
-    }
-
-    /**
-     * Checks via `entity.schema` whether a field instance already exists on the bundle.
-     * Returns `true` if the field exists or if `entity.schema` authorization fails (fail closed).
-     */
-    private function fieldInstanceExistsOrUnknownInSchema(
-        ExecutionContext $context,
-        string $entityType,
-        string $bundle,
-        string $fieldName,
-    ): bool {
-        try {
-            $schemaResult = $this->operationBus->execute(new OperationRequest(
-                operation: 'entity.schema',
-                input: [
-                    'entity_type' => $entityType,
-                    'bundle' => $bundle,
-                ],
-                context: $context,
-            ));
-        } catch (AuthorizationException) {
-            return true;
-        } catch (EntityException|ValidationException|OperationNotFoundException) {
-            return false;
-        }
-
-        $schema = $schemaResult->data['schema'] ?? null;
-        if (!is_array($schema) || !is_array($schema['properties'] ?? null)) {
-            return false;
-        }
-
-        return array_key_exists($fieldName, $schema['properties']);
-    }
-
-    /**
-     * Looks up the field type of a field storage via OperationBus (`config.get`) when not passed explicitly.
-     */
-    private function resolveStorageFieldType(ExecutionContext $context, string $entityType, string $fieldName): string
-    {
-        if ($entityType === '' || $fieldName === '') {
-            return '';
-        }
-
-        try {
-            $getResult = $this->operationBus->execute(new OperationRequest(
-                operation: 'config.get',
-                input: ['name' => sprintf('%s%s.%s', FieldStorageConfigSchemaProvider::PREFIX, $entityType, $fieldName)],
-                context: $context,
-            ));
-        } catch (AuthorizationException|OperationNotFoundException|ConfigException) {
-            return '';
-        }
-
-        if (($getResult->data['exists'] ?? false) === true && is_array($getResult->data['data'] ?? null)) {
-            $type = $getResult->data['data']['type'] ?? null;
-
-            return is_string($type) ? $type : '';
-        }
-
-        return '';
     }
 
     private function hasOperation(string $operationName): bool
@@ -2227,77 +1544,6 @@ final readonly class SchemaAdminController
         }
 
         return array_key_exists('weight', $instances['items']['properties']);
-    }
-
-    /**
-     * @param list<array{
-     *     id: string,
-     *     label: string,
-     *     description: string,
-     *     revisionable: bool,
-     *     translatable: bool,
-     *     bundles: list<array{
-     *         id: string,
-     *         label: string,
-     *         description: string,
-     *         default_state: string,
-     *         label_template: ?string,
-     *         fields: list<array{
-     *             name: string,
-     *             label: string,
-     *             description: string,
-     *             type: string,
-     *             weight: int,
-     *             required: bool,
-     *             cardinality: string,
-     *             api_visible: bool,
-     *             default_value: mixed,
-     *             constraints: array<string, mixed>,
-     *             has_config_metadata: bool,
-     *         }>,
-     *         reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
-     *         schema_json: string,
-     *     }>,
-     * }> $entityTypes
-     *
-     * @return array{
-     *     id: string,
-     *     label: string,
-     *     description: string,
-     *     default_state: string,
-     *     label_template: ?string,
-     *     fields: list<array{
-     *         name: string,
-     *         label: string,
-     *         description: string,
-     *         type: string,
-     *         weight: int,
-     *         required: bool,
-     *         cardinality: string,
-     *         api_visible: bool,
-     *         default_value: mixed,
-     *         constraints: array<string, mixed>,
-     *         has_config_metadata: bool,
-     *     }>,
-     *     reusable_storages: list<array{name: string, type: string, cardinality_label: string}>,
-     *     schema_json: string,
-     * }|null
-     */
-    private static function findBundleInModel(array $entityTypes, string $entityTypeId, string $bundleId): ?array
-    {
-        foreach ($entityTypes as $et) {
-            if ($et['id'] !== $entityTypeId) {
-                continue;
-            }
-
-            foreach ($et['bundles'] as $bundle) {
-                if ($bundle['id'] === $bundleId) {
-                    return $bundle;
-                }
-            }
-        }
-
-        return null;
     }
 
     private static function formatDeleteImpactSummary(string $operation, mixed $rawImpact): ?string
@@ -2343,81 +1589,6 @@ final readonly class SchemaAdminController
         return null;
     }
 
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function loadConfigEntriesByPrefix(ExecutionContext $context, string $prefix): array
-    {
-        try {
-            $listResult = $this->operationBus->execute(new OperationRequest(
-                operation: 'config.list',
-                input: ['prefix' => $prefix],
-                context: $context,
-            ));
-        } catch (AuthorizationException|OperationNotFoundException|ConfigException) {
-            return [];
-        }
-
-        $names = is_array($listResult->data['names'] ?? null) ? $listResult->data['names'] : [];
-        $entries = [];
-
-        foreach ($names as $name) {
-            if (!is_string($name)) {
-                continue;
-            }
-
-            try {
-                $getResult = $this->operationBus->execute(new OperationRequest(
-                    operation: 'config.get',
-                    input: ['name' => $name],
-                    context: $context,
-                ));
-            } catch (AuthorizationException|OperationNotFoundException|ConfigException) {
-                continue;
-            }
-
-            if (($getResult->data['exists'] ?? false) === true && is_array($getResult->data['data'] ?? null)) {
-                $entries[] = self::normalizeStringKeyedArray($getResult->data['data']);
-            }
-        }
-
-        return $entries;
-    }
-
-    /**
-     * @return list<array{type: string, label: string}>
-     */
-    private function resolveFieldTypeOptions(): array
-    {
-        $options = [];
-        foreach (self::BUILTIN_FIELD_TYPES as $type => $label) {
-            $options[$type] = [
-                'type' => $type,
-                'label' => $label,
-            ];
-        }
-
-        if ($this->fieldTypeRegistry !== null) {
-            $customTypes = [];
-            foreach ($this->fieldTypeRegistry->all() as $fieldType) {
-                $typeName = $fieldType->type();
-                if (!isset($options[$typeName])) {
-                    $customTypes[] = $typeName;
-                }
-            }
-            sort($customTypes, SORT_STRING);
-
-            foreach ($customTypes as $typeName) {
-                $options[$typeName] = [
-                    'type' => $typeName,
-                    'label' => ucwords(str_replace('_', ' ', $typeName)),
-                ];
-            }
-        }
-
-        return array_values($options);
-    }
-
     private function renderForbidden(ServerRequestInterface $request, string $message): ResponseInterface
     {
         return $this->responder->forbidden($request, $message);
@@ -2426,27 +1597,6 @@ final readonly class SchemaAdminController
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
         return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        return RequestHelper::extractFormData($request);
-    }
-
-    /**
-     * @param array<array-key, mixed> $form
-     */
-    private static function stringParam(array $form, string $key): string
-    {
-        return RequestHelper::stringParam($form, $key);
-    }
-
-    private static function isTruthyFlag(mixed $value): bool
-    {
-        return RequestHelper::isTruthyFlag($value);
     }
 
     /**
@@ -2464,76 +1614,7 @@ final readonly class SchemaAdminController
             return sprintf('%s must be a JSON object (e.g. {"maxLength": 255}).', $fieldLabel);
         }
 
-        return self::normalizeStringKeyedArray($decoded);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function extractValidationMessages(ValidationException $exception): array
-    {
-        return RequestHelper::extractValidationMessages($exception);
-    }
-
-    /**
-     * @return array{before: array<string, mixed>|null, after: array<string, mixed>|null}
-     */
-    private static function extractObjectDiffArrays(mixed $rawDiff): array
-    {
-        if (!is_array($rawDiff)) {
-            return ['before' => null, 'after' => null];
-        }
-
-        $before = is_array($rawDiff['before'] ?? null) ? self::normalizeStringKeyedArray($rawDiff['before']) : null;
-        $after = is_array($rawDiff['after'] ?? null) ? self::normalizeStringKeyedArray($rawDiff['after']) : null;
-
-        return [
-            'before' => $before,
-            'after' => $after,
-        ];
-    }
-
-    /**
-     * @param array<array-key, mixed> $input
-     *
-     * @return array<string, mixed>
-     */
-    private static function normalizeStringKeyedArray(array $input): array
-    {
-        $normalized = [];
-        foreach ($input as $key => $value) {
-            $normalized[(string) $key] = $value;
-        }
-
-        return $normalized;
-    }
-
-    private static function formatCardinality(int $cardinality): string
-    {
-        if ($cardinality === FieldStorageDefinition::UNLIMITED_CARDINALITY) {
-            return 'Unlimited (-1)';
-        }
-
-        if ($cardinality === 1) {
-            return 'Single (1)';
-        }
-
-        return sprintf('Up to %d', $cardinality);
-    }
-
-    /**
-     * @param array<array-key, mixed> $propSchema
-     */
-    private static function inferSchemaType(array $propSchema): string
-    {
-        $type = $propSchema['type'] ?? null;
-        if ($type === 'array' && is_array($propSchema['items'] ?? null)) {
-            $itemType = $propSchema['items']['type'] ?? null;
-
-            return is_string($itemType) ? $itemType . '[]' : 'array';
-        }
-
-        return is_string($type) ? $type : 'mixed';
+        return DiffViewBuilder::normalizeStringKeyedArray($decoded);
     }
 
     /**

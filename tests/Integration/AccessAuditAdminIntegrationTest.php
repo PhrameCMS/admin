@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Admin\Http\AgentTokenAdminController;
 use PhrameCms\Admin\Http\AuditAdminController;
 use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Config\ConfigModule;
@@ -35,11 +36,16 @@ use PhrameCms\User\Contract\SessionAuthenticatorInterface;
 use PhrameCms\User\Contract\TokenAuthenticatorInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Exception\UserException;
+use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionCookie;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
+use PhrameCms\User\Security\AuthenticatedActor;
 use PhrameCms\User\UserModule;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use ReflectionMethod;
+use SensitiveParameter;
 
 final class AccessAuditAdminIntegrationTest extends TestCase
 {
@@ -1505,6 +1511,68 @@ final class AccessAuditAdminIntegrationTest extends TestCase
             ->withParsedBody($body);
 
         return $this->httpKernel->handle($request);
+    }
+
+    public function testMcpSnippetHelpersStripUriUserInfoAndMarkPlaintextTokenSensitive(): void
+    {
+        // 1. Both MCP snippet helpers carry #[SensitiveParameter] on $plaintextToken
+        foreach (['buildStreamableHttpMcpSnippet', 'buildStdioMcpSnippet'] as $methodName) {
+            $method = new ReflectionMethod(AgentTokenAdminController::class, $methodName);
+            $tokenParam = null;
+            foreach ($method->getParameters() as $param) {
+                if ($param->getName() === 'plaintextToken') {
+                    $tokenParam = $param;
+                    break;
+                }
+            }
+            self::assertNotNull($tokenParam, sprintf('Expected $plaintextToken parameter on %s().', $methodName));
+            self::assertNotEmpty(
+                $tokenParam->getAttributes(SensitiveParameter::class),
+                sprintf('Expected #[SensitiveParameter] on %s($plaintextToken).', $methodName),
+            );
+        }
+
+        // 2. Streamable HTTP MCP snippet excludes URI userinfo and preserves host + non-standard port
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+        $request = $this->psr17
+            ->createServerRequest('POST', 'https://secret_user:top_secret@cms.example.test:8443/admin/agent-tokens/create')
+            ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminCookie])
+            ->withHeader('X-CSRF-Token', $adminCsrf)
+            ->withParsedBody([
+                '_csrf' => $adminCsrf,
+                'name' => 'userinfo-hardening-bot',
+                'scopes' => ['schema.read'],
+                'ttl_hours' => '24',
+            ]);
+
+        $response = $this->httpKernel->handle($request);
+        self::assertSame(201, $response->getStatusCode());
+        $html = (string) $response->getBody();
+        self::assertStringContainsString('https://cms.example.test:8443/mcp', $html);
+        self::assertStringNotContainsString('secret_user', $html);
+        self::assertStringNotContainsString('top_secret', $html);
+    }
+
+    public function testAccessAdminControllerFacadeDelegatesToSubDomainControllers(): void
+    {
+        $facade = $this->kernel->container()->get(AccessAdminController::class);
+        self::assertInstanceOf(AccessAdminController::class, $facade);
+
+        $adminActor = new AuthenticatedActor(
+            id: 'usr_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+
+        $withActor = fn(string $method, string $path, array $body = []): ServerRequestInterface => $this->psr17
+            ->createServerRequest($method, 'http://localhost' . $path)
+            ->withAttribute(BearerAuthMiddleware::ACTOR_ATTRIBUTE, $adminActor)
+            ->withParsedBody($body);
+
+        self::assertSame(200, $facade->users($withActor('GET', '/admin/users'))->getStatusCode());
+        self::assertSame(200, $facade->account($withActor('GET', '/admin/account'))->getStatusCode());
+        self::assertSame(200, $facade->roles($withActor('GET', '/admin/roles'))->getStatusCode());
+        self::assertSame(200, $facade->agentTokens($withActor('GET', '/admin/agent-tokens'))->getStatusCode());
     }
 
     /**

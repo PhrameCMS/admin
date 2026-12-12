@@ -7,7 +7,7 @@ namespace PhrameCms\Admin\Http;
 use DateTimeInterface;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Security\ActorType;
-use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\Routing\Middleware\CsrfMiddleware;
 use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\SessionAuthenticatorInterface;
@@ -78,7 +78,7 @@ final readonly class AuthController
 
     public function loginSubmit(ServerRequestInterface $request): ResponseInterface
     {
-        $form = self::extractFormData($request);
+        $form = RequestHelper::extractFormData($request);
         $rawUsername = $form['username'] ?? null;
         $rawPassword = $form['password'] ?? null;
 
@@ -156,7 +156,7 @@ final readonly class AuthController
             );
         }
 
-        $rawToken = self::extractRouteParam($request, 'token');
+        $rawToken = trim(RequestHelper::routeParam($request, 'token'));
         if ($rawToken === '') {
             return $this->oneTimeLoginErrorResponse(
                 'This one-time login link is invalid or unavailable. Please sign in normally or request a new link.',
@@ -212,7 +212,7 @@ final readonly class AuthController
             );
         }
 
-        $form = self::extractFormData($request);
+        $form = RequestHelper::extractFormData($request);
         $rawToken = $form['token'] ?? null;
         $token = is_string($rawToken) ? trim($rawToken) : '';
 
@@ -313,18 +313,6 @@ final readonly class AuthController
         return $this->dashboardPath;
     }
 
-    private static function extractRouteParam(ServerRequestInterface $request, string $name): string
-    {
-        $params = $request->getAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE);
-        if (!is_array($params)) {
-            return '';
-        }
-
-        $value = $params[$name] ?? null;
-
-        return is_string($value) ? trim($value) : '';
-    }
-
     private static function extractCsrfToken(ServerRequestInterface $request): string
     {
         $token = $request->getAttribute(CsrfMiddleware::TOKEN_ATTRIBUTE);
@@ -347,30 +335,5 @@ final readonly class AuthController
         }
 
         return strtolower($request->getUri()->getScheme()) === 'https';
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        $parsedBody = $request->getParsedBody();
-
-        if (is_array($parsedBody) && $parsedBody !== []) {
-            return $parsedBody;
-        }
-
-        $contentType = strtolower($request->getHeaderLine('Content-Type'));
-        if (str_contains($contentType, 'application/x-www-form-urlencoded')) {
-            $rawBody = (string) $request->getBody();
-            if ($rawBody !== '') {
-                $decoded = [];
-                parse_str($rawBody, $decoded);
-
-                return $decoded;
-            }
-        }
-
-        return is_array($parsedBody) ? $parsedBody : [];
     }
 }

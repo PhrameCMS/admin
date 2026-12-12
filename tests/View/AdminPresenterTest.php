@@ -71,4 +71,32 @@ final class AdminPresenterTest extends TestCase
         self::assertSame('iOS App', AdminPresenter::humanizeEnumValue('iOS App'));
         self::assertSame('', AdminPresenter::humanizeEnumValue('  '));
     }
+
+    public function testFormatsActorTypeLabelsAndResolvesEntityDisplayLabels(): void
+    {
+        self::assertSame('AI Agent', AdminPresenter::actorTypeLabel('agent'));
+        self::assertSame('Human', AdminPresenter::actorTypeLabel('human'));
+        self::assertSame('System', AdminPresenter::actorTypeLabel('system'));
+        self::assertSame('Webhook', AdminPresenter::actorTypeLabel('webhook'));
+        self::assertSame('Unknown', AdminPresenter::actorTypeLabel(''));
+
+        self::assertSame(
+            'Custom Label',
+            AdminPresenter::resolveEntityDisplayLabel(['displayLabel' => 'Custom Label'], ['title' => 'Ignored'], 'fallback'),
+        );
+        self::assertSame(
+            'Article Headline',
+            AdminPresenter::resolveEntityDisplayLabel(['displayLabel' => '   '], ['title' => 'Article Headline'], 'fallback'),
+        );
+        self::assertSame(
+            'my-slug',
+            AdminPresenter::resolveEntityDisplayLabel([], ['slug' => 'my-slug'], 'fallback'),
+        );
+        self::assertSame(
+            'fallback-id',
+            AdminPresenter::resolveEntityDisplayLabel([], ['title' => '  '], 'fallback-id'),
+        );
+        self::assertSame('My Name', AdminPresenter::extractDisplayTitle(['name' => 'My Name'], 'fb'));
+        self::assertSame('My Label', AdminPresenter::extractDisplayTitle(['label' => 'My Label'], 'fb'));
+    }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
+use PhrameCms\Admin\View\AdminPresenter;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
@@ -17,7 +18,6 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\Http\RequestHelper;
-use PhrameCms\Routing\HttpKernel;
 use PhrameCms\User\Http\HttpRequestContext;
 use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
@@ -89,7 +89,7 @@ final readonly class ProposalAdminController
                 request: $request,
                 status: 422,
                 title: 'Invalid Proposal Filter',
-                message: implode(' ', self::extractValidationMessages($exception)),
+                message: implode(' ', RequestHelper::extractValidationMessages($exception)),
             );
         }
 
@@ -143,7 +143,7 @@ final readonly class ProposalAdminController
     public function view(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-proposals-view');
-        $proposalId = self::routeParam($request, 'id');
+        $proposalId = trim(RequestHelper::routeParam($request, 'id'));
         if ($proposalId === '') {
             return $this->responder->error($request, 404, 'Not Found', 'Proposal ID is required.');
         }
@@ -170,7 +170,7 @@ final readonly class ProposalAdminController
     public function approve(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-proposals-approve');
-        $proposalId = self::routeParam($request, 'id');
+        $proposalId = trim(RequestHelper::routeParam($request, 'id'));
         if ($proposalId === '') {
             return $this->responder->error($request, 404, 'Not Found', 'Proposal ID is required.');
         }
@@ -179,10 +179,10 @@ final readonly class ProposalAdminController
             return $this->renderUnavailable($request);
         }
 
-        $form = self::extractFormData($request);
-        $reviewNote = self::stringParam($form, 'review_note');
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
-        $force = self::isTruthyFlag($form['force'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $reviewNote = RequestHelper::stringParam($form, 'review_note');
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
+        $force = RequestHelper::isTruthyFlag($form['force'] ?? null);
 
         $input = [
             'id' => $proposalId,
@@ -213,7 +213,7 @@ final readonly class ProposalAdminController
                 request: $request,
                 context: $context,
                 proposalId: $proposalId,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 approveNote: $reviewNote,
                 status: 422,
             );
@@ -340,7 +340,7 @@ final readonly class ProposalAdminController
     public function reject(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-proposals-reject');
-        $proposalId = self::routeParam($request, 'id');
+        $proposalId = trim(RequestHelper::routeParam($request, 'id'));
         if ($proposalId === '') {
             return $this->responder->error($request, 404, 'Not Found', 'Proposal ID is required.');
         }
@@ -349,8 +349,8 @@ final readonly class ProposalAdminController
             return $this->renderUnavailable($request);
         }
 
-        $form = self::extractFormData($request);
-        $reviewNote = self::stringParam($form, 'review_note');
+        $form = RequestHelper::extractFormData($request);
+        $reviewNote = RequestHelper::stringParam($form, 'review_note');
 
         $input = ['id' => $proposalId];
         if ($reviewNote !== '') {
@@ -372,7 +372,7 @@ final readonly class ProposalAdminController
                 request: $request,
                 context: $context,
                 proposalId: $proposalId,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 rejectNote: $reviewNote,
                 status: 422,
             );
@@ -442,7 +442,7 @@ final readonly class ProposalAdminController
                 request: $request,
                 status: 422,
                 title: 'Invalid Proposal Request',
-                message: implode(' ', self::extractValidationMessages($exception)),
+                message: implode(' ', RequestHelper::extractValidationMessages($exception)),
             );
         } catch (CoreException $exception) {
             if (self::isNotFoundException($exception)) {
@@ -649,12 +649,7 @@ final readonly class ProposalAdminController
             'proposed_by' => $proposedBy,
             'proposed_by_label' => $this->resolveActorLabel($proposedBy, $proposedByType),
             'proposed_by_type' => $proposedByType,
-            'proposed_by_type_label' => match ($proposedByType) {
-                ActorType::Agent->value => 'AI Agent',
-                ActorType::Human->value => 'Human',
-                ActorType::System->value => 'System',
-                default => ucfirst($proposedByType !== '' ? $proposedByType : 'Unknown'),
-            },
+            'proposed_by_type_label' => AdminPresenter::actorTypeLabel($proposedByType),
             'on_behalf_of' => $onBehalfOf,
             'on_behalf_of_label' => $onBehalfOf !== null
                 ? $this->resolveActorLabel($onBehalfOf, ActorType::Human->value)
@@ -707,12 +702,9 @@ final readonly class ProposalAdminController
         }
 
         if (array_key_exists('before', $rawDiff) || array_key_exists('after', $rawDiff)) {
-            $before = is_array($rawDiff['before'] ?? null)
-                ? self::normalizeStringKeyedArray($rawDiff['before'])
-                : null;
-            $after = is_array($rawDiff['after'] ?? null)
-                ? self::normalizeStringKeyedArray($rawDiff['after'])
-                : null;
+            $diffArrays = DiffViewBuilder::extractObjectDiffArrays($rawDiff);
+            $before = $diffArrays['before'];
+            $after = $diffArrays['after'];
             $changed = $before !== $after;
 
             return $this->diffViewBuilder->buildObjectDiff(
@@ -728,7 +720,7 @@ final readonly class ProposalAdminController
             );
         }
 
-        $normalized = self::normalizeStringKeyedArray($rawDiff);
+        $normalized = DiffViewBuilder::normalizeStringKeyedArray($rawDiff);
 
         return $this->diffViewBuilder->buildObjectDiff(
             title: $title,
@@ -843,39 +835,6 @@ final readonly class ProposalAdminController
         ];
     }
 
-    private static function routeParam(ServerRequestInterface $request, string $name): string
-    {
-        $params = $request->getAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE);
-        if (!is_array($params)) {
-            return '';
-        }
-
-        $value = $params[$name] ?? null;
-
-        return is_string($value) ? trim($value) : '';
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        return RequestHelper::extractFormData($request);
-    }
-
-    /**
-     * @param array<array-key, mixed> $form
-     */
-    private static function stringParam(array $form, string $key): string
-    {
-        return RequestHelper::stringParam($form, $key);
-    }
-
-    private static function isTruthyFlag(mixed $value): bool
-    {
-        return RequestHelper::isTruthyFlag($value);
-    }
-
     private static function normalizeStatusTab(mixed $value): string
     {
         if (!is_string($value)) {
@@ -930,28 +889,5 @@ final readonly class ProposalAdminController
         }
 
         return self::STATUS_NOTICES[$status] ?? null;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function extractValidationMessages(ValidationException $exception): array
-    {
-        return RequestHelper::extractValidationMessages($exception);
-    }
-
-    /**
-     * @param array<array-key, mixed> $raw
-     *
-     * @return array<string, mixed>
-     */
-    private static function normalizeStringKeyedArray(array $raw): array
-    {
-        $normalized = [];
-        foreach ($raw as $key => $value) {
-            $normalized[(string) $key] = $value;
-        }
-
-        return $normalized;
     }
 }

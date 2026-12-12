@@ -6,7 +6,7 @@ namespace PhrameCms\Admin\Routing;
 
 use PhrameCms\Admin\AdminModule;
 use PhrameCms\Admin\Exception\AdminException;
-use PhrameCms\Admin\Http\AccessAdminController;
+use PhrameCms\Admin\Http\AgentTokenAdminController;
 use PhrameCms\Admin\Http\AppearanceAdminController;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuditAdminController;
@@ -15,11 +15,12 @@ use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Http\ProposalAdminController;
+use PhrameCms\Admin\Http\RoleAccessAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
+use PhrameCms\Admin\Http\UserAccessAdminController;
 use PhrameCms\Routing\Contract\RouteProviderInterface;
 use PhrameCms\Routing\Route;
 use PhrameCms\Routing\RouteCollection;
-use PhrameCms\User\Http\SessionAuthMiddleware;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -28,7 +29,7 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
 {
     public function __construct(
         private ContainerInterface $container,
-        private string $sessionAuthMiddlewareId = SessionAuthMiddleware::class,
+        private string $sessionAuthMiddlewareId = AdminModule::SESSION_AUTH_MIDDLEWARE_SERVICE,
         private string $loginCsrfMiddlewareId = AdminModule::LOGIN_CSRF_MIDDLEWARE_SERVICE,
     ) {}
 
@@ -263,91 +264,91 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
         $routes->add($this->get(
             'admin.users.index',
             '/admin/users',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->users($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->users($request),
         ));
 
         $routes->add($this->post(
             'admin.users.create',
             '/admin/users/create',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createUser($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->createUser($request),
         ));
 
         $routes->add($this->post(
             'admin.users.assign_role',
             '/admin/users/assign-role',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->assignRole($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->assignRole($request),
         ));
 
         $routes->add($this->post(
             'admin.users.revoke_role',
             '/admin/users/revoke-role',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->revokeRole($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->revokeRole($request),
         ));
 
         $routes->add($this->post(
             'admin.users.update',
             '/admin/users/update',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateUser($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->updateUser($request),
         ));
 
         $routes->add($this->post(
             'admin.users.set_password',
             '/admin/users/set-password',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->setUserPassword($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->setUserPassword($request),
         ));
 
         $routes->add($this->get(
             'admin.account.index',
             '/admin/account',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->account($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->account($request),
         ));
 
         $routes->add($this->post(
             'admin.account.password',
             '/admin/account',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateAccountPassword($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(UserAccessAdminController::class)->updateAccountPassword($request),
         ));
 
         $routes->add($this->get(
             'admin.roles.index',
             '/admin/roles',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->roles($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->roles($request),
         ));
 
         $routes->add($this->post(
             'admin.roles.create',
             '/admin/roles/create',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createRole($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->createRole($request),
         ));
 
         $routes->add($this->post(
             'admin.roles.update',
             '/admin/roles/update',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->updateRole($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->updateRole($request),
         ));
 
         $routes->add($this->post(
             'admin.roles.delete',
             '/admin/roles/delete',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->deleteRole($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->deleteRole($request),
         ));
 
         $routes->add($this->get(
             'admin.agent_tokens.index',
             '/admin/agent-tokens',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->agentTokens($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AgentTokenAdminController::class)->agentTokens($request),
         ));
 
         $routes->add($this->post(
             'admin.agent_tokens.create',
             '/admin/agent-tokens/create',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->createAgentToken($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AgentTokenAdminController::class)->createAgentToken($request),
         ));
 
         $routes->add($this->post(
             'admin.agent_tokens.revoke',
             '/admin/agent-tokens/revoke',
-            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AccessAdminController::class)->revokeAgentToken($request),
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(AgentTokenAdminController::class)->revokeAgentToken($request),
         ));
 
         $routes->add($this->get(

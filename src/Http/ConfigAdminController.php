@@ -15,7 +15,6 @@ use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Routing\Http\RequestHelper;
-use PhrameCms\Routing\HttpKernel;
 use PhrameCms\User\Http\HttpRequestContext;
 use PhrameCms\User\Security\ActorLabelResolver;
 use Psr\Http\Message\ResponseInterface;
@@ -66,7 +65,7 @@ final readonly class ConfigAdminController
 
     public function view(ServerRequestInterface $request): ResponseInterface
     {
-        $name = self::routeParam($request, 'name');
+        $name = RequestHelper::routeParam($request, 'name');
         $context = $this->createExecutionContext($request, 'admin-config-view');
 
         try {
@@ -108,10 +107,10 @@ final readonly class ConfigAdminController
     public function export(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-config-export');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
-        $prefix = self::stringParam($form, 'prefix');
-        $deleteExtra = self::isTruthyFlag($form['delete_extra'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
+        $prefix = RequestHelper::stringParam($form, 'prefix');
+        $deleteExtra = RequestHelper::isTruthyFlag($form['delete_extra'] ?? null);
 
         $input = [
             'delete_extra' => $deleteExtra,
@@ -139,7 +138,7 @@ final readonly class ConfigAdminController
                 request: $request,
                 context: $context,
                 prefix: $prefix,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 status: 422,
             );
         } catch (ConfigException $exception) {
@@ -198,11 +197,11 @@ final readonly class ConfigAdminController
     public function import(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-config-import');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
-        $prefix = self::stringParam($form, 'prefix');
-        $reason = self::stringParam($form, 'reason');
-        $deleteMissing = self::isTruthyFlag($form['delete_missing'] ?? null);
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
+        $prefix = RequestHelper::stringParam($form, 'prefix');
+        $reason = RequestHelper::stringParam($form, 'reason');
+        $deleteMissing = RequestHelper::isTruthyFlag($form['delete_missing'] ?? null);
 
         $input = [
             'delete_missing' => $deleteMissing,
@@ -233,7 +232,7 @@ final readonly class ConfigAdminController
                 request: $request,
                 context: $context,
                 prefix: $prefix,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 status: 422,
             );
         } catch (ConfigException $exception) {
@@ -284,10 +283,10 @@ final readonly class ConfigAdminController
     public function rollback(ServerRequestInterface $request): ResponseInterface
     {
         $context = $this->createExecutionContext($request, 'admin-config-rollback');
-        $form = self::extractFormData($request);
-        $dryRun = self::isTruthyFlag($form['dry_run'] ?? null);
-        $snapshotId = self::stringParam($form, 'snapshot_id');
-        $reason = self::stringParam($form, 'reason');
+        $form = RequestHelper::extractFormData($request);
+        $dryRun = RequestHelper::isTruthyFlag($form['dry_run'] ?? null);
+        $snapshotId = RequestHelper::stringParam($form, 'snapshot_id');
+        $reason = RequestHelper::stringParam($form, 'reason');
 
         $input = [
             'snapshot_id' => $snapshotId,
@@ -316,7 +315,7 @@ final readonly class ConfigAdminController
             return $this->renderConfigPage(
                 request: $request,
                 context: $context,
-                formErrors: self::extractValidationMessages($exception),
+                formErrors: RequestHelper::extractValidationMessages($exception),
                 status: 422,
             );
         } catch (ConfigException $exception) {
@@ -519,47 +518,6 @@ final readonly class ConfigAdminController
     private function createExecutionContext(ServerRequestInterface $request, string $defaultCorrelationId): ExecutionContext
     {
         return HttpRequestContext::fromRequest($request, $defaultCorrelationId)->toExecutionContext();
-    }
-
-    private static function routeParam(ServerRequestInterface $request, string $key): string
-    {
-        $params = $request->getAttribute(HttpKernel::ROUTE_PARAMS_ATTRIBUTE);
-        if (!is_array($params)) {
-            return '';
-        }
-
-        $value = $params[$key] ?? null;
-
-        return is_string($value) ? $value : '';
-    }
-
-    /**
-     * @return array<array-key, mixed>
-     */
-    private static function extractFormData(ServerRequestInterface $request): array
-    {
-        return RequestHelper::extractFormData($request);
-    }
-
-    /**
-     * @param array<array-key, mixed> $form
-     */
-    private static function stringParam(array $form, string $key): string
-    {
-        return RequestHelper::stringParam($form, $key);
-    }
-
-    private static function isTruthyFlag(mixed $value): bool
-    {
-        return RequestHelper::isTruthyFlag($value);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function extractValidationMessages(ValidationException $exception): array
-    {
-        return RequestHelper::extractValidationMessages($exception);
     }
 
     /**
