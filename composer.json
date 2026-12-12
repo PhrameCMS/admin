@@ -1,6 +1,6 @@
 {
     "name": "phramecms/admin",
-    "description": "Server-rendered Twig Admin UI module for PhrameCMS.",
+    "description": "Server-rendered Admin UI module for PhrameCMS.",
     "type": "library",
     "license": "MIT",
     "require": {
@@ -11,14 +11,25 @@
         "phramecms/form": "^0.3 || dev-main",
         "phramecms/routing": "^0.2.1",
         "phramecms/theme": "^0.3 || dev-main",
-        "phramecms/user": "^0.2"
+        "phramecms/user": "^0.2",
+        "psr/clock": "^1.0",
+        "psr/container": "^2.0",
+        "psr/http-factory": "^1.0",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.95",
         "infection/infection": "^0.35.12",
+        "nyholm/psr7": "^1.8",
+        "phramecms/database": "^0.2",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^13.0",
         "spaze/phpstan-disallowed-calls": "^4.15"
+    },
+    "suggest": {
+        "phramecms/proposal": "Enables the /admin/proposals review queue for inspecting, approving, and rejecting change proposals."
     },
     "autoload": {
         "psr-4": {
