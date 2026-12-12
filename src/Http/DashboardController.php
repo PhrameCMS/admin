@@ -229,31 +229,32 @@ final readonly class DashboardController
             $bundleKey = $entityType . '.' . $bundle;
 
             $draftResult = $this->queryEntitiesByState($context, $entityType, $bundle, $bundleTitle, WorkflowState::Draft);
-            if ($draftResult === null) {
-                $bundleItemCounts[$bundleKey] = null;
-                ++$skippedBundles;
-                continue;
-            }
-
             $inReviewResult = $this->queryEntitiesByState($context, $entityType, $bundle, $bundleTitle, WorkflowState::InReview);
-            if ($inReviewResult === null) {
+            $publishedTotal = $this->countBundleEntities($context, $entityType, $bundle, WorkflowState::Published);
+
+            if ($draftResult === null && $inReviewResult === null && $publishedTotal === null) {
                 $bundleItemCounts[$bundleKey] = null;
                 ++$skippedBundles;
                 continue;
             }
 
-            $publishedTotal = $this->countBundleEntities($context, $entityType, $bundle, WorkflowState::Published);
-            $bundleTotal = $this->countBundleEntities($context, $entityType, $bundle, null);
+            $bundleTotal = $this->countBundleEntities($context, $entityType, $bundle, null) ?? $publishedTotal;
 
             ++$readableBundles;
             $publishedCount += $publishedTotal ?? 0;
-            $draftCount += $draftResult['total'];
-            $inReviewCount += $inReviewResult['total'];
-            $bundleItemCounts[$bundleKey] = $bundleTotal;
-
-            foreach ([...$draftResult['items'], ...$inReviewResult['items']] as $item) {
-                $items[] = $item;
+            if ($draftResult !== null) {
+                $draftCount += $draftResult['total'];
+                foreach ($draftResult['items'] as $item) {
+                    $items[] = $item;
+                }
             }
+            if ($inReviewResult !== null) {
+                $inReviewCount += $inReviewResult['total'];
+                foreach ($inReviewResult['items'] as $item) {
+                    $items[] = $item;
+                }
+            }
+            $bundleItemCounts[$bundleKey] = $bundleTotal;
         }
 
         usort(

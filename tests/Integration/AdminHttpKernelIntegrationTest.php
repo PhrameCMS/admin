@@ -1742,6 +1742,89 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/\sstyle\s*=/i', $layoutSource);
     }
 
+    public function testDashboardShowsPublishedCountForReadPublishedOnlyActor(): void
+    {
+        $this->seedContentAndAuditActivity();
+
+        $bus = $this->kernel->container()->get(OperationBus::class);
+        $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        $users = $this->kernel->container()->get(UserRepositoryInterface::class);
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(OperationBus::class, $bus);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roles);
+        self::assertInstanceOf(UserRepositoryInterface::class, $users);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+
+        $adminCtx = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'user_admin', type: ActorType::Human, roleIds: ['role_admin']),
+            correlationId: 'seed-read-published-dashboard',
+        );
+
+        // Create and publish 2 articles (in addition to the 1 draft + 1 in_review seeded above)
+        foreach (['Published One', 'Published Two'] as $title) {
+            $created = $bus->execute(new OperationRequest('entity.create', [
+                'entity_type' => 'content',
+                'bundle' => 'article',
+                'state' => 'draft',
+                'fields' => ['title' => $title],
+            ], $adminCtx));
+            $entity = $created->data['entity'] ?? null;
+            self::assertIsArray($entity);
+            $id = $entity['id'] ?? null;
+            self::assertIsString($id);
+
+            $bus->execute(new OperationRequest('entity.transition', [
+                'id' => $id,
+                'state' => 'published',
+            ], $adminCtx));
+        }
+
+        // Create a role with schema.read + entity.content.article.read_published ONLY (no .read permission)
+        $roles->save(new Role(
+            id: 'role_published_reader',
+            name: 'published_reader',
+            label: 'Published Content Reader',
+            permissions: ['schema.read', 'entity.content.article.read_published'],
+        ));
+        $now = new DateTimeImmutable('2026-12-12T08:00:00Z', new DateTimeZone('UTC'));
+        $users->save(new User(
+            id: 'user_published_reader',
+            username: 'published_reader',
+            email: 'published-reader@example.test',
+            active: true,
+            roleIds: ['role_published_reader'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: password_hash('published-reader-secret', PASSWORD_ARGON2ID),
+        ));
+
+        $session = $authenticator->loginWithPassword('published_reader', 'published-reader-secret');
+        $response = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+        );
+
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+
+        // Published Content KPI shows 2 (non-zero, not unavailable dash)
+        self::assertMatchesRegularExpression(
+            '/<p class="kpi-label">Published Content<\/p>\s*<p class="kpi-value">2<\/p>/',
+            $html,
+        );
+        // Drafts & In Review KPI remains 0 (does not leak draft or in_review counts)
+        self::assertMatchesRegularExpression(
+            '/<p class="kpi-label">Drafts &amp; In Review<\/p>\s*<p class="kpi-value">0<\/p>/',
+            $html,
+        );
+        // Bundle table row displays item count 2 for content.article
+        self::assertMatchesRegularExpression(
+            '#href="/admin/content/content/article"[\s\S]*?<td><code>content</code></td>\s*<td>2</td>#',
+            $html,
+        );
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(
