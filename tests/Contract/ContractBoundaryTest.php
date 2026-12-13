@@ -15,6 +15,7 @@ use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminTemplateNamespaceProviderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Http\AdminLoggingMiddleware;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AppearanceAdminController;
@@ -89,6 +90,7 @@ final class ContractBoundaryTest extends TestCase
             AdminSettingsResolver::class,
             AdminSettingsSchemaProvider::class,
             AdminMenuItem::class,
+            AdminLoggingMiddleware::class,
             AdminResponder::class,
             AdminRoute::class,
             AdminSecurityHeadersMiddleware::class,

@@ -7,11 +7,15 @@ namespace PhrameCms\Admin\Http;
 use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
+use PhrameCms\Admin\Internal\AdminLoggedExceptionScope;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\DisplayableInterface;
+use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Route;
 use PhrameCms\Theme\Asset\AssetRegistry;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
 use PhrameCms\Theme\Contract\ThemeAwareTemplateRendererInterface;
@@ -23,11 +27,13 @@ use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Throwable;
 
 final readonly class AdminResponder implements AdminResponderInterface
 {
     public const string HTML_CONTENT_TYPE = 'text/html; charset=utf-8';
     public const string DEFAULT_BRAND_NAME = 'PhrameCMS';
+    public const string LOG_CHANNEL = 'admin';
 
     private AdminThemeInterface $theme;
     private string $brandName;
@@ -42,6 +48,7 @@ final readonly class AdminResponder implements AdminResponderInterface
         private ?AdminSettingsResolver $settingsResolver = null,
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?AssetRegistry $assetRegistry = null,
+        private ?LoggerChannelFactoryInterface $loggerFactory = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);
@@ -96,7 +103,16 @@ final readonly class AdminResponder implements AdminResponderInterface
             'page_actions' => $pageActions,
         ];
 
-        return $this->renderHtmlResponse($template, array_merge($shared, $context), $status, currentPath: $currentPath);
+        $routeAttr = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
+        $routeName = $routeAttr instanceof Route ? $routeAttr->name : null;
+
+        return $this->renderHtmlResponse(
+            $template,
+            array_merge($shared, $context),
+            $status,
+            currentPath: $currentPath,
+            routeName: $routeName,
+        );
     }
 
     public function error(
@@ -158,13 +174,37 @@ final readonly class AdminResponder implements AdminResponderInterface
         array $context,
         int $status,
         ?string $currentPath,
+        ?string $routeName = null,
     ): ResponseInterface {
         [$themeContext, $activeThemePaths] = $this->resolveThemePresentation($currentPath);
         $mergedContext = array_merge(['theme' => $themeContext], $context);
 
-        $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
-            ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
-            : $this->renderer->render($template, $mergedContext);
+        try {
+            $body = $activeThemePaths !== null && $this->renderer instanceof ThemeAwareTemplateRendererInterface
+                ? $this->renderer->renderWithThemePaths($template, $mergedContext, $activeThemePaths)
+                : $this->renderer->render($template, $mergedContext);
+        } catch (Throwable $exception) {
+            if ($this->loggerFactory !== null) {
+                $logContext = [
+                    'exception' => $exception,
+                    'template' => $template,
+                ];
+                if ($currentPath !== null) {
+                    $logContext['http_path'] = $currentPath;
+                }
+                if ($routeName !== null) {
+                    $logContext['route'] = $routeName;
+                }
+
+                $this->loggerFactory->channel(self::LOG_CHANNEL)->error(
+                    'Failed to render admin template.',
+                    $logContext,
+                );
+                AdminLoggedExceptionScope::markLogged($exception);
+            }
+
+            throw $exception;
+        }
 
         return $this->responseFactory
             ->createResponse($status)
