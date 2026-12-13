@@ -289,6 +289,15 @@ final readonly class AccessControlCatalog
                 ],
             ],
             [
+                'id' => 'logging_diagnostics',
+                'label' => 'Logging & Diagnostics',
+                'description' => 'Inspect operational system logs, prune log storage, and configure logging settings.',
+                'items' => [
+                    ['value' => 'log.read', 'description' => 'View operational system logs'],
+                    ['value' => 'log.admin', 'description' => 'Prune system logs and configure logging settings'],
+                ],
+            ],
+            [
                 'id' => 'proposals',
                 'label' => 'Proposals',
                 'description' => 'Submit, inspect, and review human-in-the-loop change proposals.',
@@ -379,6 +388,15 @@ final readonly class AccessControlCatalog
                 'items' => [
                     ['value' => 'agent_token.read', 'description' => 'View issued AI Agent Tokens'],
                     ['value' => 'audit.read', 'description' => 'View the immutable audit log'],
+                ],
+            ],
+            [
+                'id' => 'logging_diagnostics',
+                'label' => 'Logging & Diagnostics',
+                'description' => 'Inspect operational system logs and manage log retention.',
+                'items' => [
+                    ['value' => 'log.read', 'description' => 'View operational system logs'],
+                    ['value' => 'log.admin', 'description' => 'Prune system logs and configure logging settings'],
                 ],
             ],
             [

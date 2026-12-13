@@ -15,6 +15,7 @@ use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AccessAdminController;
 use PhrameCms\Admin\Http\AccessControlCatalog;
+use PhrameCms\Admin\Http\AdminLoggingMiddleware;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AgentTokenAdminController;
@@ -44,6 +45,7 @@ use PhrameCms\Config\Contract\ConfigSchemaProviderInterface;
 use PhrameCms\Config\Contract\ConfigStorageInterface;
 use PhrameCms\Core\Clock\SystemClock;
 use PhrameCms\Core\Contract\ContainerBuilderInterface;
+use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Core\Contract\ModuleInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Contract\TaggedContainerInterface;
@@ -308,6 +310,16 @@ final readonly class AdminModule implements ModuleInterface
         $builder->tag(AdminSecurityHeadersMiddleware::class, HttpKernel::MIDDLEWARE_TAG, priority: 200);
 
         $builder->singleton(
+            AdminLoggingMiddleware::class,
+            static fn(ContainerInterface $container): AdminLoggingMiddleware => new AdminLoggingMiddleware(
+                loggerFactory: $container->has(LoggerChannelFactoryInterface::class)
+                    ? self::resolveTyped($container, LoggerChannelFactoryInterface::class)
+                    : null,
+            ),
+            [HttpKernel::MIDDLEWARE_TAG],
+        );
+
+        $builder->singleton(
             self::SESSION_AUTH_MIDDLEWARE_SERVICE,
             static fn(ContainerInterface $container): SessionAuthMiddleware => new SessionAuthMiddleware(
                 authenticator: self::resolveTyped($container, SessionAuthenticatorInterface::class),
@@ -409,6 +421,9 @@ final readonly class AdminModule implements ModuleInterface
                 settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
                 actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
                 assetRegistry: self::resolveService($container, self::ASSET_REGISTRY_SERVICE, AssetRegistry::class),
+                loggerFactory: $container->has(LoggerChannelFactoryInterface::class)
+                    ? self::resolveTyped($container, LoggerChannelFactoryInterface::class)
+                    : null,
             ),
         );
         $builder->alias(AdminResponderInterface::class, AdminResponder::class);

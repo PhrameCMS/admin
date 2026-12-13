@@ -1029,7 +1029,7 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertLessThan($customBlockPos, $contentPos);
         self::assertLessThan($taxonomyPos, $customBlockPos);
 
-        // All 6 semantic <fieldset> groups with accessible legends & progressive select-all controls
+        // All 7 semantic <fieldset> groups with accessible legends & progressive select-all controls
         foreach (
             [
                 'content_entities' => 'Content &amp; Entities',
@@ -1037,6 +1037,7 @@ final class AccessAuditAdminIntegrationTest extends TestCase
                 'config_sync' => 'Configuration Sync',
                 'users_roles' => 'Users &amp; Roles',
                 'ai_audit' => 'AI Governance &amp; Audit',
+                'logging_diagnostics' => 'Logging &amp; Diagnostics',
                 'proposals' => 'Proposals',
             ] as $groupId => $legendLabel
         ) {
@@ -1047,6 +1048,31 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         }
         self::assertStringContainsString('data-permission-select-all-wrap hidden', $rolesHtml);
         self::assertStringContainsString('autocomplete="off"', $rolesHtml);
+        self::assertStringContainsString('value="log.read"', $rolesHtml);
+        self::assertStringContainsString('View operational system logs', $rolesHtml);
+        self::assertStringContainsString('value="log.admin"', $rolesHtml);
+        self::assertStringContainsString('Prune system logs and configure logging settings', $rolesHtml);
+
+        $createLogRole = $this->post('/admin/roles/create', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'name' => 'log_operator',
+            'label' => 'Log Operator',
+            'permissions' => ['log.read', 'log.admin'],
+        ]);
+        self::assertSame(302, $createLogRole->getStatusCode());
+
+        $roleRepoForLogs = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepoForLogs);
+        $logOperatorRole = $roleRepoForLogs->findByName('log_operator');
+        self::assertNotNull($logOperatorRole);
+        self::assertSame(['log.read', 'log.admin'], $logOperatorRole->permissions);
+
+        $agentTokensPage = $this->get('/admin/agent-tokens', $adminCookie);
+        self::assertSame(200, $agentTokensPage->getStatusCode());
+        $agentTokensHtml = (string) $agentTokensPage->getBody();
+        self::assertStringContainsString('data-permission-group="logging_diagnostics"', $agentTokensHtml);
+        self::assertStringContainsString('value="log.read"', $agentTokensHtml);
+        self::assertStringContainsString('value="log.admin"', $agentTokensHtml);
 
         // 3. Creating a role with schema.modify checkbox grants /admin/schema mutation access
         $createSchemaRole = $this->post('/admin/roles/create', $adminCookie, [

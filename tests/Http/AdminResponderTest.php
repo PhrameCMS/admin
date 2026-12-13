@@ -4,22 +4,32 @@ declare(strict_types=1);
 
 namespace PhrameCms\Admin\Tests\Http;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Http\AdminResponder;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Tests\Support\CountingConfigStorage;
+use PhrameCms\Admin\Tests\Support\RecordingLoggerChannelFactory;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Admin\View\AdminPresenterFilterProvider;
 use PhrameCms\Core\Contract\ActorInterface;
 use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Form\FormModule;
+use PhrameCms\Routing\HttpKernel;
+use PhrameCms\Routing\Route;
 use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\Exception\TemplateException;
 use PhrameCms\Theme\ThemeRegistry;
+use PhrameCms\User\Http\SessionAuthMiddleware;
+use PhrameCms\User\Model\UserSession;
+use Psr\Http\Message\ResponseInterface;
 
 final class AdminResponderTest extends TestCase
 {
@@ -306,6 +316,96 @@ final class AdminResponderTest extends TestCase
         self::assertStringNotContainsString('javascript:alert', $pageHtml);
         self::assertStringNotContainsString('Bad Action', $pageHtml);
         self::assertStringNotContainsString('onclick=', $pageHtml);
+    }
+
+    public function testLogsTwigTemplateRenderingExceptionOnAdminChannelWithoutLeakingContextSecrets(): void
+    {
+        $loggerFactory = new RecordingLoggerChannelFactory();
+        $renderer = TwigTemplateRenderer::fromLayers(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            filterProviders: [new AdminPresenterFilterProvider()],
+        );
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+            loggerFactory: $loggerFactory,
+        );
+
+        $now = new DateTimeImmutable('2026-12-13T12:00:00Z', new DateTimeZone('UTC'));
+        $secretCsrf = 'csrf-secret-value-must-not-be-logged';
+        $session = new UserSession(
+            id: 'sess_secret_id_123',
+            userId: 'usr_admin',
+            tokenHash: 'hash',
+            csrfToken: $secretCsrf,
+            createdAt: $now,
+            expiresAt: $now->modify('+1 hour'),
+            lastSeenAt: null,
+            revokedAt: null,
+        );
+        $route = new Route('admin.broken.page', ['GET'], '/admin/broken', static fn(): ResponseInterface => new Response(200));
+        $request = $psr17->createServerRequest('GET', 'http://localhost/admin/broken')
+            ->withAttribute(SessionAuthMiddleware::SESSION_ATTRIBUTE, $session)
+            ->withAttribute(HttpKernel::ROUTE_ATTRIBUTE, $route);
+
+        try {
+            $responder->renderPage($request, 'nonexistent_admin_template.html.twig', 'Broken Page', [
+                'secret_token' => 'one-time-secret-xyz',
+            ]);
+            self::fail('Expected TemplateException for missing template.');
+        } catch (TemplateException $exception) {
+            $records = $loggerFactory->recordsForChannel('admin');
+            self::assertCount(1, $records);
+            self::assertSame('error', $records[0]['level']);
+            self::assertSame('Failed to render admin template.', $records[0]['message']);
+            self::assertSame($exception, $records[0]['context']['exception'] ?? null);
+            self::assertSame('nonexistent_admin_template.html.twig', $records[0]['context']['template'] ?? null);
+            self::assertSame('/admin/broken', $records[0]['context']['http_path'] ?? null);
+            self::assertSame('admin.broken.page', $records[0]['context']['route'] ?? null);
+
+            $serialized = json_encode([
+                'message' => $records[0]['message'],
+                'template' => $records[0]['context']['template'] ?? null,
+                'http_path' => $records[0]['context']['http_path'] ?? null,
+                'route' => $records[0]['context']['route'] ?? null,
+                'keys' => array_keys($records[0]['context']),
+            ], JSON_THROW_ON_ERROR);
+            self::assertStringNotContainsString($secretCsrf, $serialized);
+            self::assertStringNotContainsString('sess_secret_id_123', $serialized);
+            self::assertStringNotContainsString('one-time-secret-xyz', $serialized);
+        }
+
+        // Direct html() render failure logs template + exception without http_path or route keys
+        $loggerFactory->clear();
+        try {
+            $responder->html('another_missing.html.twig', ['csrf_token' => $secretCsrf]);
+            self::fail('Expected TemplateException for missing template.');
+        } catch (TemplateException $exception) {
+            $records = $loggerFactory->recordsForChannel('admin');
+            self::assertCount(1, $records);
+            self::assertSame(
+                [
+                    'exception' => $exception,
+                    'template' => 'another_missing.html.twig',
+                ],
+                $records[0]['context'],
+            );
+        }
+
+        // Null loggerFactory still rethrows TemplateException cleanly
+        $responderWithoutLogger = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+        );
+        $this->expectException(TemplateException::class);
+        $responderWithoutLogger->html('missing_without_logger.html.twig');
     }
 
     private function createAllowAllPolicyEnforcer(): PolicyEnforcerInterface

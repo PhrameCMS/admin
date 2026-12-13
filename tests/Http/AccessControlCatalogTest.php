@@ -60,17 +60,21 @@ final class AccessControlCatalogTest extends TestCase
         self::assertNull(AccessControlCatalog::resolveStatusNotice(['status' => 42], ['created' => 'Created.']));
 
         $roleGroups = AccessControlCatalog::buildRolePermissionGroups(['content', 'media_asset']);
-        self::assertCount(6, $roleGroups);
+        self::assertCount(7, $roleGroups);
         $flatRolePerms = AccessControlCatalog::flattenPermissionGroups($roleGroups);
         self::assertContains('entity.media_asset.read', $flatRolePerms);
         self::assertContains('entity.media_asset.delete', $flatRolePerms);
+        self::assertContains('log.read', $flatRolePerms);
+        self::assertContains('log.admin', $flatRolePerms);
         self::assertContains('proposal.review', $flatRolePerms);
         self::assertStringContainsString('Media Asset', $roleGroups[0]['items'][5]['description']);
 
         $agentGroups = AccessControlCatalog::buildAgentScopeGroups(['media_asset']);
-        self::assertCount(6, $agentGroups);
+        self::assertCount(7, $agentGroups);
         $flatAgentScopes = AccessControlCatalog::flattenPermissionGroups($agentGroups);
         self::assertContains('entity.media_asset.update', $flatAgentScopes);
+        self::assertContains('log.read', $flatAgentScopes);
+        self::assertContains('log.admin', $flatAgentScopes);
         self::assertContains('propose.entity.media_asset.create', $flatAgentScopes);
         self::assertContains('propose.entity.media_asset.update', $flatAgentScopes);
         self::assertNotContains('entity.media_asset.delete', $flatAgentScopes);
@@ -83,6 +87,76 @@ final class AccessControlCatalogTest extends TestCase
         self::assertContains('propose.entity.media_asset.update', $presets[1]['scopes']);
         self::assertSame('read_only_auditor', $presets[2]['id']);
         self::assertContains('entity.media_asset.read', $presets[2]['scopes']);
+        self::assertContains('audit.read', $presets[2]['scopes']);
+        self::assertNotContains('log.read', $presets[2]['scopes']);
+        self::assertNotContains('log.admin', $presets[2]['scopes']);
+    }
+
+    public function testLoggingPermissionsAreRegisteredDistinctlyFromAuditReadAndAssignable(): void
+    {
+        $roleGroups = AccessControlCatalog::buildRolePermissionGroups(['content']);
+        $roleGroupsById = [];
+        foreach ($roleGroups as $group) {
+            $roleGroupsById[$group['id']] = $group;
+        }
+
+        self::assertArrayHasKey('ai_audit', $roleGroupsById);
+        self::assertArrayHasKey('logging_diagnostics', $roleGroupsById);
+
+        $auditRoleValues = array_column($roleGroupsById['ai_audit']['items'], 'value');
+        self::assertContains('audit.read', $auditRoleValues);
+        self::assertNotContains('log.read', $auditRoleValues);
+        self::assertNotContains('log.admin', $auditRoleValues);
+
+        self::assertSame('Logging & Diagnostics', $roleGroupsById['logging_diagnostics']['label']);
+        self::assertSame(
+            'Inspect operational system logs, prune log storage, and configure logging settings.',
+            $roleGroupsById['logging_diagnostics']['description'],
+        );
+        self::assertSame(
+            [
+                ['value' => 'log.read', 'description' => 'View operational system logs'],
+                ['value' => 'log.admin', 'description' => 'Prune system logs and configure logging settings'],
+            ],
+            $roleGroupsById['logging_diagnostics']['items'],
+        );
+
+        $agentGroups = AccessControlCatalog::buildAgentScopeGroups(['content']);
+        $agentGroupsById = [];
+        foreach ($agentGroups as $group) {
+            $agentGroupsById[$group['id']] = $group;
+        }
+
+        self::assertArrayHasKey('ai_audit', $agentGroupsById);
+        self::assertArrayHasKey('logging_diagnostics', $agentGroupsById);
+
+        $auditAgentValues = array_column($agentGroupsById['ai_audit']['items'], 'value');
+        self::assertContains('audit.read', $auditAgentValues);
+        self::assertNotContains('log.read', $auditAgentValues);
+        self::assertNotContains('log.admin', $auditAgentValues);
+
+        self::assertSame('Logging & Diagnostics', $agentGroupsById['logging_diagnostics']['label']);
+        self::assertSame(
+            'Inspect operational system logs and manage log retention.',
+            $agentGroupsById['logging_diagnostics']['description'],
+        );
+        self::assertSame(
+            [
+                ['value' => 'log.read', 'description' => 'View operational system logs'],
+                ['value' => 'log.admin', 'description' => 'Prune system logs and configure logging settings'],
+            ],
+            $agentGroupsById['logging_diagnostics']['items'],
+        );
+
+        // Both permissions are assignable via standard token extraction
+        self::assertSame(
+            ['log.read', 'log.admin'],
+            AccessControlCatalog::extractTokenList(['log.read', 'log.admin']),
+        );
+        self::assertSame(
+            ['log.read', 'log.admin'],
+            AccessControlCatalog::extractTokenList(['log.read'], 'log.admin'),
+        );
     }
 
     public function testResolveActorLabelAndHasOperation(): void
