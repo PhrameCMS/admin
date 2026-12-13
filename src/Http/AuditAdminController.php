@@ -343,7 +343,10 @@ final readonly class AuditAdminController
     {
         /** @var list<array{id: string, display: string, kind: string}> $entries */
         $entries = [];
-        $preloadLabels = [];
+        /** @var array<string, string> $userPreloadLabels */
+        $userPreloadLabels = [];
+        /** @var array<string, string> $tokenPreloadLabels */
+        $tokenPreloadLabels = [];
         $hasUsersDirectory = false;
         $hasTokensDirectory = false;
 
@@ -367,7 +370,7 @@ final readonly class AuditAdminController
 
                 $username = is_string($rawUser['username'] ?? null) ? trim($rawUser['username']) : '';
                 $display = $username !== '' ? $username : $id;
-                $preloadLabels[$id] = $display;
+                $userPreloadLabels[$id] = $display;
                 $entries[] = ['id' => $id, 'display' => $display, 'kind' => 'Human'];
             }
         } catch (AuthorizationException|OperationNotFoundException) {
@@ -394,15 +397,19 @@ final readonly class AuditAdminController
 
                 $name = is_string($rawToken['name'] ?? null) ? trim($rawToken['name']) : '';
                 $display = $name !== '' ? $name : $id;
-                $preloadLabels[$id] = $display;
+                $tokenPreloadLabels[$id] = $display;
                 $entries[] = ['id' => $id, 'display' => $display, 'kind' => 'AI Agent'];
             }
         } catch (AuthorizationException|OperationNotFoundException) {
             // Gracefully skip agent token directory if actor lacks agent_token.read.
         }
 
-        if ($preloadLabels !== []) {
-            $this->actorLabelResolver?->preload($preloadLabels);
+        if ($userPreloadLabels !== []) {
+            $this->actorLabelResolver?->preload($userPreloadLabels, ActorType::Human->value);
+        }
+
+        if ($tokenPreloadLabels !== []) {
+            $this->actorLabelResolver?->preload($tokenPreloadLabels, ActorType::Agent->value);
         }
 
         $knownIds = ['system' => true];

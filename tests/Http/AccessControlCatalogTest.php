@@ -9,12 +9,21 @@ use DateTimeZone;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Http\AccessControlCatalog;
 use PhrameCms\Core\Audit\NullAuditLogger;
+use PhrameCms\Core\Contract\OperationInterface;
+use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
 use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Core\Operation\OperationResult;
 use PhrameCms\Core\Schema\JsonSchemaValidator;
+use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
+use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
+use PhrameCms\User\Contract\UserRepositoryInterface;
+use PhrameCms\User\Model\AgentToken;
 use PhrameCms\User\Model\User;
 use PhrameCms\User\Security\ActorLabelResolver;
+use PhrameCms\User\Security\AuthenticatedActor;
 
 final class AccessControlCatalogTest extends TestCase
 {
@@ -110,5 +119,214 @@ final class AccessControlCatalogTest extends TestCase
         $catalogWithoutResolver = new AccessControlCatalog($bus);
         self::assertSame('usr_1', $catalogWithoutResolver->resolveActorLabel('usr_1'));
         self::assertFalse($catalogWithoutResolver->hasOperation('nonexistent.op'));
+    }
+
+    public function testLoadUserOptionsPreloadsTypedHumanLabelsWithoutRepositoryLookups(): void
+    {
+        $now = new DateTimeImmutable('2026-12-13T10:00:00Z', new DateTimeZone('UTC'));
+        /** @var array<string, int> $userCalls */
+        $userCalls = [];
+        /** @var array<string, int> $tokenCalls */
+        $tokenCalls = [];
+
+        $resolver = new ActorLabelResolver(
+            $this->createSpyUserRepository([
+                new User('usr_1', 'repo.alice', 'alice@example.test', true, [], $now, $now),
+                new User('shared_id', 'repo.shared.human', 'shared@example.test', true, [], $now, $now),
+            ], $userCalls),
+            $this->createSpyAgentTokenRepository([
+                new AgentToken('shared_id', 'repo.shared.agent', 'phm_agent_sh', ['user.read'], null, null, null, null, $now),
+            ], $tokenCalls),
+        );
+
+        $registry = new OperationRegistry([
+            self::stubListOperation('user.list', [
+                'users' => [
+                    ['id' => 'usr_1', 'username' => 'alice.from.list', 'email' => 'alice@example.test'],
+                    ['id' => 'shared_id', 'username' => 'human.from.list', 'email' => 'shared@example.test'],
+                ],
+            ]),
+        ]);
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+
+        $catalog = new AccessControlCatalog($bus, $resolver, $registry);
+        $context = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'usr_admin', type: ActorType::Human),
+            correlationId: 'test-load-user-options',
+        );
+
+        $options = $catalog->loadUserOptions($context);
+        self::assertCount(2, $options);
+        self::assertSame('usr_1', $options[0]['id']);
+        self::assertSame('alice.from.list', $options[0]['username']);
+
+        // Typed human lookups hit the preloaded cache with zero user repository queries
+        self::assertSame('alice.from.list', $catalog->resolveActorLabel('usr_1', ActorType::Human->value));
+        self::assertSame('human.from.list', $catalog->resolveActorLabel('shared_id', ActorType::Human->value));
+        self::assertSame([], $userCalls);
+        self::assertSame([], $tokenCalls);
+
+        // Agent lookup for colliding ID must not be polluted by human preload and hits the token repository
+        self::assertSame('repo.shared.agent', $catalog->resolveActorLabel('shared_id', ActorType::Agent->value));
+        self::assertSame([], $userCalls);
+        self::assertSame(['shared_id' => 1], $tokenCalls);
+
+        // Empty user list returns empty options cleanly without throwing or querying repos
+        $emptyRegistry = new OperationRegistry([
+            self::stubListOperation('user.list', ['users' => []]),
+        ]);
+        $emptyBus = new OperationBus(
+            registry: $emptyRegistry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $emptyCatalog = new AccessControlCatalog($emptyBus, new ActorLabelResolver(), $emptyRegistry);
+        self::assertSame([], $emptyCatalog->loadUserOptions($context));
+    }
+
+    /**
+     * @param array<string, mixed> $responseData
+     */
+    private static function stubListOperation(string $name, array $responseData): OperationInterface
+    {
+        return new class ($name, $responseData) implements OperationInterface {
+            /**
+             * @param array<string, mixed> $responseData
+             */
+            public function __construct(
+                private readonly string $name,
+                private readonly array $responseData,
+            ) {}
+
+            public function metadata(): OperationMetadata
+            {
+                return new OperationMetadata(
+                    name: $this->name,
+                    description: 'Test stub operation',
+                    inputSchema: ['type' => 'object'],
+                    outputSchema: ['type' => 'object'],
+                    mutatesState: false,
+                );
+            }
+
+            /**
+             * @param array<string, mixed> $input
+             */
+            public function execute(array $input, ExecutionContext $context): OperationResult
+            {
+                return new OperationResult(data: $this->responseData);
+            }
+        };
+    }
+
+    /**
+     * @param list<User> $users
+     * @param array<string, int> $calls
+     */
+    private function createSpyUserRepository(array $users, array &$calls): UserRepositoryInterface
+    {
+        return new class ($users, $calls) implements UserRepositoryInterface {
+            /** @var array<string, User> */
+            private array $byId = [];
+
+            /** @var array<string, int> */
+            private array $calls;
+
+            /**
+             * @param list<User> $users
+             * @param array<string, int> $calls
+             */
+            public function __construct(array $users, array &$calls)
+            {
+                $this->calls = &$calls;
+                foreach ($users as $user) {
+                    $this->byId[$user->id] = $user;
+                }
+            }
+
+            public function findById(string $id): ?User
+            {
+                $this->calls[$id] = ($this->calls[$id] ?? 0) + 1;
+
+                return $this->byId[$id] ?? null;
+            }
+
+            public function findByUsername(string $username): ?User
+            {
+                return null;
+            }
+
+            public function findByEmail(string $email): ?User
+            {
+                return null;
+            }
+
+            public function save(User $user): void {}
+
+            public function list(int $limit = 50, int $offset = 0): array
+            {
+                return array_slice(array_values($this->byId), $offset, $limit);
+            }
+
+            public function assignRole(string $userId, string $roleId): void {}
+
+            public function revokeRole(string $userId, string $roleId): void {}
+        };
+    }
+
+    /**
+     * @param list<AgentToken> $tokens
+     * @param array<string, int> $calls
+     */
+    private function createSpyAgentTokenRepository(array $tokens, array &$calls): AgentTokenRepositoryInterface
+    {
+        return new class ($tokens, $calls) implements AgentTokenRepositoryInterface {
+            /** @var array<string, AgentToken> */
+            private array $byId = [];
+
+            /** @var array<string, int> */
+            private array $calls;
+
+            /**
+             * @param list<AgentToken> $tokens
+             * @param array<string, int> $calls
+             */
+            public function __construct(array $tokens, array &$calls)
+            {
+                $this->calls = &$calls;
+                foreach ($tokens as $token) {
+                    $this->byId[$token->id] = $token;
+                }
+            }
+
+            public function findByTokenHash(string $tokenHash): ?AgentToken
+            {
+                return null;
+            }
+
+            public function findById(string $id): ?AgentToken
+            {
+                $this->calls[$id] = ($this->calls[$id] ?? 0) + 1;
+
+                return $this->byId[$id] ?? null;
+            }
+
+            public function save(AgentToken $token): void {}
+
+            public function revoke(string $id, DateTimeImmutable $revokedAt): void {}
+
+            public function touchLastUsed(string $id, DateTimeImmutable $lastUsedAt): void {}
+
+            public function list(int $limit = 50, int $offset = 0): array
+            {
+                return array_slice(array_values($this->byId), $offset, $limit);
+            }
+        };
     }
 }
