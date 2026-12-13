@@ -10,6 +10,7 @@ use PhrameCms\Core\Operation\ExecutionContext;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
+use PhrameCms\Core\Security\ActorType;
 use PhrameCms\User\Security\ActorLabelResolver;
 
 /**
@@ -209,7 +210,7 @@ final readonly class AccessControlCatalog
         }
 
         if ($preloadLabels !== []) {
-            $this->actorLabelResolver?->preload($preloadLabels);
+            $this->actorLabelResolver?->preload($preloadLabels, ActorType::Human->value);
         }
 
         return $options;
