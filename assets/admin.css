@@ -2668,12 +2668,22 @@ body.admin-drawer-open {
 /* Access Control, AI Agent Tokens & Audit Log */
 .checkbox-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     gap: 0.5rem 0.75rem;
     padding: 0.75rem;
     border: 1px solid var(--admin-border);
     border-radius: var(--admin-radius-sm);
     background-color: var(--admin-surface-subtle);
+}
+
+.checkbox-grid > * {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.checkbox-grid > .form-checkbox > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .permission-groups {
@@ -2688,6 +2698,7 @@ body.admin-drawer-open {
     border: 1px solid var(--admin-border);
     border-radius: var(--admin-radius);
     background-color: var(--admin-surface);
+    min-width: 0;
 }
 
 .permission-group-legend {
@@ -2722,6 +2733,8 @@ body.admin-drawer-open {
 
 .permission-option {
     align-items: flex-start;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .permission-option input[type="checkbox"] {
@@ -2734,6 +2747,12 @@ body.admin-drawer-open {
     flex-direction: column;
     gap: 0.1rem;
     min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+}
+
+.permission-option-text code {
+    overflow-wrap: anywhere;
 }
 
 .permission-option-desc {
@@ -3257,7 +3276,7 @@ tr[data-reorder-row].is-dragging {
 }
 
 .users-table-email {
-    overflow-wrap: anywhere;
+    white-space: nowrap;
 }
 
 .user-assign-role-form {

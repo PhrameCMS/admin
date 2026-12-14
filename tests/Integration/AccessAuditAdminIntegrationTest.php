@@ -1775,6 +1775,117 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(200, $facade->agentTokens($withActor('GET', '/admin/agent-tokens'))->getStatusCode());
     }
 
+    public function testRolesPermissionGridAndUsersEmailResponsiveLayoutRegression(): void
+    {
+        // 1. Verify CSS containment rules for /admin/roles permission checkbox grid and /admin/users email column
+        $cssResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'),
+        );
+        self::assertSame(200, $cssResponse->getStatusCode());
+        $css = (string) $cssResponse->getBody();
+
+        self::assertMatchesRegularExpression(
+            '/\.checkbox-grid\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(min\(100%,\s*280px\),\s*1fr\)\);/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.checkbox-grid\s*>\s*\*\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.checkbox-grid\s*>\s*\.form-checkbox\s*>\s*span\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.permission-group\s*\{[^}]*min-width:\s*0;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.permission-option\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.permission-option-text\s*\{[^}]*min-width:\s*0;[^}]*flex:\s*1 1 auto;[^}]*overflow-wrap:\s*anywhere;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.permission-option-text\s+code\s*\{[^}]*overflow-wrap:\s*anywhere;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression(
+            '/\.table-wrap\s*\{[^}]*overflow-x:\s*auto;/s',
+            $css,
+        );
+
+        if (preg_match('/\.users-table-email\s*\{([^}]*)\}/s', $css, $emailRule) !== 1) {
+            self::fail('Expected .users-table-email CSS rule in assets/admin.css.');
+        }
+        self::assertStringContainsString('white-space: nowrap;', $emailRule[1]);
+        self::assertStringNotContainsString('overflow-wrap: anywhere', $emailRule[1]);
+
+        // 2. Verify /admin/roles renders long bundle-scoped read_published permissions inside .checkbox-grid > .permission-option
+        $adminActor = new AuthenticatedActor(
+            id: 'usr_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'test-seed-responsive-roles-schema');
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity_type.create',
+            input: ['id' => 'content', 'label' => 'Content'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'content', 'id' => 'care_guide', 'label' => 'Care Guide'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity_type.create',
+            input: ['id' => 'taxonomy', 'label' => 'Taxonomy'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'taxonomy', 'id' => 'bird_group', 'label' => 'Bird Group'],
+            context: $adminCtx,
+        ));
+
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+        $rolesResp = $this->get('/admin/roles?edit_role=role_admin', $adminCookie);
+        self::assertSame(200, $rolesResp->getStatusCode());
+        $rolesHtml = (string) $rolesResp->getBody();
+
+        foreach ([
+            'entity.content.care_guide.read_published',
+            'entity.taxonomy.bird_group.read_published',
+        ] as $permission) {
+            self::assertMatchesRegularExpression(
+                '/<label class="form-checkbox permission-option">\s*<input[^>]*value="' . preg_quote($permission, '/') . '"[^>]*>\s*<span class="permission-option-text">\s*<code>' . preg_quote($permission, '/') . '<\/code>/s',
+                $rolesHtml,
+            );
+        }
+
+        // 3. Verify /admin/users renders long email in .users-table-email inside .table-wrap alongside Set Password / Edit actions
+        $createResp = $this->postUrlEncoded('/admin/users/create', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'username' => 'clara',
+            'email' => 'clara@domesticbirds.local',
+            'password' => 'clara-secret-pass-99',
+            'active' => '1',
+        ]);
+        self::assertSame(302, $createResp->getStatusCode());
+
+        $usersResp = $this->get('/admin/users', $adminCookie);
+        self::assertSame(200, $usersResp->getStatusCode());
+        $usersHtml = (string) $usersResp->getBody();
+        self::assertStringContainsString('<div class="table-wrap">', $usersHtml);
+        self::assertStringContainsString('<td class="users-table-email">clara@domesticbirds.local</td>', $usersHtml);
+        self::assertStringContainsString('<div class="user-row-actions">', $usersHtml);
+        self::assertStringContainsString('<summary class="btn btn-secondary btn-sm">Set Password</summary>', $usersHtml);
+        self::assertStringContainsString('<summary class="btn btn-secondary btn-sm">Edit</summary>', $usersHtml);
+    }
+
     /**
      * @param array<string, mixed> $body
      */
