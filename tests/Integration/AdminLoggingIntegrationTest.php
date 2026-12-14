@@ -192,6 +192,29 @@ final class AdminLoggingIntegrationTest extends TestCase
         $serialized = json_encode($adminLogs[0], JSON_THROW_ON_ERROR);
         self::assertStringNotContainsString($cookieToken, $serialized);
         self::assertStringNotContainsString($wrongToken, $serialized);
+
+        // Browser HTML CSRF rejection also emits a single warning without leaking tokens
+        $this->loggerFactory->clear();
+        $browserPostLogin = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/login')
+                ->withHeader('Accept', 'text/html,application/xhtml+xml,*/*;q=0.8')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $cookieToken])
+                ->withParsedBody([
+                    '_csrf' => $wrongToken,
+                    'username' => 'admin',
+                    'password' => 'admin-password',
+                ]),
+        );
+
+        self::assertSame(403, $browserPostLogin->getStatusCode());
+        self::assertSame('text/html; charset=utf-8', $browserPostLogin->getHeaderLine('Content-Type'));
+        $browserLogs = $this->loggerFactory->recordsForChannel('admin');
+        self::assertCount(1, $browserLogs);
+        self::assertSame('warning', $browserLogs[0]['level']);
+        self::assertSame('Admin CSRF validation rejected.', $browserLogs[0]['message']);
+        $serializedBrowser = json_encode($browserLogs[0], JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString($cookieToken, $serializedBrowser);
+        self::assertStringNotContainsString($wrongToken, $serializedBrowser);
     }
 
     public function testAuthenticatedSessionCsrfMismatchLogsWarningWithoutLeakingSessionCookieOrCsrf(): void
