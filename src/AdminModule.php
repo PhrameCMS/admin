@@ -411,20 +411,28 @@ final readonly class AdminModule implements ModuleInterface
 
         $builder->singleton(
             AdminResponder::class,
-            static fn(ContainerInterface $container): AdminResponder => new AdminResponder(
-                renderer: self::resolveService($container, self::RENDERER_SERVICE, TemplateRendererInterface::class),
-                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
-                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
-                menuBuilder: self::resolveTyped($container, AdminMenuBuilder::class),
-                theme: self::resolveTyped($container, DefaultAdminTheme::class),
-                brandName: $brandName,
-                settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
-                actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
-                assetRegistry: self::resolveService($container, self::ASSET_REGISTRY_SERVICE, AssetRegistry::class),
-                loggerFactory: $container->has(LoggerChannelFactoryInterface::class)
-                    ? self::resolveTyped($container, LoggerChannelFactoryInterface::class)
-                    : null,
-            ),
+            static function (ContainerInterface $container) use ($brandName): AdminResponder {
+                /** @var ThemeRegistry<SiteThemeInterface>|null $siteThemeRegistry */
+                $siteThemeRegistry = $container->has(ThemeModule::SITE_THEME_REGISTRY_SERVICE)
+                    ? self::resolveService($container, ThemeModule::SITE_THEME_REGISTRY_SERVICE, ThemeRegistry::class)
+                    : null;
+
+                return new AdminResponder(
+                    renderer: self::resolveService($container, self::RENDERER_SERVICE, TemplateRendererInterface::class),
+                    responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                    streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                    menuBuilder: self::resolveTyped($container, AdminMenuBuilder::class),
+                    theme: self::resolveTyped($container, DefaultAdminTheme::class),
+                    brandName: $brandName,
+                    settingsResolver: self::resolveTyped($container, AdminSettingsResolver::class),
+                    actorLabelResolver: self::resolveTyped($container, ActorLabelResolver::class),
+                    assetRegistry: self::resolveService($container, self::ASSET_REGISTRY_SERVICE, AssetRegistry::class),
+                    loggerFactory: $container->has(LoggerChannelFactoryInterface::class)
+                        ? self::resolveTyped($container, LoggerChannelFactoryInterface::class)
+                        : null,
+                    siteThemeRegistry: $siteThemeRegistry,
+                );
+            },
         );
         $builder->alias(AdminResponderInterface::class, AdminResponder::class);
 

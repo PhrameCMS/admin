@@ -18,8 +18,10 @@ use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Route;
 use PhrameCms\Theme\Asset\AssetRegistry;
+use PhrameCms\Theme\Contract\SiteThemeInterface;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
 use PhrameCms\Theme\Contract\ThemeAwareTemplateRendererInterface;
+use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Http\BearerAuthMiddleware;
 use PhrameCms\User\Http\SessionAuthMiddleware;
 use PhrameCms\User\Model\UserSession;
@@ -39,6 +41,9 @@ final readonly class AdminResponder implements AdminResponderInterface
     private AdminThemeInterface $theme;
     private string $brandName;
 
+    /**
+     * @param ThemeRegistry<SiteThemeInterface>|null $siteThemeRegistry
+     */
     public function __construct(
         private TemplateRendererInterface $renderer,
         private ResponseFactoryInterface $responseFactory,
@@ -50,6 +55,7 @@ final readonly class AdminResponder implements AdminResponderInterface
         private ?ActorLabelResolver $actorLabelResolver = null,
         private ?AssetRegistry $assetRegistry = null,
         private ?LoggerChannelFactoryInterface $loggerFactory = null,
+        private ?ThemeRegistry $siteThemeRegistry = null,
     ) {
         $this->theme = $theme ?? new DefaultAdminTheme();
         $trimmedBrand = trim($brandName);
@@ -102,6 +108,7 @@ final readonly class AdminResponder implements AdminResponderInterface
             'nav_groups' => $actor !== null ? $this->menuBuilder->buildForActor($actor, $currentPath) : [],
             'breadcrumbs' => $breadcrumbs,
             'page_actions' => $pageActions,
+            'has_public_site' => $this->siteThemeRegistry !== null && !$this->siteThemeRegistry->isEmpty(),
         ];
 
         $routeAttr = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
