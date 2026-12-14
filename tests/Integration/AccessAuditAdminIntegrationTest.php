@@ -372,7 +372,7 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertStringContainsString('Expired', (string) $expiredResp->getBody());
         self::assertStringContainsString('usr_custom_owner', (string) $expiredResp->getBody());
 
-        // 5. Revoke AI Agent Token via POST /admin/agent-tokens/revoke
+        // 5. Touch lastUsedAt & verify last_used_at / active / revoked_at rendering before and after revoke
         $tokens = $this->agentTokenRepository->list(50, 0);
         $editorialTokenId = '';
         foreach ($tokens as $token) {
@@ -381,6 +381,16 @@ final class AccessAuditAdminIntegrationTest extends TestCase
             }
         }
         self::assertNotSame('', $editorialTokenId);
+
+        $this->agentTokenRepository->touchLastUsed(
+            $editorialTokenId,
+            new DateTimeImmutable('2026-11-26T09:15:00+00:00'),
+        );
+        $tokensBeforeRevokeHtml = (string) $this->get('/admin/agent-tokens', $cookie)->getBody();
+        self::assertStringContainsString('<span class="badge badge-success">Active</span>', $tokensBeforeRevokeHtml);
+        self::assertStringContainsString('<td>2026-11-26T09:15:00+00:00</td>', $tokensBeforeRevokeHtml);
+        self::assertStringContainsString('<td>Never</td>', $tokensBeforeRevokeHtml);
+        self::assertStringContainsString('<td>—</td>', $tokensBeforeRevokeHtml);
 
         $revokeResp = $this->post('/admin/agent-tokens/revoke', $cookie, [
             '_csrf' => $csrf,
@@ -393,7 +403,8 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(200, $tokensAfterRevoke->getStatusCode());
         $revokedHtml = (string) $tokensAfterRevoke->getBody();
         self::assertStringContainsString('AI Agent Token revoked successfully.', $revokedHtml);
-        self::assertStringContainsString('Revoked', $revokedHtml);
+        self::assertStringContainsString('<span class="badge badge-denied">Revoked</span>', $revokedHtml);
+        self::assertMatchesRegularExpression('/Revoked<\/p>\s*<p class="kpi-value">1<\/p>/', $revokedHtml);
 
         // Revoking nonexistent or empty token returns 422
         $missingRevoke = $this->post('/admin/agent-tokens/revoke', $cookie, [

@@ -189,6 +189,11 @@ final class ProposalAdminIntegrationTest extends TestCase
         $entView = $this->get($httpKernel, '/admin/proposals/prop_ent_2', $adminCookie);
         self::assertSame(200, $entView->getStatusCode());
         $entHtml = (string) $entView->getBody();
+        self::assertStringContainsString('Update Launch Announcement headline', $entHtml);
+        self::assertStringContainsString('Before: <code>sha256_before_ent_2</code>', $entHtml);
+        self::assertStringContainsString('After: <code>sha256_after_ent_2</code>', $entHtml);
+        self::assertStringContainsString('<code>2026-11-25T09:30:00+00:00</code>', $entHtml);
+        self::assertStringContainsString('<span class="badge badge-actor-human">Human</span>', $entHtml);
         self::assertStringContainsString('Proposed Canonical Diff', $entHtml);
         self::assertStringContainsString('View Raw Canonical JSON Diff', $entHtml);
         self::assertStringContainsString('Launch Announcement', $entHtml);
@@ -198,11 +203,46 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertSame(200, $appView->getStatusCode());
         $appHtml = (string) $appView->getBody();
         self::assertStringContainsString('Reviewed by:', $appHtml);
+        self::assertStringContainsString('2026-11-25T07:10:00+00:00', $appHtml);
+        self::assertStringContainsString('Before: <code>null</code>', $appHtml);
+        self::assertStringContainsString('After: <code>sha256_after_4</code>', $appHtml);
         self::assertStringContainsString('<span title="usr_admin">admin</span>', $appHtml);
         self::assertStringContainsString('corr-live-applied-4', $appHtml);
         self::assertStringContainsString('Looks great, shipped!', $appHtml);
         self::assertStringNotContainsString('action="/admin/proposals/prop_app_4/approve"', $appHtml);
         self::assertStringNotContainsString('action="/admin/proposals/prop_app_4/reject"', $appHtml);
+
+        // Whitespace-only optional fields normalize to null and display_label falls back to operation (target)
+        $store->proposals['prop_blank_5'] = [
+            'id' => 'prop_blank_5',
+            'operation' => 'config.set',
+            'input' => ['name' => 'system.site'],
+            'target' => 'system.site',
+            'status' => 'pending',
+            'display_label' => '   ',
+            'diff' => null,
+            'before_hash' => '   ',
+            'after_hash' => '   ',
+            'reason' => '',
+            'proposed_by' => 'usr_alice',
+            'proposed_by_type' => ActorType::Human->value,
+            'on_behalf_of' => '   ',
+            'reviewed_by' => '   ',
+            'review_note' => '   ',
+            'applied_correlation_id' => '   ',
+            'created_at' => '2026-11-25T06:00:00+00:00',
+            'updated_at' => '2026-11-25T06:00:00+00:00',
+            'reviewed_at' => '   ',
+        ];
+        $blankResp = $this->get($httpKernel, '/admin/proposals/prop_blank_5', $adminCookie);
+        self::assertSame(200, $blankResp->getStatusCode());
+        $blankHtml = (string) $blankResp->getBody();
+        self::assertStringContainsString('config.set (system.site)', $blankHtml);
+        self::assertStringContainsString('Before: <code>null</code>', $blankHtml);
+        self::assertStringContainsString('After: <code>null</code>', $blankHtml);
+        self::assertStringNotContainsString('<th>On Behalf Of</th>', $blankHtml);
+        self::assertStringNotContainsString('<th>Human Review</th>', $blankHtml);
+        self::assertStringNotContainsString('Applied correlation:', $blankHtml);
 
         // Read-only viewer (proposal.read only, no proposal.review) can view detail, but does NOT see Approve/Reject forms
         [$viewerCookie] = $this->login($kernel, 'proposal_viewer', 'viewer-secret');
@@ -1201,7 +1241,7 @@ final class ProposalAdminIntegrationTest extends TestCase
                 ],
                 'target' => 'ent_article_1',
                 'status' => 'pending',
-                'display_label' => 'entity.update (ent_article_1)',
+                'display_label' => 'Update Launch Announcement headline',
                 'diff' => [
                     'before' => ['title' => 'Old Draft Title', 'state' => 'draft'],
                     'after' => ['title' => 'Launch Announcement', 'state' => 'draft'],
