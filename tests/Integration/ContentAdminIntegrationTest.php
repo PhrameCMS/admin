@@ -949,12 +949,16 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertStringContainsString('<span title="user_admin">admin</span>', $listHtml);
         self::assertStringNotContainsString('<td><code>user_admin</code></td>', $listHtml);
 
-        // 8. Detail/edit view renders composite displayLabel "Ada Lovelace" in title & breadcrumb
+        // 8. Detail/edit view renders composite displayLabel "Ada Lovelace" in title & topbar breadcrumb
         $editResp = $this->get("/admin/content/content/person/{$personId}/edit", $cookie);
         self::assertSame(200, $editResp->getStatusCode());
         $editHtml = (string) $editResp->getBody();
         self::assertStringContainsString('Edit Person — Ada Lovelace', $editHtml);
-        self::assertStringContainsString(sprintf('<span title="%s">Ada Lovelace</span>', $personId), $editHtml);
+        self::assertTopbarBreadcrumbs($editHtml, [
+            '<a href="/admin/content">Content</a>',
+            '<a href="/admin/content/content/person">Person</a>',
+            '<span aria-current="page">Ada Lovelace</span>',
+        ]);
 
         // 9. Register a real agent token and perform an agent update to verify revisions resolve BOTH human and agent labels
         $now = new DateTimeImmutable('2026-11-25T10:00:00Z', new DateTimeZone('UTC'));
@@ -993,11 +997,17 @@ final class ContentAdminIntegrationTest extends TestCase
             context: new ExecutionContext(actor: $bioAgent, correlationId: 'bio-update-1'),
         ));
 
-        // Revisions page displays "Ada Lovelace" + resolved human username & agent token name
+        // Revisions page displays "Ada Lovelace" + resolved human username & agent token name + topbar breadcrumbs
         $revisionsResp = $this->get("/admin/content/content/person/{$personId}/revisions", $cookie);
         self::assertSame(200, $revisionsResp->getStatusCode());
         $revisionsHtml = (string) $revisionsResp->getBody();
         self::assertStringContainsString('Revisions — Ada Lovelace', $revisionsHtml);
+        self::assertTopbarBreadcrumbs($revisionsHtml, [
+            '<a href="/admin/content">Content</a>',
+            '<a href="/admin/content/content/person">Person</a>',
+            sprintf('<a href="/admin/content/content/person/%s/edit">Ada Lovelace</a>', $personId),
+            '<span aria-current="page">Revisions</span>',
+        ]);
         self::assertStringContainsString('<span title="user_admin">admin</span>', $revisionsHtml);
         self::assertStringContainsString('<span title="tok_bio_agent">bio-enrichment-bot</span>', $revisionsHtml);
         self::assertStringNotContainsString('<code>user_admin</code>', $revisionsHtml);
@@ -1007,6 +1017,26 @@ final class ContentAdminIntegrationTest extends TestCase
         $dashResp = $this->get('/admin', $cookie);
         self::assertSame(200, $dashResp->getStatusCode());
         self::assertStringContainsString('Ada Lovelace', (string) $dashResp->getBody());
+    }
+
+    /**
+     * @param list<string> $expectedFragments
+     */
+    private static function assertTopbarBreadcrumbs(string $html, array $expectedFragments): void
+    {
+        if (preg_match('/<header class="admin-topbar">.*?<\/header>/s', $html, $topbar) !== 1) {
+            self::fail('Expected <header class="admin-topbar"> in rendered HTML.');
+        }
+
+        if (preg_match('/<main id="admin-main" class="admin-main">.*?<\/main>/s', $html, $main) !== 1) {
+            self::fail('Expected <main id="admin-main" class="admin-main"> in rendered HTML.');
+        }
+
+        self::assertStringContainsString('aria-label="Breadcrumb"', $topbar[0]);
+        foreach ($expectedFragments as $fragment) {
+            self::assertStringContainsString($fragment, $topbar[0]);
+        }
+        self::assertStringNotContainsString('class="breadcrumbs"', $main[0]);
     }
 
     /**
@@ -2007,6 +2037,10 @@ final class ContentAdminIntegrationTest extends TestCase
 
         self::assertStringContainsString('<span aria-current="page">Rich Article</span>', $listHtml);
         self::assertStringNotContainsString('<code>content.rich_article</code>', $listHtml);
+        self::assertTopbarBreadcrumbs($listHtml, [
+            '<a href="/admin/content">Content</a>',
+            '<span aria-current="page">Rich Article</span>',
+        ]);
 
         // Humanized workflow states (zero raw snake_case visible text)
         self::assertStringContainsString('<span class="badge badge-in_review">In Review</span>', $listHtml);
@@ -2035,6 +2069,11 @@ final class ContentAdminIntegrationTest extends TestCase
         $createResp = $this->get('/admin/content/content/rich_article/create', $cookie);
         self::assertSame(200, $createResp->getStatusCode());
         $createHtml = (string) $createResp->getBody();
+        self::assertTopbarBreadcrumbs($createHtml, [
+            '<a href="/admin/content">Content</a>',
+            '<a href="/admin/content/content/rich_article">Rich Article</a>',
+            '<span aria-current="page">Create</span>',
+        ]);
         self::assertStringContainsString('<option value="news">News</option>', $createHtml);
         self::assertStringContainsString('<option value="tutorial">Tutorial</option>', $createHtml);
         self::assertStringContainsString('<option value="release">Release</option>', $createHtml);

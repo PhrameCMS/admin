@@ -41,7 +41,7 @@
             <p class="muted-text">No user accounts found.</p>
         {% else %}
             <div class="table-wrap">
-                <table class="admin-table">
+                <table class="admin-table users-table">
                     <thead>
                         <tr>
                             <th>User</th>
@@ -60,7 +60,7 @@
                                     <strong>{{ user.username }}</strong>
                                     <div class="audit-submeta"><code>{{ user.id }}</code></div>
                                 </td>
-                                <td>{{ user.email }}</td>
+                                <td class="users-table-email">{{ user.email }}</td>
                                 <td>
                                     <span class="badge {{ user.active ? 'badge-success' : 'badge-archived' }}">
                                         {{ user.active ? 'Active' : 'Inactive' }}
@@ -100,7 +100,7 @@
                                         </div>
                                     {% endif %}
                                 </td>
-                                <td>{{ user.created_at }}</td>
+                                <td class="admin-time-cell">{{ user.created_at|admin_time }}</td>
                                 <td>
                                     {% if roles is not empty and user.unassigned_roles is empty %}
                                         <span class="muted-text">All roles assigned</span>

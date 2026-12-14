@@ -808,7 +808,7 @@ final readonly class DashboardController
                 $kpis[] = [
                     'label' => $label,
                     'value' => $kpiItem['value'],
-                    'href' => $linkLabel !== null ? $safeHref : null,
+                    'href' => $safeHref,
                     'link_label' => $safeHref !== null ? $linkLabel : null,
                 ];
             }

@@ -165,7 +165,14 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         $usersResp = $this->get('/admin/users', $cookie);
         self::assertSame(200, $usersResp->getStatusCode());
         self::assertSecurityHeadersPresent($usersResp);
-        self::assertStringContainsString('admin@example.com', (string) $usersResp->getBody());
+        $usersBody = (string) $usersResp->getBody();
+        self::assertStringContainsString('admin@example.com', $usersBody);
+        self::assertStringContainsString('class="admin-table users-table"', $usersBody);
+        self::assertMatchesRegularExpression(
+            '/<td class="admin-time-cell"><time datetime="[^"]+" title="\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC" class="admin-time">[A-Z][a-z]{2} \d{1,2}, \d{4} · \d{2}:\d{2}<\/time><\/td>/',
+            $usersBody,
+        );
+        self::assertDoesNotMatchRegularExpression('/<td>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/', $usersBody);
 
         $createUserResp = $this->postUrlEncoded('/admin/users/create', $cookie, [
             '_csrf' => $csrf,

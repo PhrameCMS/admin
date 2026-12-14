@@ -566,6 +566,10 @@ final readonly class ProposalAdminController
                 'reject_note' => $rejectNote,
             ],
             status: $status,
+            breadcrumbs: [
+                ['label' => 'Proposals', 'href' => '/admin/proposals'],
+                ['label' => $proposal['id']],
+            ],
         );
     }
 

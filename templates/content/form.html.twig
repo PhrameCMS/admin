@@ -25,18 +25,6 @@
 {% endblock %}
 
 {% block content %}
-    <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <a href="/admin/content">Content</a>
-        <span>/</span>
-        <a href="/admin/content/{{ entity_type|url_encode }}/{{ bundle|url_encode }}">{{ bundle_title }}</a>
-        <span>/</span>
-        {% if mode == 'edit' and entity is not null %}
-            <span title="{{ entity.id }}">{{ entity.title }}</span>
-        {% else %}
-            <span>Create</span>
-        {% endif %}
-    </nav>
-
     {% if status_notice is not null %}
         <div class="alert alert-success" role="status">{{ status_notice }}</div>
     {% endif %}

@@ -164,6 +164,16 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertSame(200, $cfgView->getStatusCode());
         self::assertSecurityHeadersPresent($cfgView);
         $cfgHtml = (string) $cfgView->getBody();
+        if (preg_match('/<header class="admin-topbar">.*?<\/header>/s', $cfgHtml, $cfgTopbar) !== 1) {
+            self::fail('Expected topbar header in proposal view HTML.');
+        }
+        if (preg_match('/<main id="admin-main" class="admin-main">.*?<\/main>/s', $cfgHtml, $cfgMain) !== 1) {
+            self::fail('Expected main container in proposal view HTML.');
+        }
+        self::assertStringContainsString('aria-label="Breadcrumb"', $cfgTopbar[0]);
+        self::assertStringContainsString('<a href="/admin/proposals">Proposals</a>', $cfgTopbar[0]);
+        self::assertStringContainsString('<span aria-current="page">prop_cfg_1</span>', $cfgTopbar[0]);
+        self::assertStringNotContainsString('class="breadcrumbs"', $cfgMain[0]);
 
         self::assertStringContainsString('Proposed Canonical Diff', $cfgHtml);
         self::assertStringContainsString('~ admin.settings', $cfgHtml);

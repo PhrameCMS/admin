@@ -1,12 +1,6 @@
 {% extends 'layout.html.twig' %}
 
 {% block content %}
-    <nav class="breadcrumbs" aria-label="Breadcrumb">
-        <a href="/admin/content">Content</a>
-        <span>/</span>
-        <span aria-current="page">{{ bundle_title }}</span>
-    </nav>
-
     {% if status_notice is not null %}
         <div class="alert alert-success" role="status">{{ status_notice }}</div>
     {% endif %}
