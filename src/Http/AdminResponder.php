@@ -8,6 +8,7 @@ use PhrameCms\Admin\Config\AdminSettingsSchemaProvider;
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Admin\Contract\AdminThemeInterface;
 use PhrameCms\Admin\Internal\AdminLoggedExceptionScope;
+use PhrameCms\Admin\Internal\AdminLogPathSanitizer;
 use PhrameCms\Admin\Navigation\AdminMenuBuilder;
 use PhrameCms\Admin\Theme\AdminSettingsResolver;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
@@ -104,14 +105,14 @@ final readonly class AdminResponder implements AdminResponderInterface
         ];
 
         $routeAttr = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
-        $routeName = $routeAttr instanceof Route ? $routeAttr->name : null;
+        $route = $routeAttr instanceof Route ? $routeAttr : null;
 
         return $this->renderHtmlResponse(
             $template,
             array_merge($shared, $context),
             $status,
             currentPath: $currentPath,
-            routeName: $routeName,
+            route: $route,
         );
     }
 
@@ -174,7 +175,7 @@ final readonly class AdminResponder implements AdminResponderInterface
         array $context,
         int $status,
         ?string $currentPath,
-        ?string $routeName = null,
+        ?Route $route = null,
     ): ResponseInterface {
         [$themeContext, $activeThemePaths] = $this->resolveThemePresentation($currentPath);
         $mergedContext = array_merge(['theme' => $themeContext], $context);
@@ -190,10 +191,10 @@ final readonly class AdminResponder implements AdminResponderInterface
                     'template' => $template,
                 ];
                 if ($currentPath !== null) {
-                    $logContext['http_path'] = $currentPath;
+                    $logContext['http_path'] = AdminLogPathSanitizer::sanitize($currentPath, $route);
                 }
-                if ($routeName !== null) {
-                    $logContext['route'] = $routeName;
+                if ($route !== null) {
+                    $logContext['route'] = $route->name;
                 }
 
                 $this->loggerFactory->channel(self::LOG_CHANNEL)->error(

@@ -408,6 +408,69 @@ final class AdminResponderTest extends TestCase
         $responderWithoutLogger->html('missing_without_logger.html.twig');
     }
 
+    public function testRedactsPathEmbeddedOneTimeLoginTokenWhenTemplateRenderFails(): void
+    {
+        $loggerFactory = new RecordingLoggerChannelFactory();
+        $renderer = TwigTemplateRenderer::fromLayers(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            filterProviders: [new AdminPresenterFilterProvider()],
+        );
+        $psr17 = new Psr17Factory();
+        $responder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer()),
+            loggerFactory: $loggerFactory,
+        );
+
+        $secretToken = 'phm_otl_responder_secret_token_456';
+        $route = new Route(
+            'admin.login.one_time.form',
+            ['GET'],
+            '/admin/login/one-time/{token}',
+            static fn(): ResponseInterface => new Response(200),
+        );
+        $requestWithRoute = $psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken)
+            ->withAttribute(HttpKernel::ROUTE_ATTRIBUTE, $route);
+
+        try {
+            $responder->renderPage($requestWithRoute, 'missing_one_time_template.html.twig', 'One-time sign in');
+            self::fail('Expected TemplateException for missing template.');
+        } catch (TemplateException) {
+            $records = $loggerFactory->recordsForChannel('admin');
+            self::assertCount(1, $records);
+            self::assertSame('/admin/login/one-time/{token}', $records[0]['context']['http_path'] ?? null);
+            self::assertSame('admin.login.one_time.form', $records[0]['context']['route'] ?? null);
+            self::assertStringNotContainsString(
+                $secretToken,
+                json_encode([
+                    'message' => $records[0]['message'],
+                    'template' => $records[0]['context']['template'] ?? null,
+                    'http_path' => $records[0]['context']['http_path'] ?? null,
+                    'route' => $records[0]['context']['route'] ?? null,
+                ], JSON_THROW_ON_ERROR),
+            );
+        }
+
+        // Without Route attribute, fallback path pattern still redacts token
+        $loggerFactory->clear();
+        $requestWithoutRoute = $psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken);
+
+        try {
+            $responder->renderPage($requestWithoutRoute, 'missing_one_time_template.html.twig', 'One-time sign in');
+            self::fail('Expected TemplateException for missing template.');
+        } catch (TemplateException) {
+            $records = $loggerFactory->recordsForChannel('admin');
+            self::assertCount(1, $records);
+            self::assertSame('/admin/login/one-time/{token}', $records[0]['context']['http_path'] ?? null);
+            self::assertArrayNotHasKey('route', $records[0]['context']);
+            self::assertStringNotContainsString($secretToken, (string) ($records[0]['context']['http_path'] ?? ''));
+        }
+    }
+
     private function createAllowAllPolicyEnforcer(): PolicyEnforcerInterface
     {
         return new class implements PolicyEnforcerInterface {
