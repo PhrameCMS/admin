@@ -295,13 +295,24 @@ final readonly class RoleAccessAdminController
         ?string $editRoleId = null,
     ): ResponseInterface {
         try {
-            $roles = $this->catalog->loadRoles($context, throwOnForbidden: $enforceReadPermission);
+            $rawRoles = $this->catalog->loadRoles($context, throwOnForbidden: $enforceReadPermission);
         } catch (AuthorizationException $exception) {
             return $this->responder->forbidden($request, $exception->getMessage());
         }
 
-        $entityTypes = $this->catalog->discoverEntityTypes($context);
-        $permissionGroups = AccessControlCatalog::buildRolePermissionGroups($entityTypes);
+        $roles = array_map(
+            static fn(array $role): array => [
+                ...$role,
+                'is_system' => AccessControlCatalog::isProtectedSystemRole($role['id']),
+            ],
+            $rawRoles,
+        );
+
+        $entityBundles = $this->catalog->discoverEntityBundles($context);
+        $permissionGroups = AccessControlCatalog::buildRolePermissionGroups(
+            array_keys($entityBundles),
+            $entityBundles,
+        );
         $presetPermissions = AccessControlCatalog::flattenPermissionGroups($permissionGroups);
 
         $canUpdateRole = $this->catalog->hasOperation('role.update');

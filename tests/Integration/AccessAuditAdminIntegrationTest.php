@@ -1017,13 +1017,16 @@ final class AccessAuditAdminIntegrationTest extends TestCase
 
         // Dynamic entity types discovered via entity.schema (content first, then alphabetical: custom_block, taxonomy)
         foreach (['content', 'custom_block', 'taxonomy'] as $entityType) {
-            foreach (['read', 'create', 'update', 'delete', 'transition'] as $action) {
+            foreach (['read', 'read_published', 'create', 'update', 'delete', 'transition'] as $action) {
                 self::assertStringContainsString(
                     sprintf('value="entity.%s.%s"', $entityType, $action),
                     $rolesHtml,
                 );
             }
         }
+        self::assertStringContainsString('value="entity.content.article.read_published"', $rolesHtml);
+        self::assertStringContainsString('value="entity.custom_block.hero.read_published"', $rolesHtml);
+        self::assertStringContainsString('value="entity.taxonomy.tag.read_published"', $rolesHtml);
         self::assertStringContainsString('View Custom Block items', $rolesHtml);
         self::assertStringContainsString('View Taxonomy items', $rolesHtml);
 
@@ -1518,6 +1521,147 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(403, $this->post('/admin/users/revoke-role', $limitedCookie, ['_csrf' => $limitedCsrf, 'user_id' => 'usr_partial', 'role_id' => 'role_partial'])->getStatusCode());
         self::assertSame(403, $this->post('/admin/roles/update', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial', 'label' => 'Nope', 'permissions' => ['user.read']])->getStatusCode());
         self::assertSame(403, $this->post('/admin/roles/delete', $limitedCookie, ['_csrf' => $limitedCsrf, 'role_id' => 'role_partial'])->getStatusCode());
+    }
+
+    public function testSystemRoleGuardrailsOnRolesAndUsersAndReadPublishedPermissionBuilder(): void
+    {
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+
+        // Seed built-in Anonymous Visitor system role with a bundle-scoped read_published permission
+        $roleRepo->save(new Role(
+            id: AuthenticatedActor::ANONYMOUS_ROLE_ID,
+            name: 'anonymous',
+            label: 'Anonymous Visitor',
+            permissions: ['entity.content.article.read_published'],
+        ));
+
+        // Seed entity types and bundles for read_published permission discovery
+        $adminActor = new AuthenticatedActor(
+            id: 'usr_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'test-seed-read-published-schema');
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity_type.create',
+            input: ['id' => 'content', 'label' => 'Content'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'content', 'id' => 'article', 'label' => 'Article'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'content', 'id' => 'page', 'label' => 'Page'],
+            context: $adminCtx,
+        ));
+
+        [$cookie, $csrf] = $this->login('admin', 'admin-password');
+
+        // 1. /admin/roles: role_admin and role_anonymous display System badge and omit Delete / Preview Delete buttons
+        $rolesResp = $this->get('/admin/roles', $cookie);
+        self::assertSame(200, $rolesResp->getStatusCode());
+        $rolesHtml = (string) $rolesResp->getBody();
+
+        foreach (['role_admin', AuthenticatedActor::ANONYMOUS_ROLE_ID] as $systemRoleId) {
+            $pattern = '/<tr>(?:(?!<\/tr>).)*<code>' . preg_quote($systemRoleId, '/') . '<\/code>(?:(?!<\/tr>).)*<\/tr>/s';
+            if (preg_match($pattern, $rolesHtml, $matches) !== 1) {
+                self::fail("Expected table row for {$systemRoleId}");
+            }
+            $rowHtml = $matches[0];
+
+            self::assertStringContainsString('<span class="badge badge-actor-system">System</span>', $rowHtml, $systemRoleId);
+            self::assertStringContainsString('edit_role=' . $systemRoleId, $rowHtml, $systemRoleId);
+            self::assertStringNotContainsString('/admin/roles/delete', $rowHtml, $systemRoleId);
+            self::assertStringNotContainsString('Preview Delete', $rowHtml, $systemRoleId);
+            self::assertStringNotContainsString('>Delete<', $rowHtml, $systemRoleId);
+        }
+
+        // Custom role (role_limited) has NO System badge and retains Preview Delete + Delete buttons
+        $customPattern = '/<tr>(?:(?!<\/tr>).)*<code>role_limited<\/code>(?:(?!<\/tr>).)*<\/tr>/s';
+        if (preg_match($customPattern, $rolesHtml, $customMatches) !== 1) {
+            self::fail('Expected table row for role_limited');
+        }
+        $customRowHtml = $customMatches[0];
+        self::assertStringNotContainsString('badge-actor-system', $customRowHtml);
+        self::assertStringContainsString('/admin/roles/delete', $customRowHtml);
+        self::assertStringContainsString('Preview Delete', $customRowHtml);
+        self::assertStringContainsString('>Delete</button>', $customRowHtml);
+
+        // 2. /admin/users: role_anonymous is excluded from Initial Roles checkboxes, Assign Role dropdowns, and Available Roles count
+        $usersResp = $this->get('/admin/users', $cookie);
+        self::assertSame(200, $usersResp->getStatusCode());
+        $usersHtml = (string) $usersResp->getBody();
+
+        self::assertStringNotContainsString('value="role_anonymous"', $usersHtml);
+        self::assertStringNotContainsString('Anonymous Visitor (anonymous)', $usersHtml);
+        // 3 assignable roles (role_admin, role_limited, role_partial), excluding role_anonymous
+        self::assertMatchesRegularExpression('/Available Roles<\/p>\s*<p class="kpi-value">3<\/p>/', $usersHtml);
+        self::assertStringContainsString('value="role_admin"', $usersHtml);
+        self::assertStringContainsString('value="role_limited"', $usersHtml);
+
+        // Assigning all non-anonymous roles to usr_partial shows "All roles assigned" even though role_anonymous exists
+        foreach (['role_admin', 'role_limited'] as $assignableRoleId) {
+            self::assertSame(302, $this->post('/admin/users/assign-role', $cookie, [
+                '_csrf' => $csrf,
+                'user_id' => 'usr_partial',
+                'role_id' => $assignableRoleId,
+            ])->getStatusCode());
+        }
+        $usersAfterAllAssigned = (string) $this->get('/admin/users', $cookie)->getBody();
+        self::assertStringContainsString('All roles assigned', $usersAfterAllAssigned);
+
+        // 3. Edit role_anonymous: bundle-scoped read_published checkbox is pre-checked (not dumped into Additional Permissions)
+        $editAnonResp = $this->get('/admin/roles?edit_role=' . AuthenticatedActor::ANONYMOUS_ROLE_ID, $cookie);
+        self::assertSame(200, $editAnonResp->getStatusCode());
+        $editAnonHtml = (string) $editAnonResp->getBody();
+
+        self::assertMatchesRegularExpression(
+            '/value="entity\.content\.article\.read_published"[^>]*checked/s',
+            $editAnonHtml,
+        );
+        self::assertStringContainsString('value="entity.content.page.read_published"', $editAnonHtml);
+        self::assertStringContainsString('value="entity.content.read_published"', $editAnonHtml);
+        self::assertMatchesRegularExpression(
+            '/<textarea[^>]*id="edit_role_custom_permissions"[^>]*><\/textarea>/',
+            $editAnonHtml,
+        );
+
+        // Updating role_anonymous via read_published checkboxes persists cleanly
+        $updateAnonResp = $this->post('/admin/roles/update', $cookie, [
+            '_csrf' => $csrf,
+            'role_id' => AuthenticatedActor::ANONYMOUS_ROLE_ID,
+            'label' => 'Anonymous Visitor',
+            'permissions' => ['entity.content.article.read_published', 'entity.content.page.read_published'],
+        ]);
+        self::assertSame(302, $updateAnonResp->getStatusCode());
+        self::assertSame('/admin/roles?status=role_updated', $updateAnonResp->getHeaderLine('Location'));
+
+        $updatedAnon = $roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID);
+        self::assertNotNull($updatedAnon);
+        self::assertSame(
+            ['entity.content.article.read_published', 'entity.content.page.read_published'],
+            $updatedAnon->permissions,
+        );
+
+        // Creating a new role with entity-level + bundle-scoped read_published checkboxes persists cleanly
+        $createReaderResp = $this->post('/admin/roles/create', $cookie, [
+            '_csrf' => $csrf,
+            'name' => 'public_reader',
+            'label' => 'Public Reader',
+            'permissions' => ['entity.content.read_published', 'entity.content.article.read_published'],
+        ]);
+        self::assertSame(302, $createReaderResp->getStatusCode());
+
+        $publicReader = $roleRepo->findByName('public_reader');
+        self::assertNotNull($publicReader);
+        self::assertSame(
+            ['entity.content.read_published', 'entity.content.article.read_published'],
+            $publicReader->permissions,
+        );
     }
 
     /**

@@ -62,12 +62,17 @@ final class AccessControlCatalogTest extends TestCase
         $roleGroups = AccessControlCatalog::buildRolePermissionGroups(['content', 'media_asset']);
         self::assertCount(7, $roleGroups);
         $flatRolePerms = AccessControlCatalog::flattenPermissionGroups($roleGroups);
+        self::assertContains('entity.content.read_published', $flatRolePerms);
         self::assertContains('entity.media_asset.read', $flatRolePerms);
+        self::assertContains('entity.media_asset.read_published', $flatRolePerms);
         self::assertContains('entity.media_asset.delete', $flatRolePerms);
         self::assertContains('log.read', $flatRolePerms);
         self::assertContains('log.admin', $flatRolePerms);
         self::assertContains('proposal.review', $flatRolePerms);
-        self::assertStringContainsString('Media Asset', $roleGroups[0]['items'][5]['description']);
+        self::assertSame('entity.media_asset.read', $roleGroups[0]['items'][6]['value']);
+        self::assertStringContainsString('Media Asset', $roleGroups[0]['items'][6]['description']);
+        self::assertSame('entity.media_asset.read_published', $roleGroups[0]['items'][7]['value']);
+        self::assertSame('View published Media Asset items', $roleGroups[0]['items'][7]['description']);
 
         $agentGroups = AccessControlCatalog::buildAgentScopeGroups(['media_asset']);
         self::assertCount(7, $agentGroups);
@@ -262,6 +267,96 @@ final class AccessControlCatalogTest extends TestCase
         );
         $emptyCatalog = new AccessControlCatalog($emptyBus, new ActorLabelResolver(), $emptyRegistry);
         self::assertSame([], $emptyCatalog->loadUserOptions($context));
+    }
+
+    public function testProtectedSystemRolesAndBundleScopedReadPublishedDiscovery(): void
+    {
+        self::assertTrue(AccessControlCatalog::isProtectedSystemRole(AccessControlCatalog::ADMIN_ROLE_ID));
+        self::assertTrue(AccessControlCatalog::isProtectedSystemRole(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+        self::assertFalse(AccessControlCatalog::isProtectedSystemRole('role_editor'));
+        self::assertFalse(AccessControlCatalog::isProtectedSystemRole(''));
+
+        // Discover entity types and bundles deterministically (content first, then alphabetical; bundles sorted & deduped)
+        $registry = new OperationRegistry([
+            self::stubListOperation('entity.schema', [
+                'schemas' => [
+                    'taxonomy' => ['tag' => [], 'category' => []],
+                    '  ' => ['ignored' => []],
+                    'content' => ['page' => [], 'article' => [], '' => []],
+                    'custom_block' => 'not-an-array',
+                ],
+            ]),
+        ]);
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $catalog = new AccessControlCatalog($bus, null, $registry);
+        $context = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'usr_admin', type: ActorType::Human),
+            correlationId: 'test-discover-bundles',
+        );
+
+        $discovered = $catalog->discoverEntityBundles($context);
+        self::assertSame(
+            [
+                'content' => ['article', 'page'],
+                'custom_block' => [],
+                'taxonomy' => ['category', 'tag'],
+            ],
+            $discovered,
+        );
+        self::assertSame(['content', 'custom_block', 'taxonomy'], $catalog->discoverEntityTypes($context));
+
+        // Empty schema falls back to ['content' => []]
+        $emptySchemaRegistry = new OperationRegistry([
+            self::stubListOperation('entity.schema', ['schemas' => []]),
+        ]);
+        $emptySchemaBus = new OperationBus(
+            registry: $emptySchemaRegistry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $emptySchemaCatalog = new AccessControlCatalog($emptySchemaBus, null, $emptySchemaRegistry);
+        self::assertSame(['content' => []], $emptySchemaCatalog->discoverEntityBundles($context));
+        self::assertSame(['content'], $emptySchemaCatalog->discoverEntityTypes($context));
+
+        // Missing entity.schema operation falls back to ['content' => []]
+        $noOpRegistry = new OperationRegistry();
+        $noOpBus = new OperationBus(
+            registry: $noOpRegistry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $noOpCatalog = new AccessControlCatalog($noOpBus, null, $noOpRegistry);
+        self::assertSame(['content' => []], $noOpCatalog->discoverEntityBundles($context));
+
+        // buildRolePermissionGroups emits both entity-type and bundle-scoped read_published items
+        $groups = AccessControlCatalog::buildRolePermissionGroups(
+            ['content', 'taxonomy'],
+            [
+                'content' => ['article', ' landing_page ', 'article', ''],
+                'taxonomy' => ['tag'],
+            ],
+        );
+        $contentItemsByValue = [];
+        foreach ($groups[0]['items'] as $item) {
+            $contentItemsByValue[$item['value']] = $item['description'];
+        }
+
+        self::assertSame('View published Content items', $contentItemsByValue['entity.content.read_published'] ?? null);
+        self::assertSame('View published Article (Content) items', $contentItemsByValue['entity.content.article.read_published'] ?? null);
+        self::assertSame('View published Landing Page (Content) items', $contentItemsByValue['entity.content.landing_page.read_published'] ?? null);
+        self::assertSame('View published Taxonomy items', $contentItemsByValue['entity.taxonomy.read_published'] ?? null);
+        self::assertSame('View published Tag (Taxonomy) items', $contentItemsByValue['entity.taxonomy.tag.read_published'] ?? null);
+
+        // No duplicate entries for duplicate bundle names
+        $allValues = array_column($groups[0]['items'], 'value');
+        self::assertSame(array_values(array_unique($allValues)), $allValues);
     }
 
     /**
