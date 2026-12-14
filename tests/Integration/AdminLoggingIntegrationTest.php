@@ -29,9 +29,14 @@ use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\Theme\Exception\TemplateException;
 use PhrameCms\Theme\ThemeModule;
+use PhrameCms\User\Contract\OneTimeLoginManagerInterface;
 use PhrameCms\User\Contract\RoleRepositoryInterface;
 use PhrameCms\User\Contract\UserRepositoryInterface;
 use PhrameCms\User\Http\SessionCookie;
+use PhrameCms\User\Model\IssuedOneTimeLoginToken;
+use PhrameCms\User\Model\OneTimeLoginPurpose;
+use PhrameCms\User\Model\OneTimeLoginToken;
+use PhrameCms\User\Model\RedeemedOneTimeLogin;
 use PhrameCms\User\Model\Role;
 use PhrameCms\User\Model\User;
 use PhrameCms\User\UserModule;
@@ -39,6 +44,7 @@ use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use RuntimeException;
+use SensitiveParameter;
 
 final class AdminLoggingIntegrationTest extends TestCase
 {
@@ -300,6 +306,196 @@ final class AdminLoggingIntegrationTest extends TestCase
         ], JSON_THROW_ON_ERROR);
         self::assertStringNotContainsString($sessionCookie, $safeFields);
         self::assertStringNotContainsString($csrfToken, $safeFields);
+    }
+
+    public function testOneTimeLoginUnhandledControllerExceptionRedactsTokenInAdminLogContext(): void
+    {
+        $secretToken = 'phm_otl_integration_secret_controller_777';
+        $loggerFactory = new RecordingLoggerChannelFactory();
+
+        $throwingOneTimeManager = new class implements OneTimeLoginManagerInterface {
+            public function issue(
+                string $userId,
+                OneTimeLoginPurpose $purpose = OneTimeLoginPurpose::Login,
+                int $ttlSeconds = 900,
+                ?string $redirectPath = null,
+            ): IssuedOneTimeLoginToken {
+                throw new RuntimeException('Not implemented.');
+            }
+
+            public function peek(#[SensitiveParameter] string $plaintextToken): OneTimeLoginToken
+            {
+                throw new RuntimeException('Simulated token store failure.');
+            }
+
+            public function redeem(
+                #[SensitiveParameter]
+                string $plaintextToken,
+                int $sessionTtlSeconds = 3600,
+            ): RedeemedOneTimeLogin {
+                throw new RuntimeException('Not implemented.');
+            }
+
+            public function revokeAllForUser(string $userId, ?OneTimeLoginPurpose $purpose = null): void {}
+
+            public function purgeExpired(): int
+            {
+                return 0;
+            }
+        };
+
+        $supportModule = new class ($loggerFactory, $throwingOneTimeManager) implements ModuleInterface {
+            public function __construct(
+                private readonly RecordingLoggerChannelFactory $loggerFactory,
+                private readonly OneTimeLoginManagerInterface $oneTimeLoginManager,
+            ) {}
+
+            public function name(): string
+            {
+                return 'test.one_time_logging_controller_boom';
+            }
+
+            public function dependencies(): array
+            {
+                return [AdminModule::NAME];
+            }
+
+            public function register(ContainerBuilderInterface $builder): void
+            {
+                $loggerFactory = $this->loggerFactory;
+                $oneTimeLoginManager = $this->oneTimeLoginManager;
+
+                $builder->singleton(
+                    RecordingLoggerChannelFactory::class,
+                    static fn(): RecordingLoggerChannelFactory => $loggerFactory,
+                );
+                $builder->alias(LoggerChannelFactoryInterface::class, RecordingLoggerChannelFactory::class);
+                $builder->singleton(
+                    OneTimeLoginManagerInterface::class,
+                    static fn(): OneTimeLoginManagerInterface => $oneTimeLoginManager,
+                );
+            }
+
+            public function boot(ContainerInterface $container): void {}
+        };
+
+        $kernel = new Kernel([
+            new DatabaseModule('memory'),
+            new ConfigModule(),
+            new RoutingModule(),
+            new UserModule(),
+            new EntityModule(),
+            new ThemeModule(),
+            new FormModule(),
+            new AdminModule(),
+            $supportModule,
+        ]);
+        $kernel->boot();
+
+        $httpKernel = $kernel->container()->get(HttpKernel::class);
+        self::assertInstanceOf(HttpKernel::class, $httpKernel);
+
+        $response = $httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken),
+        );
+
+        self::assertSame(500, $response->getStatusCode());
+
+        $adminLogs = $loggerFactory->recordsForChannel('admin');
+        self::assertCount(1, $adminLogs);
+        self::assertSame('error', $adminLogs[0]['level']);
+        self::assertSame('Unhandled exception in admin controller.', $adminLogs[0]['message']);
+        self::assertSame('GET', $adminLogs[0]['context']['http_method'] ?? null);
+        self::assertSame('/admin/login/one-time/{token}', $adminLogs[0]['context']['http_path'] ?? null);
+        self::assertSame('admin.login.one_time.form', $adminLogs[0]['context']['route'] ?? null);
+
+        $serializedContext = json_encode([
+            'message' => $adminLogs[0]['message'],
+            'http_method' => $adminLogs[0]['context']['http_method'] ?? null,
+            'http_path' => $adminLogs[0]['context']['http_path'] ?? null,
+            'route' => $adminLogs[0]['context']['route'] ?? null,
+            'controller' => $adminLogs[0]['context']['controller'] ?? null,
+        ], JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString($secretToken, $serializedContext);
+    }
+
+    public function testOneTimeLoginTwigTemplateExceptionNeverEmitsTokenInAdminLogContext(): void
+    {
+        $secretToken = 'phm_otl_integration_secret_twig_888';
+        $loggerFactory = new RecordingLoggerChannelFactory();
+        $overrideDir = sys_get_temp_dir() . '/phrame_admin_otl_log_' . bin2hex(random_bytes(8));
+        mkdir($overrideDir, 0o777, true);
+        file_put_contents($overrideDir . '/login_one_time.html.twig', '{{ undefined_variable_triggers_twig_error }}');
+
+        try {
+            $supportModule = new class ($loggerFactory) implements ModuleInterface {
+                public function __construct(private readonly RecordingLoggerChannelFactory $loggerFactory) {}
+
+                public function name(): string
+                {
+                    return 'test.one_time_logging_twig_boom';
+                }
+
+                public function dependencies(): array
+                {
+                    return [AdminModule::NAME];
+                }
+
+                public function register(ContainerBuilderInterface $builder): void
+                {
+                    $loggerFactory = $this->loggerFactory;
+                    $builder->singleton(
+                        RecordingLoggerChannelFactory::class,
+                        static fn(): RecordingLoggerChannelFactory => $loggerFactory,
+                    );
+                    $builder->alias(LoggerChannelFactoryInterface::class, RecordingLoggerChannelFactory::class);
+                }
+
+                public function boot(ContainerInterface $container): void {}
+            };
+
+            $kernel = new Kernel([
+                new DatabaseModule('memory'),
+                new ConfigModule(),
+                new RoutingModule(),
+                new UserModule(),
+                new EntityModule(),
+                new ThemeModule(),
+                new FormModule(),
+                new AdminModule(templateOverridePaths: [$overrideDir]),
+                $supportModule,
+            ]);
+            $kernel->boot();
+
+            $httpKernel = $kernel->container()->get(HttpKernel::class);
+            self::assertInstanceOf(HttpKernel::class, $httpKernel);
+
+            $response = $httpKernel->handle(
+                $this->psr17->createServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken),
+            );
+
+            self::assertSame(500, $response->getStatusCode());
+
+            $adminLogs = $loggerFactory->recordsForChannel('admin');
+            self::assertCount(1, $adminLogs);
+            self::assertSame('error', $adminLogs[0]['level']);
+            self::assertSame('Failed to render admin template.', $adminLogs[0]['message']);
+            self::assertInstanceOf(TemplateException::class, $adminLogs[0]['context']['exception'] ?? null);
+            self::assertSame('login_one_time.html.twig', $adminLogs[0]['context']['template'] ?? null);
+
+            $serialized = json_encode([
+                'message' => $adminLogs[0]['message'],
+                'template' => $adminLogs[0]['context']['template'] ?? null,
+                'http_path' => $adminLogs[0]['context']['http_path'] ?? null,
+                'route' => $adminLogs[0]['context']['route'] ?? null,
+                'exception_message' => $adminLogs[0]['context']['exception']->getMessage(),
+                'keys' => array_keys($adminLogs[0]['context']),
+            ], JSON_THROW_ON_ERROR);
+            self::assertStringNotContainsString($secretToken, $serialized);
+        } finally {
+            @unlink($overrideDir . '/login_one_time.html.twig');
+            @rmdir($overrideDir);
+        }
     }
 
     /**

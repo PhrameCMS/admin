@@ -7,6 +7,7 @@ namespace PhrameCms\Admin\Http;
 use JsonException;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Internal\AdminLoggedExceptionScope;
+use PhrameCms\Admin\Internal\AdminLogPathSanitizer;
 use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
 use PhrameCms\Routing\Http\ProblemDetailsResponder;
 use PhrameCms\Routing\HttpKernel;
@@ -73,13 +74,15 @@ final readonly class AdminLoggingMiddleware implements MiddlewareInterface
         LoggerChannelFactoryInterface $loggerFactory,
         ServerRequestInterface $request,
     ): void {
+        $routeAttr = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
+        $route = $routeAttr instanceof Route ? $routeAttr : null;
+
         $context = [
             'http_method' => strtoupper($request->getMethod()),
-            'http_path' => $request->getUri()->getPath(),
+            'http_path' => AdminLogPathSanitizer::sanitize($request->getUri()->getPath(), $route),
         ];
 
-        $route = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
-        if ($route instanceof Route) {
+        if ($route !== null) {
             $context['route'] = $route->name;
         }
 
@@ -94,14 +97,16 @@ final readonly class AdminLoggingMiddleware implements MiddlewareInterface
         ServerRequestInterface $request,
         Throwable $exception,
     ): void {
+        $routeAttr = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
+        $route = $routeAttr instanceof Route ? $routeAttr : null;
+
         $context = [
             'exception' => $exception,
             'http_method' => strtoupper($request->getMethod()),
-            'http_path' => $request->getUri()->getPath(),
+            'http_path' => AdminLogPathSanitizer::sanitize($request->getUri()->getPath(), $route),
         ];
 
-        $route = $request->getAttribute(HttpKernel::ROUTE_ATTRIBUTE);
-        if ($route instanceof Route) {
+        if ($route !== null) {
             $context['route'] = $route->name;
             $context['controller'] = is_string($route->handler) ? $route->handler : $route->name;
         }

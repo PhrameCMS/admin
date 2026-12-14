@@ -250,6 +250,80 @@ final class AdminLoggingMiddlewareTest extends TestCase
         );
     }
 
+    public function testRedactsPathEmbeddedOneTimeLoginTokenInExceptionAndCsrfLogs(): void
+    {
+        $loggerFactory = new RecordingLoggerChannelFactory();
+        $middleware = new AdminLoggingMiddleware($loggerFactory);
+        $secretToken = 'phm_otl_super_secret_token_987654321';
+        $boom = new RuntimeException('Simulated database error.');
+
+        // 1. With matched admin.login.one_time.form Route attribute
+        $route = new Route(
+            'admin.login.one_time.form',
+            ['GET'],
+            '/admin/login/one-time/{token}',
+            static fn(): ResponseInterface => new Response(200),
+        );
+        $request = (new ServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken))
+            ->withAttribute(HttpKernel::ROUTE_ATTRIBUTE, $route);
+
+        try {
+            $middleware->process($request, $this->stubThrowingHandler($boom));
+            self::fail('Expected RuntimeException to be rethrown.');
+        } catch (RuntimeException $caught) {
+            self::assertSame($boom, $caught);
+        }
+
+        $records = $loggerFactory->recordsForChannel('admin');
+        self::assertCount(1, $records);
+        self::assertSame('/admin/login/one-time/{token}', $records[0]['context']['http_path'] ?? null);
+        self::assertSame('admin.login.one_time.form', $records[0]['context']['route'] ?? null);
+        self::assertStringNotContainsString(
+            $secretToken,
+            json_encode([
+                'message' => $records[0]['message'],
+                'http_path' => $records[0]['context']['http_path'] ?? null,
+                'route' => $records[0]['context']['route'] ?? null,
+                'controller' => $records[0]['context']['controller'] ?? null,
+            ], JSON_THROW_ON_ERROR),
+        );
+
+        // 2. Without Route attribute (fallback path pattern redaction)
+        $loggerFactory->clear();
+        try {
+            $middleware->process(
+                new ServerRequest('GET', 'http://localhost/admin/login/one-time/' . $secretToken),
+                $this->stubThrowingHandler($boom),
+            );
+            self::fail('Expected RuntimeException to be rethrown.');
+        } catch (RuntimeException $caught) {
+            self::assertSame($boom, $caught);
+        }
+
+        $fallbackRecords = $loggerFactory->recordsForChannel('admin');
+        self::assertCount(1, $fallbackRecords);
+        self::assertSame('/admin/login/one-time/{token}', $fallbackRecords[0]['context']['http_path'] ?? null);
+        self::assertStringNotContainsString($secretToken, (string) ($fallbackRecords[0]['context']['http_path'] ?? ''));
+
+        // 3. CSRF rejection on a path containing /login/one-time/<secret> also redacts http_path
+        $loggerFactory->clear();
+        $csrf403 = new Response(
+            403,
+            ['Content-Type' => ProblemDetailsResponder::CONTENT_TYPE],
+            json_encode(['detail' => 'Invalid or missing CSRF token.'], JSON_THROW_ON_ERROR),
+        );
+        $middleware->process(
+            new ServerRequest('POST', 'http://localhost/admin/login/one-time/' . $secretToken),
+            $this->stubResponseHandler($csrf403),
+        );
+
+        $csrfRecords = $loggerFactory->recordsForChannel('admin');
+        self::assertCount(1, $csrfRecords);
+        self::assertSame('warning', $csrfRecords[0]['level']);
+        self::assertSame('/admin/login/one-time/{token}', $csrfRecords[0]['context']['http_path'] ?? null);
+        self::assertStringNotContainsString($secretToken, json_encode($csrfRecords[0], JSON_THROW_ON_ERROR));
+    }
+
     public function testDoesNotDoubleLogTemplateExceptionAlreadyLoggedByAdminResponder(): void
     {
         $loggerFactory = new RecordingLoggerChannelFactory();
