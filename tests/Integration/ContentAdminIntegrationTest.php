@@ -1937,14 +1937,14 @@ final class ContentAdminIntegrationTest extends TestCase
                 return new \PhrameCms\Core\Operation\OperationResult(data: [
                     'entity' => [
                         'id' => $this->id,
-                        'entityType' => 'content',
+                        'entity_type' => 'content',
                         'bundle' => 'author',
-                        'revisionId' => 'rev_1',
+                        'revision_id' => 'rev_1',
                         'state' => 'draft',
-                        'createdAt' => '2026-11-24T12:00:00Z',
-                        'updatedAt' => '2026-11-24T12:00:00Z',
-                        'createdBy' => 'user_admin',
-                        'updatedBy' => 'user_admin',
+                        'created_at' => '2026-11-24T12:00:00Z',
+                        'updated_at' => '2026-11-24T12:00:00Z',
+                        'created_by' => 'user_admin',
+                        'updated_by' => 'user_admin',
                         'fields' => ['name' => 'Jane Doe'],
                     ],
                 ]);
@@ -2121,7 +2121,7 @@ final class ContentAdminIntegrationTest extends TestCase
         $rev1Entity = $rev1Res->data['entity'] ?? null;
         self::assertIsArray($rev1Entity);
         $entityId = is_string($rev1Entity['id'] ?? null) ? $rev1Entity['id'] : '';
-        $rev1Id = is_string($rev1Entity['revisionId'] ?? null) ? $rev1Entity['revisionId'] : '';
+        $rev1Id = is_string($rev1Entity['revision_id'] ?? null) ? $rev1Entity['revision_id'] : '';
         self::assertNotSame('', $entityId);
         self::assertNotSame('', $rev1Id);
 
@@ -2137,7 +2137,7 @@ final class ContentAdminIntegrationTest extends TestCase
         ], $ctx));
         $rev2Entity = $rev2Res->data['entity'] ?? null;
         self::assertIsArray($rev2Entity);
-        $rev2Id = is_string($rev2Entity['revisionId'] ?? null) ? $rev2Entity['revisionId'] : '';
+        $rev2Id = is_string($rev2Entity['revision_id'] ?? null) ? $rev2Entity['revision_id'] : '';
         self::assertNotSame('', $rev2Id);
 
         // Revision #3: workflow transition only (Draft -> Published, zero field changes)
@@ -2148,7 +2148,7 @@ final class ContentAdminIntegrationTest extends TestCase
         ], $ctx));
         $rev3Entity = $rev3Res->data['entity'] ?? null;
         self::assertIsArray($rev3Entity);
-        $rev3Id = is_string($rev3Entity['revisionId'] ?? null) ? $rev3Entity['revisionId'] : '';
+        $rev3Id = is_string($rev3Entity['revision_id'] ?? null) ? $rev3Entity['revision_id'] : '';
         self::assertNotSame('', $rev3Id);
 
         [$cookie, $csrf] = $this->login('admin', 'admin-password');
@@ -2194,7 +2194,7 @@ final class ContentAdminIntegrationTest extends TestCase
         $afterDry = $this->operationBus->execute(new OperationRequest('entity.get', ['id' => $entityId], $ctx));
         $afterDryEntity = $afterDry->data['entity'] ?? null;
         self::assertIsArray($afterDryEntity);
-        self::assertSame($rev3Id, $afterDryEntity['revisionId']);
+        self::assertSame($rev3Id, $afterDryEntity['revision_id']);
 
         // 3. Live Restore creates Revision #4 via OperationBus, clears optional field added in Rev #2, and redirects with confirmation notice
         $liveRestoreResp = $this->post("/admin/content/content/rich_article/{$entityId}/revisions/{$rev1Id}/restore", $cookie, [
@@ -2223,7 +2223,7 @@ final class ContentAdminIntegrationTest extends TestCase
         self::assertSame('V1 Original Title', $restoredFields['title']);
         self::assertSame("First line\nSecond line", $restoredFields['body']);
         self::assertArrayNotHasKey('reading_minutes', $restoredFields);
-        $currentRev4Id = is_string($restoredEntity['revisionId'] ?? null) ? $restoredEntity['revisionId'] : '';
+        $currentRev4Id = is_string($restoredEntity['revision_id'] ?? null) ? $restoredEntity['revision_id'] : '';
         self::assertNotSame('', $currentRev4Id);
 
         // 4. Attempting to restore current revision returns 422; unknown revision returns 404
@@ -2252,7 +2252,7 @@ final class ContentAdminIntegrationTest extends TestCase
         $artEntity = $artCreate->data['entity'] ?? null;
         self::assertIsArray($artEntity);
         $artId = is_string($artEntity['id'] ?? null) ? $artEntity['id'] : '';
-        $artRev1Id = is_string($artEntity['revisionId'] ?? null) ? $artEntity['revisionId'] : '';
+        $artRev1Id = is_string($artEntity['revision_id'] ?? null) ? $artEntity['revision_id'] : '';
         $this->operationBus->execute(new OperationRequest('entity.update', [
             'id' => $artId,
             'fields' => ['title' => 'Article V2'],
@@ -2470,7 +2470,7 @@ final class ContentAdminIntegrationTest extends TestCase
         $createdEntity = $created->data['entity'] ?? null;
         self::assertIsArray($createdEntity);
         $entityId = $createdEntity['id'] ?? null;
-        $rev1Id = $createdEntity['revisionId'] ?? null;
+        $rev1Id = $createdEntity['revision_id'] ?? null;
         self::assertIsString($entityId);
         self::assertIsString($rev1Id);
 

@@ -82,11 +82,11 @@ final class AdminPresenterTest extends TestCase
 
         self::assertSame(
             'Custom Label',
-            AdminPresenter::resolveEntityDisplayLabel(['displayLabel' => 'Custom Label'], ['title' => 'Ignored'], 'fallback'),
+            AdminPresenter::resolveEntityDisplayLabel(['display_label' => 'Custom Label'], ['title' => 'Ignored'], 'fallback'),
         );
         self::assertSame(
             'Article Headline',
-            AdminPresenter::resolveEntityDisplayLabel(['displayLabel' => '   '], ['title' => 'Article Headline'], 'fallback'),
+            AdminPresenter::resolveEntityDisplayLabel(['display_label' => '   '], ['title' => 'Article Headline'], 'fallback'),
         );
         self::assertSame(
             'my-slug',

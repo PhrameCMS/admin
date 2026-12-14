@@ -61,16 +61,19 @@ final class AccessAuditAdminIntegrationTest extends TestCase
     {
         $this->psr17 = new Psr17Factory();
 
-        $this->kernel = new Kernel(modules: [
-            new DatabaseModule('memory'),
-            new RoutingModule(),
-            new ConfigModule(),
-            new UserModule(),
-            new EntityModule(),
-            new ThemeModule(),
-            new FormModule(),
-            new AdminModule(secureCookie: false),
-        ]);
+        $this->kernel = new Kernel(
+            modules: [
+                new DatabaseModule('memory'),
+                new RoutingModule(),
+                new ConfigModule(),
+                new UserModule(),
+                new EntityModule(),
+                new ThemeModule(),
+                new FormModule(),
+                new AdminModule(secureCookie: false),
+            ],
+            auditReadOperations: true,
+        );
         $this->kernel->boot();
 
         $container = $this->kernel->container();

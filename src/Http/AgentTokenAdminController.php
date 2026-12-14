@@ -366,17 +366,17 @@ final readonly class AgentTokenAdminController
      */
     private function normalizeAgentToken(array $rawToken): array
     {
-        $expiresAt = is_string($rawToken['expiresAt'] ?? null) && $rawToken['expiresAt'] !== ''
-            ? $rawToken['expiresAt']
+        $expiresAt = is_string($rawToken['expires_at'] ?? null) && $rawToken['expires_at'] !== ''
+            ? $rawToken['expires_at']
             : null;
-        $revokedAt = is_string($rawToken['revokedAt'] ?? null) && $rawToken['revokedAt'] !== ''
-            ? $rawToken['revokedAt']
+        $revokedAt = is_string($rawToken['revoked_at'] ?? null) && $rawToken['revoked_at'] !== ''
+            ? $rawToken['revoked_at']
             : null;
-        $lastUsedAt = is_string($rawToken['lastUsedAt'] ?? null) && $rawToken['lastUsedAt'] !== ''
-            ? $rawToken['lastUsedAt']
+        $lastUsedAt = is_string($rawToken['last_used_at'] ?? null) && $rawToken['last_used_at'] !== ''
+            ? $rawToken['last_used_at']
             : null;
-        $onBehalfOf = is_string($rawToken['onBehalfOf'] ?? null) && $rawToken['onBehalfOf'] !== ''
-            ? $rawToken['onBehalfOf']
+        $onBehalfOf = is_string($rawToken['on_behalf_of'] ?? null) && $rawToken['on_behalf_of'] !== ''
+            ? $rawToken['on_behalf_of']
             : null;
 
         $status = 'active';
@@ -395,14 +395,14 @@ final readonly class AgentTokenAdminController
         return [
             'id' => is_string($rawToken['id'] ?? null) ? $rawToken['id'] : '',
             'name' => is_string($rawToken['name'] ?? null) ? $rawToken['name'] : '',
-            'token_prefix' => is_string($rawToken['tokenPrefix'] ?? null) ? $rawToken['tokenPrefix'] : '',
+            'token_prefix' => is_string($rawToken['token_prefix'] ?? null) ? $rawToken['token_prefix'] : '',
             'scopes' => AccessControlCatalog::extractStringArray($rawToken['scopes'] ?? null),
             'on_behalf_of' => $onBehalfOf,
             'on_behalf_of_label' => $this->catalog->resolveActorLabel($onBehalfOf, ActorType::Human->value),
             'expires_at' => $expiresAt,
             'revoked_at' => $revokedAt,
             'last_used_at' => $lastUsedAt,
-            'created_at' => is_string($rawToken['createdAt'] ?? null) ? $rawToken['createdAt'] : '',
+            'created_at' => is_string($rawToken['created_at'] ?? null) ? $rawToken['created_at'] : '',
             'status' => $status,
         ];
     }

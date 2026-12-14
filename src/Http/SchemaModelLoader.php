@@ -145,13 +145,13 @@ final readonly class SchemaModelLoader
         /** @var array<string, array<string, array{id: string, label: string, description: string, default_state: string, label_template: ?string}>> $bundleMetaMap */
         $bundleMetaMap = [];
         foreach ($configBundles as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
+            $entityType = is_string($data['entity_type'] ?? null) ? $data['entity_type'] : '';
             $bundleId = is_string($data['id'] ?? null) ? $data['id'] : '';
             if ($entityType === '' || $bundleId === '') {
                 continue;
             }
 
-            $rawLabelTemplate = $data['labelTemplate'] ?? null;
+            $rawLabelTemplate = $data['label_template'] ?? null;
             $labelTemplate = is_string($rawLabelTemplate) && trim($rawLabelTemplate) !== ''
                 ? trim($rawLabelTemplate)
                 : null;
@@ -160,7 +160,7 @@ final readonly class SchemaModelLoader
                 'id' => $bundleId,
                 'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $bundleId,
                 'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
-                'default_state' => is_string($data['defaultState'] ?? null) ? $data['defaultState'] : WorkflowState::Draft->value,
+                'default_state' => is_string($data['default_state'] ?? null) ? $data['default_state'] : WorkflowState::Draft->value,
                 'label_template' => $labelTemplate,
             ];
         }
@@ -168,7 +168,7 @@ final readonly class SchemaModelLoader
         /** @var array<string, array{entity_type: string, name: string, type: string, cardinality: int, cardinality_label: string, settings: array<string, mixed>}> $storageMap */
         $storageMap = [];
         foreach ($configStorages as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
+            $entityType = is_string($data['entity_type'] ?? null) ? $data['entity_type'] : '';
             $name = is_string($data['name'] ?? null) ? $data['name'] : '';
             if ($entityType === '' || $name === '') {
                 continue;
@@ -191,9 +191,9 @@ final readonly class SchemaModelLoader
         /** @var array<string, array<string, array<string, array{label: string, description: string, required: bool, api_visible: bool, weight: int, default_value: mixed, constraints: array<string, mixed>}>>> $instanceMetaMap */
         $instanceMetaMap = [];
         foreach ($configInstances as $data) {
-            $entityType = is_string($data['entityType'] ?? null) ? $data['entityType'] : '';
+            $entityType = is_string($data['entity_type'] ?? null) ? $data['entity_type'] : '';
             $bundleId = is_string($data['bundle'] ?? null) ? $data['bundle'] : '';
-            $fieldName = is_string($data['fieldName'] ?? null) ? $data['fieldName'] : '';
+            $fieldName = is_string($data['field_name'] ?? null) ? $data['field_name'] : '';
             if ($entityType === '' || $bundleId === '' || $fieldName === '') {
                 continue;
             }
@@ -206,9 +206,9 @@ final readonly class SchemaModelLoader
                 'label' => is_string($data['label'] ?? null) && $data['label'] !== '' ? $data['label'] : $fieldName,
                 'description' => is_string($data['description'] ?? null) ? $data['description'] : '',
                 'required' => (bool) ($data['required'] ?? false),
-                'api_visible' => is_bool($data['apiVisible'] ?? null) ? $data['apiVisible'] : true,
+                'api_visible' => is_bool($data['api_visible'] ?? null) ? $data['api_visible'] : true,
                 'weight' => is_int($data['weight'] ?? null) ? $data['weight'] : 0,
-                'default_value' => $data['defaultValue'] ?? null,
+                'default_value' => $data['default_value'] ?? null,
                 'constraints' => $constraints,
             ];
         }
@@ -425,7 +425,7 @@ final readonly class SchemaModelLoader
 
         return [
             'forbidden' => false,
-            'default_value' => $data['defaultValue'] ?? null,
+            'default_value' => $data['default_value'] ?? null,
         ];
     }
 

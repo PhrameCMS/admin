@@ -129,8 +129,8 @@ final class ContentListFilterResolverTest extends TestCase
             'taxonomy.category' => [
                 'total' => 2,
                 'items' => [
-                    ['id' => 'cat_breeds', 'displayLabel' => 'Dog Breeds', 'fields' => ['name' => 'Dog Breeds']],
-                    ['id' => 'cat_care', 'displayLabel' => 'Dog Care', 'fields' => ['name' => 'Dog Care']],
+                    ['id' => 'cat_breeds', 'display_label' => 'Dog Breeds', 'fields' => ['name' => 'Dog Breeds']],
+                    ['id' => 'cat_care', 'display_label' => 'Dog Care', 'fields' => ['name' => 'Dog Care']],
                 ],
             ],
         ]);
@@ -336,8 +336,8 @@ final class ContentListFilterResolverTest extends TestCase
                 'taxonomy.category' => [
                     'total' => 2,
                     'items' => [
-                        ['id' => 'cat_breeds', 'displayLabel' => 'Dog Breeds', 'fields' => ['name' => 'Dog Breeds']],
-                        ['id' => 'cat_care', 'displayLabel' => 'Dog Care', 'fields' => ['name' => 'Dog Care']],
+                        ['id' => 'cat_breeds', 'display_label' => 'Dog Breeds', 'fields' => ['name' => 'Dog Breeds']],
+                        ['id' => 'cat_care', 'display_label' => 'Dog Care', 'fields' => ['name' => 'Dog Care']],
                     ],
                 ],
             ],

@@ -233,18 +233,18 @@ final readonly class ContentQueryHelper
                 continue;
             }
 
-            $sourceId = is_string($rawRef['sourceId'] ?? null) ? $rawRef['sourceId'] : '';
-            $sourceEntityType = is_string($rawRef['sourceEntityType'] ?? null) ? $rawRef['sourceEntityType'] : '';
-            $sourceBundle = is_string($rawRef['sourceBundle'] ?? null) ? $rawRef['sourceBundle'] : '';
+            $sourceId = is_string($rawRef['source_id'] ?? null) ? $rawRef['source_id'] : '';
+            $sourceEntityType = is_string($rawRef['source_entity_type'] ?? null) ? $rawRef['source_entity_type'] : '';
+            $sourceBundle = is_string($rawRef['source_bundle'] ?? null) ? $rawRef['source_bundle'] : '';
             if ($sourceId === '' || $sourceEntityType === '' || $sourceBundle === '') {
                 continue;
             }
 
-            $sourceDisplayLabel = is_string($rawRef['sourceDisplayLabel'] ?? null) && trim($rawRef['sourceDisplayLabel']) !== ''
-                ? $rawRef['sourceDisplayLabel']
+            $sourceDisplayLabel = is_string($rawRef['source_display_label'] ?? null) && trim($rawRef['source_display_label']) !== ''
+                ? $rawRef['source_display_label']
                 : $sourceId;
-            $sourceState = is_string($rawRef['sourceState'] ?? null) ? $rawRef['sourceState'] : WorkflowState::Draft->value;
-            $fieldName = is_string($rawRef['fieldName'] ?? null) ? $rawRef['fieldName'] : '';
+            $sourceState = is_string($rawRef['source_state'] ?? null) ? $rawRef['source_state'] : WorkflowState::Draft->value;
+            $fieldName = is_string($rawRef['field_name'] ?? null) ? $rawRef['field_name'] : '';
 
             $items[] = [
                 'source_id' => $sourceId,
@@ -293,7 +293,7 @@ final readonly class ContentQueryHelper
                 continue;
             }
 
-            $revId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            $revId = is_string($rawRevision['revision_id'] ?? null) ? $rawRevision['revision_id'] : '';
             if ($revId !== '' && $revId === $currentRevisionId) {
                 return max(1, $totalCount - (int) $index);
             }

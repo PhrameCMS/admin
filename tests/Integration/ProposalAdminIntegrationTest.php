@@ -290,13 +290,13 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['fields' => []],
                 'target' => 'schema',
                 'status' => 'pending',
-                'displayLabel' => 'schema.apply (content.article)',
+                'display_label' => 'schema.apply (content.article)',
                 'diff' => [
                     'added' => [
                         [
                             'name' => 'field.storage.content.subtitle',
                             'before' => null,
-                            'after' => ['entityType' => 'content', 'name' => 'subtitle', 'type' => 'string'],
+                            'after' => ['entity_type' => 'content', 'name' => 'subtitle', 'type' => 'string'],
                         ],
                     ],
                     'modified' => [
@@ -314,18 +314,18 @@ final class ProposalAdminIntegrationTest extends TestCase
                         ],
                     ],
                 ],
-                'beforeHash' => 'sha256_before_schema_full',
-                'afterHash' => 'sha256_after_schema_full',
+                'before_hash' => 'sha256_before_schema_full',
+                'after_hash' => 'sha256_after_schema_full',
                 'reason' => 'Apply schema changes',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-12-12T08:00:00+00:00',
-                'updatedAt' => '2026-12-12T08:00:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-12T08:00:00+00:00',
+                'updated_at' => '2026-12-12T08:00:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_schema_empty' => [
                 'id' => 'prop_schema_empty',
@@ -333,24 +333,24 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['fields' => []],
                 'target' => 'schema',
                 'status' => 'pending',
-                'displayLabel' => 'schema.apply (no-op)',
+                'display_label' => 'schema.apply (no-op)',
                 'diff' => [
                     'added' => [],
                     'modified' => [],
                     'removed' => [],
                 ],
-                'beforeHash' => null,
-                'afterHash' => null,
+                'before_hash' => null,
+                'after_hash' => null,
                 'reason' => 'No-op schema sync',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-12-12T08:01:00+00:00',
-                'updatedAt' => '2026-12-12T08:01:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-12T08:01:00+00:00',
+                'updated_at' => '2026-12-12T08:01:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_schema_added_only' => [
                 'id' => 'prop_schema_added_only',
@@ -358,24 +358,24 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['fields' => []],
                 'target' => 'schema',
                 'status' => 'pending',
-                'displayLabel' => 'schema.apply (added only)',
+                'display_label' => 'schema.apply (added only)',
                 'diff' => [
                     'added' => [
                         ['name' => 'field.storage.content.kicker', 'before' => null, 'after' => ['type' => 'string']],
                     ],
                 ],
-                'beforeHash' => null,
-                'afterHash' => null,
+                'before_hash' => null,
+                'after_hash' => null,
                 'reason' => 'Add kicker storage',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-12-12T08:02:00+00:00',
-                'updatedAt' => '2026-12-12T08:02:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-12T08:02:00+00:00',
+                'updated_at' => '2026-12-12T08:02:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_schema_modified_only' => [
                 'id' => 'prop_schema_modified_only',
@@ -383,24 +383,24 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['fields' => []],
                 'target' => 'schema',
                 'status' => 'pending',
-                'displayLabel' => 'schema.apply (modified only)',
+                'display_label' => 'schema.apply (modified only)',
                 'diff' => [
                     'modified' => [
                         ['name' => 'field.instance.content.article.title', 'before' => ['label' => 'Old'], 'after' => ['label' => 'New']],
                     ],
                 ],
-                'beforeHash' => null,
-                'afterHash' => null,
+                'before_hash' => null,
+                'after_hash' => null,
                 'reason' => 'Modify title label',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-12-12T08:03:00+00:00',
-                'updatedAt' => '2026-12-12T08:03:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-12T08:03:00+00:00',
+                'updated_at' => '2026-12-12T08:03:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_schema_removed_only' => [
                 'id' => 'prop_schema_removed_only',
@@ -408,24 +408,24 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['fields' => []],
                 'target' => 'schema',
                 'status' => 'pending',
-                'displayLabel' => 'schema.apply (removed only)',
+                'display_label' => 'schema.apply (removed only)',
                 'diff' => [
                     'removed' => [
                         ['name' => 'field.instance.content.article.obsolete', 'before' => ['label' => 'Obsolete'], 'after' => null],
                     ],
                 ],
-                'beforeHash' => null,
-                'afterHash' => null,
+                'before_hash' => null,
+                'after_hash' => null,
                 'reason' => 'Remove obsolete field',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-12-12T08:04:00+00:00',
-                'updatedAt' => '2026-12-12T08:04:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-12T08:04:00+00:00',
+                'updated_at' => '2026-12-12T08:04:00+00:00',
+                'reviewed_at' => null,
             ],
         ]);
         [$kernel, $httpKernel] = $this->bootKernelWithProposals($store);
@@ -537,7 +537,7 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertIsArray($stored);
         self::assertSame('Acme Editorial Portal', $stored['brand_name'] ?? null);
         self::assertSame('approved', $store->proposals['prop_cfg_1']['status']);
-        self::assertSame('Forced after reviewing fresh diff', $store->proposals['prop_cfg_1']['reviewNote']);
+        self::assertSame('Forced after reviewing fresh diff', $store->proposals['prop_cfg_1']['review_note']);
     }
 
     public function testRejectProposalRecordsReviewNoteAndUpdatesStatus(): void
@@ -556,7 +556,7 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertSame('/admin/proposals/prop_ent_2?status=rejected', $rejectResp->getHeaderLine('Location'));
 
         self::assertSame('rejected', $store->proposals['prop_ent_2']['status']);
-        self::assertSame('Please revise the headline before resubmitting.', $store->proposals['prop_ent_2']['reviewNote']);
+        self::assertSame('Please revise the headline before resubmitting.', $store->proposals['prop_ent_2']['review_note']);
 
         $detailResp = $this->get($httpKernel, '/admin/proposals/prop_ent_2?status=rejected', $adminCookie);
         self::assertSame(200, $detailResp->getStatusCode());
@@ -1003,7 +1003,7 @@ final class ProposalAdminIntegrationTest extends TestCase
                                 ),
                             ));
 
-                            $expectedHash = is_string($proposal['beforeHash'] ?? null) ? $proposal['beforeHash'] : null;
+                            $expectedHash = is_string($proposal['before_hash'] ?? null) ? $proposal['before_hash'] : null;
                             $actualHash = $preview->beforeHash;
                             $stale = $expectedHash !== $actualHash;
 
@@ -1045,11 +1045,11 @@ final class ProposalAdminIntegrationTest extends TestCase
                             ));
 
                             $proposal['status'] = 'approved';
-                            $proposal['reviewedBy'] = $context->actor->id();
-                            $proposal['reviewNote'] = $reviewNote;
-                            $proposal['appliedCorrelationId'] = $context->correlationId;
-                            $proposal['reviewedAt'] = '2026-11-25T12:30:00+00:00';
-                            $proposal['updatedAt'] = '2026-11-25T12:30:00+00:00';
+                            $proposal['reviewed_by'] = $context->actor->id();
+                            $proposal['review_note'] = $reviewNote;
+                            $proposal['applied_correlation_id'] = $context->correlationId;
+                            $proposal['reviewed_at'] = '2026-11-25T12:30:00+00:00';
+                            $proposal['updated_at'] = '2026-11-25T12:30:00+00:00';
                             $this->store->proposals[$id] = $proposal;
 
                             return new OperationResult(
@@ -1113,10 +1113,10 @@ final class ProposalAdminIntegrationTest extends TestCase
                             }
 
                             $proposal['status'] = 'rejected';
-                            $proposal['reviewedBy'] = $context->actor->id();
-                            $proposal['reviewNote'] = $reviewNote;
-                            $proposal['reviewedAt'] = '2026-11-25T12:35:00+00:00';
-                            $proposal['updatedAt'] = '2026-11-25T12:35:00+00:00';
+                            $proposal['reviewed_by'] = $context->actor->id();
+                            $proposal['review_note'] = $reviewNote;
+                            $proposal['reviewed_at'] = '2026-11-25T12:35:00+00:00';
+                            $proposal['updated_at'] = '2026-11-25T12:35:00+00:00';
                             $this->store->proposals[$id] = $proposal;
 
                             return new OperationResult(
@@ -1167,7 +1167,7 @@ final class ProposalAdminIntegrationTest extends TestCase
                 ],
                 'target' => 'admin.settings',
                 'status' => 'pending',
-                'displayLabel' => 'config.set (admin.settings)',
+                'display_label' => 'config.set (admin.settings)',
                 'diff' => [
                     'created' => [],
                     'updated' => [
@@ -1179,18 +1179,18 @@ final class ProposalAdminIntegrationTest extends TestCase
                     ],
                     'deleted' => [],
                 ],
-                'beforeHash' => null,
-                'afterHash' => 'sha256_after_cfg_1',
+                'before_hash' => null,
+                'after_hash' => 'sha256_after_cfg_1',
                 'reason' => 'Update site branding title <script>alert("prop")</script>',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-11-25T10:00:00+00:00',
-                'updatedAt' => '2026-11-25T10:00:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-11-25T10:00:00+00:00',
+                'updated_at' => '2026-11-25T10:00:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_ent_2' => [
                 'id' => 'prop_ent_2',
@@ -1201,23 +1201,23 @@ final class ProposalAdminIntegrationTest extends TestCase
                 ],
                 'target' => 'ent_article_1',
                 'status' => 'pending',
-                'displayLabel' => 'entity.update (ent_article_1)',
+                'display_label' => 'entity.update (ent_article_1)',
                 'diff' => [
                     'before' => ['title' => 'Old Draft Title', 'state' => 'draft'],
                     'after' => ['title' => 'Launch Announcement', 'state' => 'draft'],
                 ],
-                'beforeHash' => 'sha256_before_ent_2',
-                'afterHash' => 'sha256_after_ent_2',
+                'before_hash' => 'sha256_before_ent_2',
+                'after_hash' => 'sha256_after_ent_2',
                 'reason' => 'Polish article headline',
-                'proposedBy' => 'usr_alice',
-                'proposedByType' => ActorType::Human->value,
-                'onBehalfOf' => null,
-                'reviewedBy' => null,
-                'reviewNote' => null,
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-11-25T09:30:00+00:00',
-                'updatedAt' => '2026-11-25T09:30:00+00:00',
-                'reviewedAt' => null,
+                'proposed_by' => 'usr_alice',
+                'proposed_by_type' => ActorType::Human->value,
+                'on_behalf_of' => null,
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-11-25T09:30:00+00:00',
+                'updated_at' => '2026-11-25T09:30:00+00:00',
+                'reviewed_at' => null,
             ],
             'prop_rej_3' => [
                 'id' => 'prop_rej_3',
@@ -1225,20 +1225,20 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['name' => 'system.site', 'data' => ['name' => 'Bad']],
                 'target' => 'system.site',
                 'status' => 'rejected',
-                'displayLabel' => 'config.set (system.site)',
+                'display_label' => 'config.set (system.site)',
                 'diff' => null,
-                'beforeHash' => null,
-                'afterHash' => null,
+                'before_hash' => null,
+                'after_hash' => null,
                 'reason' => 'Rename site',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => 'usr_admin',
-                'reviewNote' => 'Out of scope for this release.',
-                'appliedCorrelationId' => null,
-                'createdAt' => '2026-11-25T08:00:00+00:00',
-                'updatedAt' => '2026-11-25T08:15:00+00:00',
-                'reviewedAt' => '2026-11-25T08:15:00+00:00',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => 'usr_admin',
+                'review_note' => 'Out of scope for this release.',
+                'applied_correlation_id' => null,
+                'created_at' => '2026-11-25T08:00:00+00:00',
+                'updated_at' => '2026-11-25T08:15:00+00:00',
+                'reviewed_at' => '2026-11-25T08:15:00+00:00',
             ],
             'prop_app_4' => [
                 'id' => 'prop_app_4',
@@ -1246,20 +1246,20 @@ final class ProposalAdminIntegrationTest extends TestCase
                 'input' => ['name' => 'admin.settings', 'data' => ['theme' => 'default', 'brand_name' => 'PhrameCMS']],
                 'target' => 'admin.settings',
                 'status' => 'approved',
-                'displayLabel' => 'config.set (admin.settings)',
+                'display_label' => 'config.set (admin.settings)',
                 'diff' => null,
-                'beforeHash' => null,
-                'afterHash' => 'sha256_after_4',
+                'before_hash' => null,
+                'after_hash' => 'sha256_after_4',
                 'reason' => 'Initial setup',
-                'proposedBy' => 'tok_proposer_bot',
-                'proposedByType' => ActorType::Agent->value,
-                'onBehalfOf' => 'usr_alice',
-                'reviewedBy' => 'usr_admin',
-                'reviewNote' => 'Looks great, shipped!',
-                'appliedCorrelationId' => 'corr-live-applied-4',
-                'createdAt' => '2026-11-25T07:00:00+00:00',
-                'updatedAt' => '2026-11-25T07:10:00+00:00',
-                'reviewedAt' => '2026-11-25T07:10:00+00:00',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => 'usr_admin',
+                'review_note' => 'Looks great, shipped!',
+                'applied_correlation_id' => 'corr-live-applied-4',
+                'created_at' => '2026-11-25T07:00:00+00:00',
+                'updated_at' => '2026-11-25T07:10:00+00:00',
+                'reviewed_at' => '2026-11-25T07:10:00+00:00',
             ],
         ]);
     }
