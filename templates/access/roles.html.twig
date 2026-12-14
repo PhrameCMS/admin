@@ -45,7 +45,12 @@
                     <tbody>
                         {% for role in roles %}
                             <tr>
-                                <td><strong>{{ role.label }}</strong></td>
+                                <td>
+                                    <strong>{{ role.label }}</strong>
+                                    {% if role.is_system %}
+                                        <span class="badge badge-actor-system">System</span>
+                                    {% endif %}
+                                </td>
                                 <td><code>{{ role.name }}</code></td>
                                 <td><code>{{ role.id }}</code></td>
                                 <td>
@@ -68,7 +73,7 @@
                                                     href="/admin/roles?edit_role={{ role.id|url_encode }}#edit-role-card"
                                                 >Edit</a>
                                             {% endif %}
-                                            {% if capabilities.role_delete %}
+                                            {% if capabilities.role_delete and not role.is_system %}
                                                 <form class="inline-form" method="post" action="/admin/roles/delete">
                                                     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                                                     <input type="hidden" name="role_id" value="{{ role.id }}">

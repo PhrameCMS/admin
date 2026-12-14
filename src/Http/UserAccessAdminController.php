@@ -15,6 +15,7 @@ use PhrameCms\Core\Security\ActorType;
 use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\AuthenticatedActor;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -489,11 +490,16 @@ final readonly class UserAccessAdminController
             $roleLabels[$role['id']] = $role['label'] !== '' ? $role['label'] : $role['name'];
         }
 
+        $assignableRoles = array_values(array_filter(
+            $roles,
+            static fn(array $role): bool => $role['id'] !== AuthenticatedActor::ANONYMOUS_ROLE_ID,
+        ));
+
         $enrichedUsers = [];
         foreach ($users as $user) {
             $assignedLookup = array_fill_keys($user['role_ids'], true);
             $unassignedRoles = [];
-            foreach ($roles as $role) {
+            foreach ($assignableRoles as $role) {
                 if (!isset($assignedLookup[$role['id']])) {
                     $unassignedRoles[] = $role;
                 }
@@ -512,7 +518,7 @@ final readonly class UserAccessAdminController
                 'dry_run_preview' => $dryRunPreview,
                 'users' => $enrichedUsers,
                 'user_count' => count($enrichedUsers),
-                'roles' => $roles,
+                'roles' => $assignableRoles,
                 'role_labels' => $roleLabels,
                 'capabilities' => [
                     'user_update' => $this->catalog->hasOperation('user.update'),

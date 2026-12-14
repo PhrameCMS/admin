@@ -12,6 +12,7 @@ use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Core\Security\ActorType;
 use PhrameCms\User\Security\ActorLabelResolver;
+use PhrameCms\User\Security\AuthenticatedActor;
 
 /**
  * Shared discovery, directory lookup, and permission/scope catalog helper used by
@@ -20,10 +21,18 @@ use PhrameCms\User\Security\ActorLabelResolver;
 final readonly class AccessControlCatalog
 {
     public const int LIST_LIMIT = 200;
+    public const string ADMIN_ROLE_ID = 'role_admin';
+
+    /** @var list<string> */
+    public const array PROTECTED_SYSTEM_ROLE_IDS = [
+        self::ADMIN_ROLE_ID,
+        AuthenticatedActor::ANONYMOUS_ROLE_ID,
+    ];
 
     /** @var list<string> */
     private const array ROLE_ENTITY_ACTIONS = [
         'read',
+        'read_published',
         'create',
         'update',
         'delete',
@@ -41,6 +50,7 @@ final readonly class AccessControlCatalog
     /** @var array<string, string> */
     private const array ENTITY_ACTION_DESCRIPTIONS = [
         'read' => 'View %s items',
+        'read_published' => 'View published %s items',
         'create' => 'Create %s items',
         'update' => 'Edit %s items',
         'delete' => 'Delete %s items',
@@ -69,15 +79,21 @@ final readonly class AccessControlCatalog
             : $actorId;
     }
 
-    /**
-     * Discovers defined entity types via `entity.schema` when the actor is permitted,
-     * falling back to `['content']` if the schema is empty or inaccessible.
-     *
-     * @return list<string>
-     */
-    public function discoverEntityTypes(ExecutionContext $context): array
+    public static function isProtectedSystemRole(string $roleId): bool
     {
-        $entityTypes = [];
+        return in_array($roleId, self::PROTECTED_SYSTEM_ROLE_IDS, true);
+    }
+
+    /**
+     * Discovers defined entity types and their bundles via `entity.schema` when the actor is permitted,
+     * falling back to `['content' => []]` if the schema is empty or inaccessible.
+     *
+     * @return array<string, list<string>>
+     */
+    public function discoverEntityBundles(ExecutionContext $context): array
+    {
+        /** @var array<string, list<string>> $discovered */
+        $discovered = [];
 
         try {
             $result = $this->operationBus->execute(new OperationRequest(
@@ -87,23 +103,36 @@ final readonly class AccessControlCatalog
             ));
             $schemas = $result->data['schemas'] ?? null;
             if (is_array($schemas)) {
-                foreach (array_keys($schemas) as $entityType) {
-                    if (is_string($entityType) && trim($entityType) !== '') {
-                        $entityTypes[] = trim($entityType);
+                foreach ($schemas as $entityType => $bundleMap) {
+                    if (!is_string($entityType) || trim($entityType) === '') {
+                        continue;
                     }
+
+                    $typeId = trim($entityType);
+                    $bundles = $discovered[$typeId] ?? [];
+                    if (is_array($bundleMap)) {
+                        foreach (array_keys($bundleMap) as $bundleId) {
+                            if (is_string($bundleId) && trim($bundleId) !== '') {
+                                $bundles[] = trim($bundleId);
+                            }
+                        }
+                    }
+
+                    $bundles = array_values(array_unique($bundles));
+                    sort($bundles, SORT_STRING);
+                    $discovered[$typeId] = $bundles;
                 }
             }
         } catch (AuthorizationException|OperationNotFoundException) {
-            return ['content'];
+            return ['content' => []];
         }
 
-        if ($entityTypes === []) {
-            return ['content'];
+        if ($discovered === []) {
+            return ['content' => []];
         }
 
-        $entityTypes = array_values(array_unique($entityTypes));
-        usort(
-            $entityTypes,
+        uksort(
+            $discovered,
             static function (string $a, string $b): int {
                 if ($a === 'content' && $b !== 'content') {
                     return -1;
@@ -116,7 +145,18 @@ final readonly class AccessControlCatalog
             },
         );
 
-        return $entityTypes;
+        return $discovered;
+    }
+
+    /**
+     * Discovers defined entity types via `entity.schema` when the actor is permitted,
+     * falling back to `['content']` if the schema is empty or inaccessible.
+     *
+     * @return list<string>
+     */
+    public function discoverEntityTypes(ExecutionContext $context): array
+    {
+        return array_keys($this->discoverEntityBundles($context));
     }
 
     /**
@@ -218,6 +258,7 @@ final readonly class AccessControlCatalog
 
     /**
      * @param list<string> $entityTypes
+     * @param array<string, list<string>> $bundlesByEntityType
      *
      * @return list<array{
      *     id: string,
@@ -226,7 +267,7 @@ final readonly class AccessControlCatalog
      *     items: list<array{value: string, description: string}>,
      * }>
      */
-    public static function buildRolePermissionGroups(array $entityTypes): array
+    public static function buildRolePermissionGroups(array $entityTypes, array $bundlesByEntityType = []): array
     {
         $entityItems = [];
         foreach ($entityTypes as $entityType) {
@@ -235,6 +276,14 @@ final readonly class AccessControlCatalog
                 $entityItems[] = [
                     'value' => sprintf('entity.%s.%s', $entityType, $action),
                     'description' => sprintf(self::ENTITY_ACTION_DESCRIPTIONS[$action], $typeLabel),
+                ];
+            }
+
+            foreach (self::extractStringArray($bundlesByEntityType[$entityType] ?? null) as $bundle) {
+                $bundleLabel = self::humanizeEntityType($bundle);
+                $entityItems[] = [
+                    'value' => sprintf('entity.%s.%s.read_published', $entityType, $bundle),
+                    'description' => sprintf('View published %s (%s) items', $bundleLabel, $typeLabel),
                 ];
             }
         }
