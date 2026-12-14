@@ -101,6 +101,10 @@ final readonly class ConfigAdminController
                 'config_hash' => $hash,
                 'canonical_json' => $canonicalJson,
             ],
+            breadcrumbs: [
+                ['label' => 'Config Sync', 'href' => '/admin/config'],
+                ['label' => $name],
+            ],
         );
     }
 

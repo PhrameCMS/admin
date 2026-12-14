@@ -294,8 +294,9 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('href="/admin/audit"', $dashboardHtml);
         self::assertStringContainsString('href="/admin/appearance"', $dashboardHtml);
 
-        // Balanced 4-column clickable KPI strip, live OperationBus content model & queue, and auto-escaped XSS title
-        self::assertStringContainsString('class="kpi-grid kpi-grid-4"', $dashboardHtml);
+        // Responsive auto-fit clickable KPI strip, live OperationBus content model & queue, and auto-escaped XSS title
+        self::assertStringContainsString('class="kpi-grid" aria-label="Overview metrics"', $dashboardHtml);
+        self::assertStringNotContainsString('kpi-grid-4', $dashboardHtml);
         self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content/content/article?state=published">', $dashboardHtml);
         self::assertMatchesRegularExpression('/Published Content<\/p>\s*<p class="kpi-value">0<\/p>/', $dashboardHtml);
         self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content/content/article?state=draft">', $dashboardHtml);
@@ -323,6 +324,8 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('class="admin-time"', $dashboardHtml);
 
         // Live AI Agent activity and denied RBAC attempts (both static and bundle-scoped execution-stage denials)
+        self::assertStringContainsString('class="admin-table dashboard-activity-table"', $dashboardHtml);
+        self::assertStringContainsString('class="dashboard-target-value"', $dashboardHtml);
         self::assertStringContainsString('agent_writer', $dashboardHtml);
         self::assertStringContainsString('AI Agent', $dashboardHtml);
         self::assertStringContainsString('config.delete', $dashboardHtml);

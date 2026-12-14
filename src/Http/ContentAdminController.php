@@ -1332,6 +1332,9 @@ final readonly class ContentAdminController
 
         $bundleTitle = self::bundleTitle($bundleSchema, $bundle);
 
+        $bundleUrl = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
+        $entityEditUrl = sprintf('%s/%s/edit', $bundleUrl, rawurlencode($entity['id']));
+
         return $this->responder->renderPage(
             request: $request,
             template: 'content/revisions.html.twig',
@@ -1349,6 +1352,12 @@ final readonly class ContentAdminController
                 'restore_preview' => $restorePreview,
             ],
             status: $status,
+            breadcrumbs: [
+                ['label' => 'Content', 'href' => '/admin/content'],
+                ['label' => $bundleTitle, 'href' => $bundleUrl],
+                ['label' => $entity['title'], 'href' => $entityEditUrl],
+                ['label' => 'Revisions'],
+            ],
         );
     }
 
@@ -1444,6 +1453,8 @@ final readonly class ContentAdminController
             $entityRevisionNumber = $this->queryHelper->resolveCurrentRevisionNumber($entity['id'], $entity['revision_id'], $context);
         }
 
+        $bundleUrl = sprintf('/admin/content/%s/%s', rawurlencode($entityType), rawurlencode($bundle));
+
         return $this->responder->renderPage(
             request: $request,
             template: 'content/form.html.twig',
@@ -1472,6 +1483,11 @@ final readonly class ContentAdminController
                 'status_notice' => $statusNotice,
             ],
             status: $status,
+            breadcrumbs: [
+                ['label' => 'Content', 'href' => '/admin/content'],
+                ['label' => $bundleTitle, 'href' => $bundleUrl],
+                ['label' => $mode === 'edit' && $entity !== null ? $entity['title'] : 'Create'],
+            ],
         );
     }
 
@@ -1877,6 +1893,10 @@ final readonly class ContentAdminController
                 ],
             ],
             status: $status,
+            breadcrumbs: [
+                ['label' => 'Content', 'href' => '/admin/content'],
+                ['label' => $bundleTitle],
+            ],
         );
     }
 

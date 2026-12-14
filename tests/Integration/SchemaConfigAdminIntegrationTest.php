@@ -424,6 +424,16 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSecurityHeadersPresent($viewResp);
         $viewHtml = (string) $viewResp->getBody();
         self::assertStringContainsString('app.settings', $viewHtml);
+        if (preg_match('/<header class="admin-topbar">.*?<\/header>/s', $viewHtml, $viewTopbar) !== 1) {
+            self::fail('Expected topbar header in config view HTML.');
+        }
+        if (preg_match('/<main id="admin-main" class="admin-main">.*?<\/main>/s', $viewHtml, $viewMain) !== 1) {
+            self::fail('Expected main container in config view HTML.');
+        }
+        self::assertStringContainsString('aria-label="Breadcrumb"', $viewTopbar[0]);
+        self::assertStringContainsString('<a href="/admin/config">Config Sync</a>', $viewTopbar[0]);
+        self::assertStringContainsString('<span aria-current="page">app.settings</span>', $viewTopbar[0]);
+        self::assertStringNotContainsString('class="breadcrumbs"', $viewMain[0]);
         self::assertStringContainsString('SHA-256:', $viewHtml);
         self::assertStringContainsString('Original Tagline', $viewHtml);
         self::assertStringNotContainsString('<script>alert(1)</script>', $viewHtml);

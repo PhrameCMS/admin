@@ -435,6 +435,11 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
                                     'link_label' => 'Browse dogs',
                                 ],
                                 [
+                                    'label' => 'System Errors (24h)',
+                                    'value' => 3,
+                                    'href' => '/admin/logs',
+                                ],
+                                [
                                     'label' => 'Unsafe Link KPI',
                                     'value' => 9,
                                     'href' => 'javascript:alert(1)',
@@ -535,8 +540,14 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertSame(200, $viewerResp->getStatusCode());
         $viewerHtml = (string) $viewerResp->getBody();
 
+        self::assertStringContainsString('class="kpi-grid" aria-label="Overview metrics"', $viewerHtml);
+        self::assertStringNotContainsString('kpi-grid-4', $viewerHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/content" data-custom-kpi>', $viewerHtml);
         self::assertStringContainsString('Active Dogs', $viewerHtml);
-        self::assertStringContainsString('Browse dogs', $viewerHtml);
+        self::assertStringContainsString('<p class="kpi-hint muted-text">Browse dogs</p>', $viewerHtml);
+        self::assertStringContainsString('<a class="kpi-card kpi-card-link" href="/admin/logs" data-custom-kpi>', $viewerHtml);
+        self::assertStringContainsString('System Errors (24h)', $viewerHtml);
+        self::assertMatchesRegularExpression('/<div class="kpi-card" data-custom-kpi>\s*<p class="kpi-label">Unsafe Link KPI<\/p>/', $viewerHtml);
         self::assertStringContainsString('Site Analytics', $viewerHtml);
         self::assertStringContainsString('Visitors: <strong>1337</strong>', $viewerHtml);
         self::assertStringContainsString('&lt;script&gt;alert(&quot;dash-xss&quot;)&lt;/script&gt;', $viewerHtml);
@@ -555,7 +566,7 @@ final class AdminExtensionHooksIntegrationTest extends TestCase
         self::assertSame(200, $financeResp->getStatusCode());
         $financeHtml = (string) $financeResp->getBody();
 
-        self::assertStringContainsString('Monthly MRR', $financeHtml);
+        self::assertMatchesRegularExpression('/<div class="kpi-card" data-custom-kpi>\s*<p class="kpi-label">Monthly MRR<\/p>/', $financeHtml);
         self::assertStringContainsString('$9,500', $financeHtml);
         self::assertStringContainsString('Active Dogs', $financeHtml);
     }
