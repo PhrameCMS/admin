@@ -1048,6 +1048,13 @@ final class AppearanceAdminIntegrationTest extends TestCase
         // 1. Headless mode (zero site themes installed): unauthorized reader gets 403 (RBAC before 422),
         //    while write-only actor (config.write without config.read) gets 422 "No public site themes are installed."
         [$readerCookie, $readerCsrf] = $this->login('config_reader', 'reader-password');
+        // Headless kernel omits "View Site" navigation link on /admin dashboard
+        $headlessDashboard = $this->get('/admin', $readerCookie);
+        self::assertSame(200, $headlessDashboard->getStatusCode());
+        $headlessDashboardHtml = (string) $headlessDashboard->getBody();
+        self::assertStringNotContainsString('data-view-site-link', $headlessDashboardHtml);
+        self::assertStringNotContainsString('View Site', $headlessDashboardHtml);
+
         $headlessUnauthorized = $this->post('/admin/appearance/site', $readerCookie, [
             '_csrf' => $readerCsrf,
             'theme' => 'nonexistent_theme',
@@ -1158,6 +1165,20 @@ final class AppearanceAdminIntegrationTest extends TestCase
         $adminSession = $sessions->loginWithPassword('admin', 'admin-password');
         $readerSession = $sessions->loginWithPassword('reader', 'reader-password');
         $writerSession = $sessions->loginWithPassword('writer', 'writer-password');
+
+        // Site-theme-enabled kernel renders conditional "View Site" link on /admin dashboard
+        $siteDashboardResp = $siteHttp->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $adminSession->plaintextToken]),
+        );
+        self::assertSame(200, $siteDashboardResp->getStatusCode());
+        $siteDashboardHtml = (string) $siteDashboardResp->getBody();
+        self::assertStringContainsString('data-view-site-link', $siteDashboardHtml);
+        self::assertStringContainsString('href="/"', $siteDashboardHtml);
+        self::assertStringContainsString('target="_blank"', $siteDashboardHtml);
+        self::assertStringContainsString('rel="noopener noreferrer"', $siteDashboardHtml);
+        self::assertStringContainsString('<span class="admin-nav-label">View Site</span>', $siteDashboardHtml);
 
         // Unauthorized reader submitting an unknown theme receives 403 (RBAC checked before theme validation)
         $unauthorizedUnknownTheme = $siteHttp->handle(

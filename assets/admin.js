@@ -1433,6 +1433,27 @@
         });
     }
 
+    function initSchemaDisclosures() {
+        var controls = document.querySelectorAll('[data-schema-disclosure-controls]');
+        for (var i = 0; i < controls.length; i += 1) {
+            controls[i].hidden = false;
+        }
+
+        document.addEventListener('click', function (event) {
+            var expandBtn = event.target.closest('[data-schema-expand-all]');
+            var collapseBtn = event.target.closest('[data-schema-collapse-all]');
+            if (!expandBtn && !collapseBtn) {
+                return;
+            }
+
+            var targetOpen = Boolean(expandBtn);
+            var bundles = document.querySelectorAll('details[data-schema-bundle-disclosure]');
+            for (var j = 0; j < bundles.length; j += 1) {
+                bundles[j].open = targetOpen;
+            }
+        });
+    }
+
     function bootAdminUi() {
         initSidebarShell();
         initAccountMenus();
@@ -1449,6 +1470,7 @@
         initSchemaReorder();
         initSchemaAddFieldModes();
         initSchemaGuidedControls();
+        initSchemaDisclosures();
         initAgentScopePresets();
     }
 

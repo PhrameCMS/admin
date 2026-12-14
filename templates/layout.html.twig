@@ -99,6 +99,25 @@
                 {% endfor %}
             </nav>
             <div class="admin-sidebar-footer">
+                {% if has_public_site|default(false) %}
+                    <a
+                        class="admin-nav-link admin-view-site-link"
+                        href="/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="View Site"
+                        data-tooltip="View Site"
+                        data-view-site-link
+                    >
+                        {% include 'partials/nav_icon.html.twig' with { icon: 'globe' } only %}
+                        <span class="admin-nav-label">View Site</span>
+                        <svg class="admin-nav-external-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                            <polyline points="15 3 21 3 21 9"></polyline>
+                            <line x1="10" y1="14" x2="21" y2="3"></line>
+                        </svg>
+                    </a>
+                {% endif %}
                 <button
                     type="button"
                     class="admin-rail-toggle"

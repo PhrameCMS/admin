@@ -42,6 +42,12 @@
     <section class="card" aria-labelledby="content-model-heading">
         <div class="card-header">
             <h2 id="content-model-heading" class="card-title">Content Model &amp; Compiled JSON Schemas</h2>
+            {% if stats.bundle_count > 0 %}
+                <div class="inline-actions" data-schema-disclosure-controls hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" data-schema-expand-all>Expand All</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-schema-collapse-all>Collapse All</button>
+                </div>
+            {% endif %}
         </div>
 
         {% if entity_types is empty %}
@@ -116,47 +122,61 @@
                                         guided_min: '',
                                         guided_max: '',
                                     } %}
-                                    <div class="schema-bundle-card">
-                                        <div class="card-header">
-                                            <div>
-                                                <h4 class="card-title">
-                                                    {{ bundle.label }}
-                                                    <code>{{ et.id }}.{{ bundle.id }}</code>
-                                                </h4>
-                                                {% if bundle.description != '' %}
-                                                    <p class="muted-text">{{ bundle.description }}</p>
-                                                {% endif %}
-                                                {% if bundle.label_template is not null %}
-                                                    <p class="muted-text">Display Label Template: <code>{{ bundle.label_template }}</code></p>
-                                                {% endif %}
-                                            </div>
-                                            <div class="inline-actions">
+                                    {% set field_count = bundle.fields|length %}
+                                    {% set is_bundle_open = is_active_add_field or stats.bundle_count <= 2 %}
+                                    <details
+                                        class="schema-bundle-card schema-bundle-disclosure"
+                                        data-schema-bundle-disclosure
+                                        {% if is_bundle_open %}open{% endif %}
+                                    >
+                                        <summary class="schema-bundle-summary">
+                                            <span class="schema-bundle-summary-main">
+                                                <span class="schema-bundle-chevron" aria-hidden="true">&#9656;</span>
+                                                <h4 class="card-title">{{ bundle.label }}</h4>
+                                                <code>{{ et.id }}.{{ bundle.id }}</code>
+                                            </span>
+                                            <span class="schema-bundle-summary-meta">
+                                                <span class="badge badge-neutral">{{ field_count }} {{ field_count == 1 ? 'field' : 'fields' }}</span>
                                                 <span class="badge badge-{{ bundle.default_state }}">Default: {{ bundle.default_state }}</span>
-                                                <a
-                                                    class="btn btn-secondary btn-sm"
-                                                    href="/admin/schema?edit_bundle={{ bundle_key|url_encode }}#form-bundle"
-                                                >Edit</a>
-                                                <a
-                                                    class="btn btn-secondary btn-sm"
-                                                    href="/admin/content/{{ et.id|url_encode }}/{{ bundle.id|url_encode }}"
-                                                >View Content</a>
-                                                {% if capabilities.delete_bundle %}
-                                                    <form class="inline-form" method="post" action="/admin/schema/bundles/delete">
-                                                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-                                                        <input type="hidden" name="entity_type" value="{{ et.id }}">
-                                                        <input type="hidden" name="id" value="{{ bundle.id }}">
-                                                        <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
-                                                        <button
-                                                            type="submit"
-                                                            class="btn btn-danger-outline btn-sm"
-                                                            data-confirm="Delete bundle {{ bundle.label }} ({{ et.id }}.{{ bundle.id }})? Only empty bundles with zero entities, zero attached fields, and zero incoming references can be deleted."
-                                                            data-confirm-title="Delete Bundle"
-                                                            data-confirm-label="Delete Bundle"
-                                                        >Delete</button>
-                                                    </form>
-                                                {% endif %}
+                                            </span>
+                                        </summary>
+
+                                        <div class="schema-bundle-body">
+                                            <div class="schema-bundle-toolbar">
+                                                <div>
+                                                    {% if bundle.description != '' %}
+                                                        <p class="muted-text">{{ bundle.description }}</p>
+                                                    {% endif %}
+                                                    {% if bundle.label_template is not null %}
+                                                        <p class="muted-text">Display Label Template: <code>{{ bundle.label_template }}</code></p>
+                                                    {% endif %}
+                                                </div>
+                                                <div class="inline-actions">
+                                                    <a
+                                                        class="btn btn-secondary btn-sm"
+                                                        href="/admin/schema?edit_bundle={{ bundle_key|url_encode }}#form-bundle"
+                                                    >Edit</a>
+                                                    <a
+                                                        class="btn btn-secondary btn-sm"
+                                                        href="/admin/content/{{ et.id|url_encode }}/{{ bundle.id|url_encode }}"
+                                                    >View Content</a>
+                                                    {% if capabilities.delete_bundle %}
+                                                        <form class="inline-form" method="post" action="/admin/schema/bundles/delete">
+                                                            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                                                            <input type="hidden" name="entity_type" value="{{ et.id }}">
+                                                            <input type="hidden" name="id" value="{{ bundle.id }}">
+                                                            <button type="submit" name="dry_run" value="1" class="btn btn-secondary btn-sm">Preview Delete</button>
+                                                            <button
+                                                                type="submit"
+                                                                class="btn btn-danger-outline btn-sm"
+                                                                data-confirm="Delete bundle {{ bundle.label }} ({{ et.id }}.{{ bundle.id }})? Only empty bundles with zero entities, zero attached fields, and zero incoming references can be deleted."
+                                                                data-confirm-title="Delete Bundle"
+                                                                data-confirm-label="Delete Bundle"
+                                                            >Delete</button>
+                                                        </form>
+                                                    {% endif %}
+                                                </div>
                                             </div>
-                                        </div>
 
                                         <details
                                             class="schema-add-field-panel"
@@ -582,7 +602,8 @@
                                                 id="schema-json-{{ et.id }}-{{ bundle.id }}"
                                             ><code>{{ bundle.schema_json }}</code></pre>
                                         </details>
-                                    </div>
+                                        </div>
+                                    </details>
                                 {% endfor %}
                             </div>
                         {% endif %}
@@ -594,11 +615,21 @@
 
     {% if field_storages is not empty %}
         <section class="card" aria-labelledby="field-storages-heading">
-            <div class="card-header">
-                <h2 id="field-storages-heading" class="card-title">Reusable Field Storages ({{ field_storages|length }})</h2>
-            </div>
-            <div class="table-wrap">
-                <table class="admin-table">
+            <details
+                class="schema-storages-disclosure"
+                data-schema-storages-disclosure
+                {% if field_storages|length <= 10 %}open{% endif %}
+            >
+                <summary class="schema-storages-summary">
+                    <span class="schema-bundle-summary-main">
+                        <span class="schema-bundle-chevron" aria-hidden="true">&#9656;</span>
+                        <h2 id="field-storages-heading" class="card-title">Reusable Field Storages</h2>
+                    </span>
+                    <span class="badge badge-neutral">{{ field_storages|length }} {{ field_storages|length == 1 ? 'storage' : 'storages' }}</span>
+                </summary>
+                <div class="schema-storages-body">
+                    <div class="table-wrap">
+                        <table class="admin-table">
                     <thead>
                         <tr>
                             <th>Entity Type</th>
@@ -642,7 +673,9 @@
                         {% endfor %}
                     </tbody>
                 </table>
-            </div>
+                    </div>
+                </div>
+            </details>
         </section>
     {% endif %}
 

@@ -24,6 +24,7 @@ use PhrameCms\Form\FormModule;
 use PhrameCms\Routing\HttpKernel;
 use PhrameCms\Routing\Route;
 use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
+use PhrameCms\Theme\Contract\SiteThemeInterface;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
 use PhrameCms\Theme\Exception\TemplateException;
 use PhrameCms\Theme\ThemeRegistry;
@@ -469,6 +470,113 @@ final class AdminResponderTest extends TestCase
             self::assertArrayNotHasKey('route', $records[0]['context']);
             self::assertStringNotContainsString($secretToken, (string) ($records[0]['context']['http_path'] ?? ''));
         }
+    }
+
+    public function testRendersViewSiteLinkOnlyWhenPublicSiteThemeIsRegistered(): void
+    {
+        $renderer = TwigTemplateRenderer::fromLayers(
+            baseTemplatesDir: dirname(__DIR__, 2) . '/templates',
+            baseNamespace: 'admin_base',
+            scope: FormModule::ADMIN_SCOPE,
+            filterProviders: [new AdminPresenterFilterProvider()],
+        );
+        $psr17 = new Psr17Factory();
+        $menuBuilder = new AdminMenuBuilder([], $this->createAllowAllPolicyEnforcer());
+        $request = $psr17->createServerRequest('GET', 'http://localhost/admin');
+
+        // 1. Null siteThemeRegistry (headless) -> View Site link omitted
+        $nullRegistryResponder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: $menuBuilder,
+            siteThemeRegistry: null,
+        );
+        $nullHtml = (string) $nullRegistryResponder->renderPage(
+            request: $request,
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+        )->getBody();
+        self::assertStringNotContainsString('data-view-site-link', $nullHtml);
+        self::assertStringNotContainsString('View Site', $nullHtml);
+
+        // 2. Empty siteThemeRegistry (headless) -> View Site link omitted
+        /** @var ThemeRegistry<SiteThemeInterface> $emptyRegistry */
+        $emptyRegistry = new ThemeRegistry([]);
+        $emptyRegistryResponder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: $menuBuilder,
+            siteThemeRegistry: $emptyRegistry,
+        );
+        $emptyHtml = (string) $emptyRegistryResponder->renderPage(
+            request: $request,
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+        )->getBody();
+        self::assertStringNotContainsString('data-view-site-link', $emptyHtml);
+        self::assertStringNotContainsString('View Site', $emptyHtml);
+
+        // 3. Registered SiteThemeInterface -> View Site link rendered with safe target="_blank" attributes
+        $siteTheme = new class implements SiteThemeInterface {
+            public function id(): string
+            {
+                return 'starter';
+            }
+
+            public function label(): string
+            {
+                return 'Starter Site';
+            }
+
+            public function templatePaths(): array
+            {
+                return [];
+            }
+
+            public function assets(): array
+            {
+                return [];
+            }
+
+            public function stylesheets(): array
+            {
+                return [];
+            }
+
+            public function scripts(): array
+            {
+                return [];
+            }
+
+            public function variables(): array
+            {
+                return [];
+            }
+        };
+        /** @var ThemeRegistry<SiteThemeInterface> $populatedRegistry */
+        $populatedRegistry = new ThemeRegistry([$siteTheme]);
+        $populatedResponder = new AdminResponder(
+            renderer: $renderer,
+            responseFactory: $psr17,
+            streamFactory: $psr17,
+            menuBuilder: $menuBuilder,
+            siteThemeRegistry: $populatedRegistry,
+        );
+        $populatedHtml = (string) $populatedResponder->renderPage(
+            request: $request,
+            template: 'dashboard.html.twig',
+            pageTitle: 'Dashboard',
+            context: self::minimalDashboardContext(),
+        )->getBody();
+        self::assertStringContainsString('data-view-site-link', $populatedHtml);
+        self::assertStringContainsString('href="/"', $populatedHtml);
+        self::assertStringContainsString('target="_blank"', $populatedHtml);
+        self::assertStringContainsString('rel="noopener noreferrer"', $populatedHtml);
+        self::assertStringContainsString('<span class="admin-nav-label">View Site</span>', $populatedHtml);
     }
 
     private function createAllowAllPolicyEnforcer(): PolicyEnforcerInterface
