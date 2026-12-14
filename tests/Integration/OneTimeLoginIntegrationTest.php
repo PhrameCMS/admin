@@ -352,6 +352,111 @@ final class OneTimeLoginIntegrationTest extends TestCase
         self::assertSame('/admin/content', $validRedemption->getHeaderLine('Location'));
     }
 
+    public function testChromeOriginNullWithSameOriginFetchMetadataOneTimeLoginSucceeds(): void
+    {
+        $issued = $this->oneTimeLogin->issue(
+            userId: 'usr_admin',
+            purpose: OneTimeLoginPurpose::Login,
+            ttlSeconds: 900,
+            redirectPath: '/admin/content',
+        );
+
+        $browserAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8';
+
+        // 1. Browser GET /admin/login/one-time/{token} receives Referrer-Policy: no-referrer and phrame_csrf cookie
+        $getResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost:8080/admin/login/one-time/' . $issued->plaintextToken)
+                ->withHeader('Accept', $browserAccept),
+        );
+        self::assertSame(200, $getResponse->getStatusCode());
+        self::assertSame('no-referrer', $getResponse->getHeaderLine('Referrer-Policy'));
+        self::assertSame('no-store', $getResponse->getHeaderLine('Cache-Control'));
+
+        $csrfToken = self::extractCookieValue(
+            $getResponse->getHeaderLine('Set-Cookie'),
+            CsrfMiddleware::DEFAULT_COOKIE_NAME,
+        );
+        self::assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $csrfToken);
+
+        // 2. Chrome form POST sends Origin: null + Sec-Fetch-Site: same-origin due to Referrer-Policy: no-referrer
+        $postResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'http://localhost:8080/admin/login/one-time')
+                ->withHeader('Accept', $browserAccept)
+                ->withHeader('Origin', 'null')
+                ->withHeader('Sec-Fetch-Site', 'same-origin')
+                ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withBody($this->psr17->createStream(http_build_query([
+                    '_csrf' => $csrfToken,
+                    'token' => $issued->plaintextToken,
+                ]))),
+        );
+
+        self::assertSame(303, $postResponse->getStatusCode());
+        self::assertSame('/admin/content', $postResponse->getHeaderLine('Location'));
+        self::assertSame('no-store', $postResponse->getHeaderLine('Cache-Control'));
+        self::assertSame('no-referrer', $postResponse->getHeaderLine('Referrer-Policy'));
+
+        $setCookies = $postResponse->getHeader('Set-Cookie');
+        self::assertCount(2, $setCookies);
+        $sessionToken = self::extractCookieValue($setCookies[0], SessionCookie::DEFAULT_NAME);
+        self::assertNotSame('', $sessionToken);
+
+        // 3. Created session cookie authenticates GET /admin
+        $dashboard = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost:8080/admin')
+                ->withHeader('Accept', $browserAccept)
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $sessionToken]),
+        );
+        self::assertSame(200, $dashboard->getStatusCode());
+    }
+
+    public function testOneTimeLoginCsrfRejectionNegotiatesHtmlForBrowserAndProblemJsonForApi(): void
+    {
+        $issued = $this->oneTimeLogin->issue(
+            userId: 'usr_admin',
+            purpose: OneTimeLoginPurpose::Login,
+            ttlSeconds: 900,
+        );
+
+        $browserAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+
+        // Browser CSRF failure (e.g. Origin: null without Sec-Fetch-Site: same-origin, or missing token) -> 403 HTML
+        $htmlFailure = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withHeader('Accept', $browserAccept)
+                ->withHeader('Origin', 'null')
+                ->withParsedBody(['token' => $issued->plaintextToken]),
+        );
+
+        self::assertSame(403, $htmlFailure->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $htmlFailure->getHeaderLine('Content-Type'));
+        self::assertSame('no-store', $htmlFailure->getHeaderLine('Cache-Control'));
+        self::assertSame('no-referrer', $htmlFailure->getHeaderLine('Referrer-Policy'));
+        self::assertSame([], $htmlFailure->getHeader('Set-Cookie'));
+        $htmlBody = (string) $htmlFailure->getBody();
+        self::assertStringContainsString('Your sign-in session or security token expired. Please try again.', $htmlBody);
+        self::assertStringContainsString('href="/admin/login"', $htmlBody);
+        self::assertStringContainsString('Back to Sign In', $htmlBody);
+
+        // API/JSON CSRF failure -> 403 application/problem+json
+        $jsonFailure = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login/one-time')
+                ->withHeader('Accept', 'application/json')
+                ->withParsedBody(['token' => $issued->plaintextToken]),
+        );
+
+        self::assertSame(403, $jsonFailure->getStatusCode());
+        self::assertSame('application/problem+json', $jsonFailure->getHeaderLine('Content-Type'));
+        self::assertSame('no-store', $jsonFailure->getHeaderLine('Cache-Control'));
+        self::assertSame([], $jsonFailure->getHeader('Set-Cookie'));
+    }
+
     public function testInvalidEmptyExpiredAndInactiveUserTokensAreRejectedWithoutSettingCookie(): void
     {
         $csrfToken = str_repeat('a0', 32);

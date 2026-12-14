@@ -16,6 +16,7 @@ use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
 use PhrameCms\Admin\Http\AssetController;
 use PhrameCms\Admin\Http\AuthController;
 use PhrameCms\Admin\Http\DashboardController;
+use PhrameCms\Admin\Http\LoginCsrfFailureResponder;
 use PhrameCms\Admin\Tests\Support\TestPasswordHasher;
 use PhrameCms\Admin\Theme\DefaultAdminTheme;
 use PhrameCms\Admin\View\AdminPresenterFilterProvider;
@@ -97,6 +98,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertInstanceOf(TemplateRendererInterface::class, $container->get(AdminModule::RENDERER_SERVICE));
         self::assertInstanceOf(AdminSecurityHeadersMiddleware::class, $container->get(AdminSecurityHeadersMiddleware::class));
         self::assertInstanceOf(CsrfMiddleware::class, $container->get(AdminModule::LOGIN_CSRF_MIDDLEWARE_SERVICE));
+        self::assertInstanceOf(LoginCsrfFailureResponder::class, $container->get(LoginCsrfFailureResponder::class));
         self::assertInstanceOf(DashboardController::class, $container->get(DashboardController::class));
         self::assertInstanceOf(ThemeRegistry::class, $container->get(AdminModule::THEME_REGISTRY_SERVICE));
         self::assertInstanceOf(DefaultAdminTheme::class, $container->get(AdminThemeInterface::class));
@@ -469,6 +471,43 @@ final class AdminHttpKernelIntegrationTest extends TestCase
             self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
             self::assertSame([], $response->getHeader('Set-Cookie'));
         }
+
+        // Browser CSRF failure (Accept: text/html) on POST /admin/login renders 403 HTML error page
+        $browserFailure = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withHeader('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8')
+                ->withCookieParams([CsrfMiddleware::DEFAULT_COOKIE_NAME => $csrfToken])
+                ->withParsedBody([
+                    '_csrf' => str_repeat('b1', 32),
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        );
+        self::assertSame(403, $browserFailure->getStatusCode());
+        self::assertSame(AdminResponder::HTML_CONTENT_TYPE, $browserFailure->getHeaderLine('Content-Type'));
+        self::assertSame('no-store', $browserFailure->getHeaderLine('Cache-Control'));
+        self::assertSame('no-referrer', $browserFailure->getHeaderLine('Referrer-Policy'));
+        self::assertSame([], $browserFailure->getHeader('Set-Cookie'));
+        $browserBody = (string) $browserFailure->getBody();
+        self::assertStringContainsString('403 — Forbidden', $browserBody);
+        self::assertStringContainsString('Your sign-in session or security token expired. Please try again.', $browserBody);
+        self::assertStringContainsString('href="/admin/login"', $browserBody);
+        self::assertStringContainsString('Back to Sign In', $browserBody);
+
+        // Explicit JSON Accept header preserves 403 application/problem+json
+        $jsonFailure = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('POST', 'https://example.test/admin/login')
+                ->withHeader('Accept', 'application/json')
+                ->withParsedBody([
+                    'username' => 'admin',
+                    'password' => 'super-secret-password',
+                ]),
+        );
+        self::assertSame(403, $jsonFailure->getStatusCode());
+        self::assertSame('application/problem+json', $jsonFailure->getHeaderLine('Content-Type'));
+        self::assertSame('no-store', $jsonFailure->getHeaderLine('Cache-Control'));
 
         // Failed password login with valid CSRF re-populates csrf_token so immediate retry succeeds.
         $failedLogin = $this->httpKernel->handle(

@@ -27,6 +27,7 @@ use PhrameCms\Admin\Http\ConfigAdminController;
 use PhrameCms\Admin\Http\ContentAdminController;
 use PhrameCms\Admin\Http\DashboardController;
 use PhrameCms\Admin\Http\DiffViewBuilder;
+use PhrameCms\Admin\Http\LoginCsrfFailureResponder;
 use PhrameCms\Admin\Http\ProposalAdminController;
 use PhrameCms\Admin\Http\RoleAccessAdminController;
 use PhrameCms\Admin\Http\SchemaAdminController;
@@ -333,12 +334,23 @@ final readonly class AdminModule implements ModuleInterface
         );
 
         $builder->singleton(
+            LoginCsrfFailureResponder::class,
+            static fn(ContainerInterface $container): LoginCsrfFailureResponder => new LoginCsrfFailureResponder(
+                responder: self::resolveTyped($container, AdminResponderInterface::class),
+                responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
+                streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
+                loginPath: AuthController::DEFAULT_LOGIN_PATH,
+            ),
+        );
+
+        $builder->singleton(
             self::LOGIN_CSRF_MIDDLEWARE_SERVICE,
             static fn(ContainerInterface $container): CsrfMiddleware => new CsrfMiddleware(
                 responseFactory: self::resolveTyped($container, ResponseFactoryInterface::class),
                 streamFactory: self::resolveTyped($container, StreamFactoryInterface::class),
                 cookiePath: AuthController::DEFAULT_COOKIE_PATH,
                 secureCookie: $secureCookie,
+                failureResponder: self::resolveTyped($container, LoginCsrfFailureResponder::class),
             ),
         );
 

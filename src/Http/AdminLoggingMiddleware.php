@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Http;
 
 use JsonException;
 use PhrameCms\Admin\Exception\AdminException;
+use PhrameCms\Admin\Internal\AdminCsrfRejectionScope;
 use PhrameCms\Admin\Internal\AdminLoggedExceptionScope;
 use PhrameCms\Admin\Internal\AdminLogPathSanitizer;
 use PhrameCms\Core\Contract\LoggerChannelFactoryInterface;
@@ -51,7 +52,7 @@ final readonly class AdminLoggingMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        return AdminLoggedExceptionScope::run(function () use ($request, $handler, $loggerFactory): ResponseInterface {
+        return AdminLoggedExceptionScope::run(fn(): ResponseInterface => AdminCsrfRejectionScope::run(function () use ($request, $handler, $loggerFactory): ResponseInterface {
             try {
                 $response = $handler->handle($request);
             } catch (Throwable $exception) {
@@ -62,12 +63,12 @@ final readonly class AdminLoggingMiddleware implements MiddlewareInterface
                 throw $exception;
             }
 
-            if (self::isCsrfRejectionResponse($response)) {
+            if (AdminCsrfRejectionScope::wasRejected() || self::isCsrfRejectionResponse($response)) {
                 $this->logCsrfRejection($loggerFactory, $request);
             }
 
             return $response;
-        });
+        }));
     }
 
     private function logCsrfRejection(
