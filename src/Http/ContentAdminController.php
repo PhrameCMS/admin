@@ -251,7 +251,7 @@ final readonly class ContentAdminController
                 continue;
             }
 
-            $actualEntityType = is_string($rawEntity['entityType'] ?? null) ? $rawEntity['entityType'] : '';
+            $actualEntityType = is_string($rawEntity['entity_type'] ?? null) ? $rawEntity['entity_type'] : '';
             $actualBundle = is_string($rawEntity['bundle'] ?? null) ? $rawEntity['bundle'] : '';
             if ($actualEntityType !== $entityType || $actualBundle !== $bundle) {
                 $errors[] = sprintf('%s: Entity does not belong to bundle "%s.%s".', $id, $entityType, $bundle);
@@ -1072,7 +1072,7 @@ final readonly class ContentAdminController
                 continue;
             }
 
-            $revId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            $revId = is_string($rawRevision['revision_id'] ?? null) ? $rawRevision['revision_id'] : '';
             if ($revId !== '' && $revId === $targetRevisionId) {
                 $targetRevision = $rawRevision;
                 $targetRevisionNumber = max(1, $totalCount - (int) $index);
@@ -1277,12 +1277,12 @@ final readonly class ContentAdminController
                 continue;
             }
 
-            $revisionId = is_string($rawRevision['revisionId'] ?? null) ? $rawRevision['revisionId'] : '';
+            $revisionId = is_string($rawRevision['revision_id'] ?? null) ? $rawRevision['revision_id'] : '';
             $revisionNumber = max(1, $totalCount - (int) $index);
             $isCurrent = $revisionId !== '' && $revisionId === $entity['revision_id'];
             $state = is_string($rawRevision['state'] ?? null) ? $rawRevision['state'] : WorkflowState::Draft->value;
-            $actorType = is_string($rawRevision['actorType'] ?? null) ? $rawRevision['actorType'] : ActorType::System->value;
-            $actorId = is_string($rawRevision['actorId'] ?? null) ? $rawRevision['actorId'] : '';
+            $actorType = is_string($rawRevision['actor_type'] ?? null) ? $rawRevision['actor_type'] : ActorType::System->value;
+            $actorId = is_string($rawRevision['actor_id'] ?? null) ? $rawRevision['actor_id'] : '';
             $rawFields = is_array($rawRevision['fields'] ?? null) ? $rawRevision['fields'] : [];
 
             $previousRaw = is_array($rawRevisions[$index + 1] ?? null) ? $rawRevisions[$index + 1] : null;
@@ -1324,8 +1324,8 @@ final readonly class ContentAdminController
                 'actor_badge_label' => AdminPresenter::actorTypeLabel($actorType),
                 'actor_id' => $actorId,
                 'actor_display_name' => $this->resolveActorLabel($actorId, $actorType),
-                'log_message' => is_string($rawRevision['logMessage'] ?? null) ? $rawRevision['logMessage'] : '',
-                'created_at' => is_string($rawRevision['createdAt'] ?? null) ? $rawRevision['createdAt'] : '',
+                'log_message' => is_string($rawRevision['log_message'] ?? null) ? $rawRevision['log_message'] : '',
+                'created_at' => is_string($rawRevision['created_at'] ?? null) ? $rawRevision['created_at'] : '',
                 'fields' => $formattedFields,
             ];
         }
@@ -1587,7 +1587,7 @@ final readonly class ContentAdminController
             return $this->responder->error($request, 404, 'Not Found', sprintf('Entity "%s" was not found.', $id));
         }
 
-        $actualEntityType = is_string($raw['entityType'] ?? null) ? $raw['entityType'] : '';
+        $actualEntityType = is_string($raw['entity_type'] ?? null) ? $raw['entity_type'] : '';
         $actualBundle = is_string($raw['bundle'] ?? null) ? $raw['bundle'] : '';
 
         if ($actualEntityType !== $entityType || $actualBundle !== $bundle) {
@@ -1608,18 +1608,18 @@ final readonly class ContentAdminController
 
         $resolvedId = is_string($raw['id'] ?? null) ? $raw['id'] : $id;
         $stateValue = is_string($raw['state'] ?? null) ? $raw['state'] : WorkflowState::Draft->value;
-        $createdBy = is_string($raw['createdBy'] ?? null) ? $raw['createdBy'] : '';
-        $updatedBy = is_string($raw['updatedBy'] ?? null) ? $raw['updatedBy'] : '';
+        $createdBy = is_string($raw['created_by'] ?? null) ? $raw['created_by'] : '';
+        $updatedBy = is_string($raw['updated_by'] ?? null) ? $raw['updated_by'] : '';
 
         return [
             'id' => $resolvedId,
             'title' => AdminPresenter::resolveEntityDisplayLabel($raw, $fields, $resolvedId),
             'entity_type' => $actualEntityType,
             'bundle' => $actualBundle,
-            'revision_id' => is_string($raw['revisionId'] ?? null) ? $raw['revisionId'] : '',
+            'revision_id' => is_string($raw['revision_id'] ?? null) ? $raw['revision_id'] : '',
             'state' => $stateValue,
-            'created_at' => is_string($raw['createdAt'] ?? null) ? $raw['createdAt'] : '',
-            'updated_at' => is_string($raw['updatedAt'] ?? null) ? $raw['updatedAt'] : '',
+            'created_at' => is_string($raw['created_at'] ?? null) ? $raw['created_at'] : '',
+            'updated_at' => is_string($raw['updated_at'] ?? null) ? $raw['updated_at'] : '',
             'created_by' => $createdBy,
             'created_by_label' => $this->resolveActorLabel($createdBy),
             'updated_by' => $updatedBy,
@@ -1772,7 +1772,7 @@ final readonly class ContentAdminController
             $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
             $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
             $stateValue = is_string($rawItem['state'] ?? null) ? $rawItem['state'] : WorkflowState::Draft->value;
-            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
+            $updatedBy = is_string($rawItem['updated_by'] ?? null) ? $rawItem['updated_by'] : '';
 
             $normalizedFields = [];
             foreach ($fields as $fieldKey => $fieldValue) {
@@ -1783,8 +1783,8 @@ final readonly class ContentAdminController
                 'id' => $id,
                 'title' => AdminPresenter::resolveEntityDisplayLabel($rawItem, $fields, $id),
                 'state' => $stateValue,
-                'revision_id' => is_string($rawItem['revisionId'] ?? null) ? $rawItem['revisionId'] : '',
-                'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
+                'revision_id' => is_string($rawItem['revision_id'] ?? null) ? $rawItem['revision_id'] : '',
+                'updated_at' => is_string($rawItem['updated_at'] ?? null) ? $rawItem['updated_at'] : '',
                 'updated_by' => $updatedBy,
                 'updated_by_label' => $this->resolveActorLabel($updatedBy),
                 'allowed_transitions' => self::allowedTransitionsFor($stateValue),

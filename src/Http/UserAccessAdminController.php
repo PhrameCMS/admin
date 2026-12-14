@@ -471,9 +471,9 @@ final readonly class UserAccessAdminController
                     'username' => is_string($rawUser['username'] ?? null) ? $rawUser['username'] : '',
                     'email' => is_string($rawUser['email'] ?? null) ? $rawUser['email'] : '',
                     'active' => (bool) ($rawUser['active'] ?? false),
-                    'role_ids' => AccessControlCatalog::extractStringArray($rawUser['roleIds'] ?? null),
-                    'created_at' => is_string($rawUser['createdAt'] ?? null) ? $rawUser['createdAt'] : '',
-                    'updated_at' => is_string($rawUser['updatedAt'] ?? null) ? $rawUser['updatedAt'] : '',
+                    'role_ids' => AccessControlCatalog::extractStringArray($rawUser['role_ids'] ?? null),
+                    'created_at' => is_string($rawUser['created_at'] ?? null) ? $rawUser['created_at'] : '',
+                    'updated_at' => is_string($rawUser['updated_at'] ?? null) ? $rawUser['updated_at'] : '',
                 ];
             }
         } catch (AuthorizationException $exception) {

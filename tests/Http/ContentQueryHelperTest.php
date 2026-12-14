@@ -6,7 +6,18 @@ namespace PhrameCms\Admin\Tests\Http;
 
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Http\ContentQueryHelper;
+use PhrameCms\Core\Audit\NullAuditLogger;
+use PhrameCms\Core\Contract\OperationInterface;
+use PhrameCms\Core\Operation\ExecutionContext;
+use PhrameCms\Core\Operation\OperationBus;
+use PhrameCms\Core\Operation\OperationMetadata;
+use PhrameCms\Core\Operation\OperationRegistry;
+use PhrameCms\Core\Operation\OperationResult;
+use PhrameCms\Core\Schema\JsonSchemaValidator;
+use PhrameCms\Core\Security\ActorType;
+use PhrameCms\Core\Security\AllowAllPolicyEnforcer;
 use PhrameCms\Form\FormFieldDescriptor;
+use PhrameCms\User\Security\AuthenticatedActor;
 
 final class ContentQueryHelperTest extends TestCase
 {
@@ -116,5 +127,100 @@ final class ContentQueryHelperTest extends TestCase
             'body' => 'Rev 1 Body',
             'subtitle' => null,
         ], $payload);
+    }
+
+    public function testLoadIncomingReferencesAndResolveCurrentRevisionNumberConsumeSnakeCasePayloads(): void
+    {
+        $registry = new OperationRegistry([
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'entity.references',
+                        description: 'Stub references',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        mutatesState: false,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult(data: [
+                        'count' => 2,
+                        'references' => [
+                            [
+                                'source_id' => 'ent_post_1',
+                                'source_entity_type' => 'content',
+                                'source_bundle' => 'article',
+                                'source_display_label' => 'Launch Post',
+                                'source_state' => 'published',
+                                'field_name' => 'author',
+                            ],
+                            [
+                                'source_id' => 'ent_post_2',
+                                'source_entity_type' => 'content',
+                                'source_bundle' => 'article',
+                                'source_display_label' => '   ',
+                                'source_state' => 'in_review',
+                                'field_name' => 'co_author',
+                            ],
+                        ],
+                    ]);
+                }
+            },
+            new class implements OperationInterface {
+                public function metadata(): OperationMetadata
+                {
+                    return new OperationMetadata(
+                        name: 'entity.revisions',
+                        description: 'Stub revisions',
+                        inputSchema: ['type' => 'object'],
+                        outputSchema: ['type' => 'object'],
+                        mutatesState: false,
+                    );
+                }
+
+                public function execute(array $input, ExecutionContext $context): OperationResult
+                {
+                    return new OperationResult(data: [
+                        'count' => 3,
+                        'revisions' => [
+                            ['revision_id' => 'rev_3'],
+                            ['revision_id' => 'rev_2'],
+                            ['revision_id' => 'rev_1'],
+                        ],
+                    ]);
+                }
+            },
+        ]);
+
+        $bus = new OperationBus(
+            registry: $registry,
+            policyEnforcer: new AllowAllPolicyEnforcer(),
+            schemaValidator: new JsonSchemaValidator(),
+            auditLogger: new NullAuditLogger(),
+        );
+        $helper = new ContentQueryHelper($bus);
+        $context = new ExecutionContext(
+            actor: new AuthenticatedActor(id: 'usr_admin', type: ActorType::Human),
+            correlationId: 'test-query-helper',
+        );
+
+        $refs = $helper->loadIncomingReferences('ent_author_1', $context);
+        self::assertTrue($refs['permitted']);
+        self::assertSame(2, $refs['count']);
+        self::assertCount(2, $refs['items']);
+        self::assertSame('Launch Post', $refs['items'][0]['source_label']);
+        self::assertSame('published', $refs['items'][0]['source_state']);
+        self::assertSame('author', $refs['items'][0]['field_name']);
+        self::assertSame('ent_post_2', $refs['items'][1]['source_label']);
+        self::assertSame('in_review', $refs['items'][1]['source_state']);
+        self::assertSame('co_author', $refs['items'][1]['field_name']);
+
+        // Intermediate revision (index 1 of 3) resolves to revision #2, distinct from total count 3
+        self::assertSame(2, $helper->resolveCurrentRevisionNumber('ent_post_1', 'rev_2', $context));
+        self::assertSame(1, $helper->resolveCurrentRevisionNumber('ent_post_1', 'rev_1', $context));
+        self::assertSame(3, $helper->resolveCurrentRevisionNumber('ent_post_1', 'rev_unknown', $context));
     }
 }

@@ -662,10 +662,10 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
                 return new OperationResult(data: [
                     'entity' => [
                         'id' => $id,
-                        'entityType' => 'content',
+                        'entity_type' => 'content',
                         'bundle' => 'article',
                         'state' => 'draft',
-                        'displayLabel' => $id === $this->id1 ? 'Protected One' : ($id === $this->id2 ? 'Protected Two' : $id),
+                        'display_label' => $id === $this->id1 ? 'Protected One' : ($id === $this->id2 ? 'Protected Two' : $id),
                         'fields' => [],
                     ],
                 ]);
@@ -784,10 +784,10 @@ final class ContentListFilterAndBulkActionsIntegrationTest extends TestCase
                 return new OperationResult(data: [
                     'entity' => [
                         'id' => $id,
-                        'entityType' => 'content',
+                        'entity_type' => 'content',
                         'bundle' => 'article',
                         'state' => 'draft',
-                        'displayLabel' => 'Draft Article',
+                        'display_label' => 'Draft Article',
                         'fields' => ['title' => 'Draft Article'],
                     ],
                 ]);

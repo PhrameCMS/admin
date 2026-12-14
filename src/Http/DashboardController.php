@@ -330,8 +330,8 @@ final readonly class DashboardController
 
             $id = is_string($rawItem['id'] ?? null) ? $rawItem['id'] : '';
             $fields = is_array($rawItem['fields'] ?? null) ? $rawItem['fields'] : [];
-            $updatedBy = is_string($rawItem['updatedBy'] ?? null) ? $rawItem['updatedBy'] : '';
-            $resolvedType = is_string($rawItem['entityType'] ?? null) ? $rawItem['entityType'] : $entityType;
+            $updatedBy = is_string($rawItem['updated_by'] ?? null) ? $rawItem['updated_by'] : '';
+            $resolvedType = is_string($rawItem['entity_type'] ?? null) ? $rawItem['entity_type'] : $entityType;
             $resolvedBundle = is_string($rawItem['bundle'] ?? null) ? $rawItem['bundle'] : $bundle;
 
             $normalized[] = [
@@ -347,7 +347,7 @@ final readonly class DashboardController
                 ),
                 'state' => is_string($rawItem['state'] ?? null) ? $rawItem['state'] : $state->value,
                 'title' => AdminPresenter::resolveEntityDisplayLabel($rawItem, $fields, $id),
-                'updated_at' => is_string($rawItem['updatedAt'] ?? null) ? $rawItem['updatedAt'] : '',
+                'updated_at' => is_string($rawItem['updated_at'] ?? null) ? $rawItem['updated_at'] : '',
                 'updated_by' => $updatedBy,
                 'updated_by_label' => $this->resolveActorLabel($updatedBy),
             ];

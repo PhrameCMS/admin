@@ -608,34 +608,34 @@ final readonly class ProposalAdminController
         $id = is_string($raw['id'] ?? null) ? $raw['id'] : '';
         $operation = is_string($raw['operation'] ?? null) ? $raw['operation'] : '';
         $target = is_string($raw['target'] ?? null) && trim($raw['target']) !== '' ? $raw['target'] : null;
-        $displayLabel = is_string($raw['displayLabel'] ?? null) && trim($raw['displayLabel']) !== ''
-            ? $raw['displayLabel']
+        $displayLabel = is_string($raw['display_label'] ?? null) && trim($raw['display_label']) !== ''
+            ? $raw['display_label']
             : ($target !== null ? sprintf('%s (%s)', $operation, $target) : $operation);
         $input = is_array($raw['input'] ?? null) ? $raw['input'] : [];
         $diff = is_array($raw['diff'] ?? null) ? $raw['diff'] : null;
 
-        $proposedBy = is_string($raw['proposedBy'] ?? null) ? $raw['proposedBy'] : '';
-        $proposedByType = is_string($raw['proposedByType'] ?? null) ? $raw['proposedByType'] : '';
-        $onBehalfOf = is_string($raw['onBehalfOf'] ?? null) && trim($raw['onBehalfOf']) !== ''
-            ? $raw['onBehalfOf']
+        $proposedBy = is_string($raw['proposed_by'] ?? null) ? $raw['proposed_by'] : '';
+        $proposedByType = is_string($raw['proposed_by_type'] ?? null) ? $raw['proposed_by_type'] : '';
+        $onBehalfOf = is_string($raw['on_behalf_of'] ?? null) && trim($raw['on_behalf_of']) !== ''
+            ? $raw['on_behalf_of']
             : null;
-        $reviewedBy = is_string($raw['reviewedBy'] ?? null) && trim($raw['reviewedBy']) !== ''
-            ? $raw['reviewedBy']
+        $reviewedBy = is_string($raw['reviewed_by'] ?? null) && trim($raw['reviewed_by']) !== ''
+            ? $raw['reviewed_by']
             : null;
-        $reviewNote = is_string($raw['reviewNote'] ?? null) && trim($raw['reviewNote']) !== ''
-            ? $raw['reviewNote']
+        $reviewNote = is_string($raw['review_note'] ?? null) && trim($raw['review_note']) !== ''
+            ? $raw['review_note']
             : null;
-        $appliedCorrelationId = is_string($raw['appliedCorrelationId'] ?? null) && trim($raw['appliedCorrelationId']) !== ''
-            ? $raw['appliedCorrelationId']
+        $appliedCorrelationId = is_string($raw['applied_correlation_id'] ?? null) && trim($raw['applied_correlation_id']) !== ''
+            ? $raw['applied_correlation_id']
             : null;
-        $beforeHash = is_string($raw['beforeHash'] ?? null) && trim($raw['beforeHash']) !== ''
-            ? $raw['beforeHash']
+        $beforeHash = is_string($raw['before_hash'] ?? null) && trim($raw['before_hash']) !== ''
+            ? $raw['before_hash']
             : null;
-        $afterHash = is_string($raw['afterHash'] ?? null) && trim($raw['afterHash']) !== ''
-            ? $raw['afterHash']
+        $afterHash = is_string($raw['after_hash'] ?? null) && trim($raw['after_hash']) !== ''
+            ? $raw['after_hash']
             : null;
-        $reviewedAt = is_string($raw['reviewedAt'] ?? null) && trim($raw['reviewedAt']) !== ''
-            ? $raw['reviewedAt']
+        $reviewedAt = is_string($raw['reviewed_at'] ?? null) && trim($raw['reviewed_at']) !== ''
+            ? $raw['reviewed_at']
             : null;
 
         return [
@@ -664,8 +664,8 @@ final readonly class ProposalAdminController
                 : null,
             'review_note' => $reviewNote,
             'applied_correlation_id' => $appliedCorrelationId,
-            'created_at' => is_string($raw['createdAt'] ?? null) ? $raw['createdAt'] : '',
-            'updated_at' => is_string($raw['updatedAt'] ?? null) ? $raw['updatedAt'] : '',
+            'created_at' => is_string($raw['created_at'] ?? null) ? $raw['created_at'] : '',
+            'updated_at' => is_string($raw['updated_at'] ?? null) ? $raw['updated_at'] : '',
             'reviewed_at' => $reviewedAt,
         ];
     }

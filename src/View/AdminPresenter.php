@@ -139,7 +139,7 @@ final class AdminPresenter
     }
 
     /**
-     * Resolves an entity's human-readable display label, preferring `displayLabel` from the
+     * Resolves an entity's human-readable display label, preferring `display_label` from the
      * entity payload and falling back to common title-like field values.
      *
      * @param array<array-key, mixed> $rawEntity
@@ -147,7 +147,7 @@ final class AdminPresenter
      */
     public static function resolveEntityDisplayLabel(array $rawEntity, array $fields, string $fallback): string
     {
-        $displayLabel = $rawEntity['displayLabel'] ?? null;
+        $displayLabel = $rawEntity['display_label'] ?? null;
         if (is_string($displayLabel) && trim($displayLabel) !== '') {
             return $displayLabel;
         }

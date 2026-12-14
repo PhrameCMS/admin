@@ -1649,9 +1649,9 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
 
         $afterCfg = $this->getConfig('field.instance.content.memo.secret_code');
         self::assertSame(0, $afterCfg['weight'] ?? null);
-        self::assertSame('DEFAULT-CODE', $afterCfg['defaultValue'] ?? null);
+        self::assertSame('DEFAULT-CODE', $afterCfg['default_value'] ?? null);
         self::assertSame(['maxLength' => 32, 'minLength' => 4], $afterCfg['constraints'] ?? null);
-        self::assertFalse($afterCfg['apiVisible'] ?? true);
+        self::assertFalse($afterCfg['api_visible'] ?? true);
 
         // 2. Actor with schema.read + schema.modify but WITHOUT config.read is refused (403) rather than silently wiping metadata
         $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
@@ -1690,9 +1690,9 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         // Verify metadata was NOT touched
         $unchangedCfg = $this->getConfig('field.instance.content.memo.secret_code');
         self::assertSame(0, $unchangedCfg['weight'] ?? null);
-        self::assertSame('DEFAULT-CODE', $unchangedCfg['defaultValue'] ?? null);
+        self::assertSame('DEFAULT-CODE', $unchangedCfg['default_value'] ?? null);
         self::assertSame(['maxLength' => 32, 'minLength' => 4], $unchangedCfg['constraints'] ?? null);
-        self::assertFalse($unchangedCfg['apiVisible'] ?? true);
+        self::assertFalse($unchangedCfg['api_visible'] ?? true);
     }
 
     public function testAttachFieldInstancePreservesExistingDefaultValueAndHandlesMissingConfigRead(): void
@@ -1785,7 +1785,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $afterDryRunCfg = $this->getConfig('field.instance.content.memo.secret_code');
         self::assertSame('Secret Code', $afterDryRunCfg['label'] ?? null);
         self::assertSame(10, $afterDryRunCfg['weight'] ?? null);
-        self::assertSame('DEFAULT-CODE', $afterDryRunCfg['defaultValue'] ?? null);
+        self::assertSame('DEFAULT-CODE', $afterDryRunCfg['default_value'] ?? null);
 
         // 2. Live save updates label/weight/constraints while preserving default_value unchanged
         $liveResp = $this->post('/admin/schema/field-instances', $cookie, [
@@ -1808,8 +1808,8 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         self::assertSame('Updated help text', $afterLiveCfg['description'] ?? null);
         self::assertSame(5, $afterLiveCfg['weight'] ?? null);
         self::assertSame(['maxLength' => 64, 'minLength' => 6], $afterLiveCfg['constraints'] ?? null);
-        self::assertFalse($afterLiveCfg['apiVisible'] ?? true);
-        self::assertSame('DEFAULT-CODE', $afterLiveCfg['defaultValue'] ?? null);
+        self::assertFalse($afterLiveCfg['api_visible'] ?? true);
+        self::assertSame('DEFAULT-CODE', $afterLiveCfg['default_value'] ?? null);
 
         // Falsy non-null default_value (0) is also preserved
         $liveZeroResp = $this->post('/admin/schema/field-instances', $cookie, [
@@ -1825,7 +1825,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         $afterZeroCfg = $this->getConfig('field.instance.content.memo.priority');
         self::assertSame('Sort Priority', $afterZeroCfg['label'] ?? null);
         self::assertSame(15, $afterZeroCfg['weight'] ?? null);
-        self::assertSame(0, $afterZeroCfg['defaultValue'] ?? null);
+        self::assertSame(0, $afterZeroCfg['default_value'] ?? null);
 
         // 3. Actor with schema.read + schema.modify but WITHOUT config.read fails gracefully (403) on edit without crashing or wiping default_value
         $roles = $this->kernel->container()->get(RoleRepositoryInterface::class);
@@ -1883,7 +1883,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         // Stored config and default_value remain untouched
         $untouchedCfg = $this->getConfig('field.instance.content.memo.secret_code');
         self::assertSame('Updated Secret Code', $untouchedCfg['label'] ?? null);
-        self::assertSame('DEFAULT-CODE', $untouchedCfg['defaultValue'] ?? null);
+        self::assertSame('DEFAULT-CODE', $untouchedCfg['default_value'] ?? null);
 
         // Attaching a brand-new field instance without config.read still succeeds when entity.schema confirms it does not exist yet
         $newAttachResp = $this->post('/admin/schema/field-instances', $noCfgCookie, [
@@ -1913,7 +1913,7 @@ final class SchemaConfigAdminIntegrationTest extends TestCase
         ]);
         self::assertSame(403, $blockedModifyOnly->getStatusCode());
         self::assertStringContainsString('config.read', (string) $blockedModifyOnly->getBody());
-        self::assertSame('DEFAULT-CODE', $this->getConfig('field.instance.content.memo.secret_code')['defaultValue'] ?? null);
+        self::assertSame('DEFAULT-CODE', $this->getConfig('field.instance.content.memo.secret_code')['default_value'] ?? null);
 
         // Actor without schema.modify receives schema.modify 403 rather than config.read 403
         [$noPermCookie, $noPermCsrf] = $this->login('noperm_user', 'noperm-password');
