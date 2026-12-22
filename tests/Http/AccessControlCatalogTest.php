@@ -359,6 +359,67 @@ final class AccessControlCatalogTest extends TestCase
         self::assertSame(array_values(array_unique($allValues)), $allValues);
     }
 
+    public function testAnonymousRoleHelpersAndSafePermissionFiltering(): void
+    {
+        self::assertTrue(AccessControlCatalog::isAnonymousRole(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+        self::assertFalse(AccessControlCatalog::isAnonymousRole(AccessControlCatalog::ADMIN_ROLE_ID));
+        self::assertFalse(AccessControlCatalog::isAnonymousRole('role_editor'));
+        self::assertFalse(AccessControlCatalog::isAnonymousRole(''));
+
+        self::assertTrue(AccessControlCatalog::isSafeAnonymousPermission('entity.content.read_published'));
+        self::assertTrue(AccessControlCatalog::isSafeAnonymousPermission('entity.content.article.read_published'));
+        self::assertTrue(AccessControlCatalog::isSafeAnonymousPermission('entity.taxonomy.tag.read_published'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('entity.content.read'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('entity.content.create'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('entity.content.delete'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('role.admin'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('*'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('entity.*.read_published'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('*.read_published'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('.read_published'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission('read_published'));
+        self::assertFalse(AccessControlCatalog::isSafeAnonymousPermission(''));
+
+        $groups = AccessControlCatalog::buildRolePermissionGroups(
+            ['content', 'taxonomy'],
+            [
+                'content' => ['article', 'page'],
+                'taxonomy' => ['tag'],
+            ],
+        );
+        $groups[] = [
+            'id' => 'custom_public',
+            'label' => 'Custom Public',
+            'description' => 'Custom published feeds.',
+            'items' => [
+                ['value' => 'feed.public.read_published', 'description' => 'Read public feed'],
+                ['value' => 'feed.public.write', 'description' => 'Write public feed'],
+            ],
+        ];
+
+        $filtered = AccessControlCatalog::filterAnonymousRolePermissionGroups($groups);
+        self::assertCount(2, $filtered);
+        self::assertSame('content_entities', $filtered[0]['id']);
+        self::assertSame(
+            'Read-only access to published entities for unauthenticated public visitors.',
+            $filtered[0]['description'],
+        );
+        self::assertSame(
+            [
+                'entity.content.read_published',
+                'entity.content.article.read_published',
+                'entity.content.page.read_published',
+                'entity.taxonomy.read_published',
+                'entity.taxonomy.tag.read_published',
+            ],
+            array_column($filtered[0]['items'], 'value'),
+        );
+
+        self::assertSame('custom_public', $filtered[1]['id']);
+        self::assertSame('Custom published feeds.', $filtered[1]['description']);
+        self::assertSame(['feed.public.read_published'], array_column($filtered[1]['items'], 'value'));
+    }
+
     /**
      * @param array<string, mixed> $responseData
      */

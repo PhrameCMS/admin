@@ -6,6 +6,7 @@ namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
 use PhrameCms\Core\Clock\SystemClock;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Operation\OperationBus;
 use PhrameCms\Core\Operation\OperationRegistry;
 use PhrameCms\User\Security\ActorLabelResolver;
@@ -33,6 +34,7 @@ final readonly class AccessAdminController
         ?UserAccessAdminController $userController = null,
         ?RoleAccessAdminController $roleController = null,
         ?AgentTokenAdminController $tokenController = null,
+        ?PolicyEnforcerInterface $policyEnforcer = null,
     ) {
         if ($userController !== null && $roleController !== null && $tokenController !== null) {
             $this->userController = $userController;
@@ -59,6 +61,7 @@ final readonly class AccessAdminController
             responder: $responder,
             catalog: $catalog,
             diffViewBuilder: $diffViewBuilder,
+            policyEnforcer: $policyEnforcer,
         );
         $this->tokenController = $tokenController ?? new AgentTokenAdminController(
             operationBus: $operationBus,
@@ -116,6 +119,11 @@ final readonly class AccessAdminController
     public function createRole(ServerRequestInterface $request): ResponseInterface
     {
         return $this->roleController->createRole($request);
+    }
+
+    public function initializeAnonymousRole(ServerRequestInterface $request): ResponseInterface
+    {
+        return $this->roleController->initializeAnonymousRole($request);
     }
 
     public function updateRole(ServerRequestInterface $request): ResponseInterface

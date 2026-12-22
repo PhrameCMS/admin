@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace PhrameCms\Admin\Http;
 
 use PhrameCms\Admin\Contract\AdminResponderInterface;
+use PhrameCms\Core\Contract\ActorInterface;
+use PhrameCms\Core\Contract\PolicyEnforcerInterface;
 use PhrameCms\Core\Exception\AuthorizationException;
 use PhrameCms\Core\Exception\OperationNotFoundException;
 use PhrameCms\Core\Exception\ValidationException;
@@ -14,6 +16,7 @@ use PhrameCms\Core\Operation\OperationRequest;
 use PhrameCms\Routing\Http\RequestHelper;
 use PhrameCms\User\Exception\UserException;
 use PhrameCms\User\Http\HttpRequestContext;
+use PhrameCms\User\Security\AuthenticatedActor;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -27,6 +30,8 @@ final readonly class RoleAccessAdminController
         'role_created' => 'Role created successfully.',
         'role_updated' => 'Role updated successfully.',
         'role_deleted' => 'Role deleted successfully.',
+        'anonymous_role_initialized' => 'Anonymous role (role_anonymous) initialized with zero permissions (deny-all).',
+        'anonymous_role_exists' => 'Anonymous role (role_anonymous) is already initialized.',
     ];
 
     public function __construct(
@@ -34,6 +39,7 @@ final readonly class RoleAccessAdminController
         private AdminResponderInterface $responder,
         private AccessControlCatalog $catalog,
         private DiffViewBuilder $diffViewBuilder = new DiffViewBuilder(),
+        private ?PolicyEnforcerInterface $policyEnforcer = null,
     ) {}
 
     public function roles(ServerRequestInterface $request): ResponseInterface
@@ -100,6 +106,39 @@ final readonly class RoleAccessAdminController
         }
 
         return $this->responder->redirect('/admin/roles?status=role_created');
+    }
+
+    public function initializeAnonymousRole(ServerRequestInterface $request): ResponseInterface
+    {
+        $context = HttpRequestContext::fromRequest($request, 'admin-roles-initialize-anonymous')->toExecutionContext();
+
+        try {
+            $this->operationBus->execute(new OperationRequest(
+                operation: 'role.create',
+                input: [
+                    'id' => AuthenticatedActor::ANONYMOUS_ROLE_ID,
+                    'name' => AccessControlCatalog::ANONYMOUS_ROLE_NAME,
+                    'label' => AccessControlCatalog::ANONYMOUS_ROLE_LABEL,
+                    'permissions' => [],
+                ],
+                context: $context,
+            ));
+        } catch (AuthorizationException $exception) {
+            return $this->responder->forbidden($request, $exception->getMessage());
+        } catch (UserException $exception) {
+            if ($this->isAnonymousRoleAlreadyPresent($context, $exception)) {
+                return $this->responder->redirect('/admin/roles?status=anonymous_role_exists');
+            }
+
+            return $this->renderRolesPage(
+                request: $request,
+                context: $context,
+                formErrors: [$exception->getMessage()],
+                status: 422,
+            );
+        }
+
+        return $this->responder->redirect('/admin/roles?status=anonymous_role_initialized');
     }
 
     public function updateRole(ServerRequestInterface $request): ResponseInterface
@@ -308,6 +347,14 @@ final readonly class RoleAccessAdminController
             $rawRoles,
         );
 
+        $hasAnonymousRole = false;
+        foreach ($roles as $role) {
+            if (AccessControlCatalog::isAnonymousRole($role['id'])) {
+                $hasAnonymousRole = true;
+                break;
+            }
+        }
+
         $entityBundles = $this->catalog->discoverEntityBundles($context);
         $permissionGroups = AccessControlCatalog::buildRolePermissionGroups(
             array_keys($entityBundles),
@@ -315,10 +362,30 @@ final readonly class RoleAccessAdminController
         );
         $presetPermissions = AccessControlCatalog::flattenPermissionGroups($permissionGroups);
 
+        $canAdministerRoles = $this->canAdministerRoles($context->actor);
         $canUpdateRole = $this->catalog->hasOperation('role.update');
         $editingRole = null;
+        $isEditingAnonymousRole = false;
+        $editPermissionGroups = $permissionGroups;
+        $anonymousCustomPermissions = [];
 
         if ($editForm !== null) {
+            $isEditingAnonymousRole = AccessControlCatalog::isAnonymousRole($editForm['role_id']);
+            if ($isEditingAnonymousRole) {
+                $editPermissionGroups = AccessControlCatalog::filterAnonymousRolePermissionGroups($permissionGroups);
+                $partitioned = self::partitionPermissions(
+                    AccessControlCatalog::extractTokenList($editForm['permissions'], $editForm['custom_permissions']),
+                    $editPermissionGroups,
+                );
+                $editForm = [
+                    'role_id' => $editForm['role_id'],
+                    'label' => $editForm['label'],
+                    'permissions' => $partitioned['selected'],
+                    'custom_permissions' => implode("\n", $partitioned['custom']),
+                ];
+                $anonymousCustomPermissions = $partitioned['custom'];
+            }
+
             foreach ($roles as $role) {
                 if ($role['id'] === $editForm['role_id']) {
                     $editingRole = $role;
@@ -329,21 +396,19 @@ final readonly class RoleAccessAdminController
             foreach ($roles as $role) {
                 if ($role['id'] === $editRoleId) {
                     $editingRole = $role;
-                    $presetLookup = array_fill_keys($presetPermissions, true);
-                    $selectedPerms = [];
-                    $customPerms = [];
-                    foreach ($role['permissions'] as $perm) {
-                        if (isset($presetLookup[$perm])) {
-                            $selectedPerms[] = $perm;
-                        } else {
-                            $customPerms[] = $perm;
-                        }
+                    $isEditingAnonymousRole = AccessControlCatalog::isAnonymousRole($role['id']);
+                    if ($isEditingAnonymousRole) {
+                        $editPermissionGroups = AccessControlCatalog::filterAnonymousRolePermissionGroups($permissionGroups);
+                    }
+                    $partitioned = self::partitionPermissions($role['permissions'], $editPermissionGroups);
+                    if ($isEditingAnonymousRole) {
+                        $anonymousCustomPermissions = $partitioned['custom'];
                     }
                     $editForm = [
                         'role_id' => $role['id'],
                         'label' => $role['label'],
-                        'permissions' => $selectedPerms,
-                        'custom_permissions' => implode("\n", $customPerms),
+                        'permissions' => $partitioned['selected'],
+                        'custom_permissions' => implode("\n", $partitioned['custom']),
                     ];
                     break;
                 }
@@ -360,13 +425,18 @@ final readonly class RoleAccessAdminController
                 'dry_run_preview' => $dryRunPreview,
                 'roles' => $roles,
                 'role_count' => count($roles),
+                'has_anonymous_role' => $hasAnonymousRole,
                 'permission_groups' => $permissionGroups,
+                'edit_permission_groups' => $editPermissionGroups,
                 'preset_permissions' => $presetPermissions,
                 'capabilities' => [
+                    'role_admin' => $canAdministerRoles,
                     'role_update' => $canUpdateRole,
                     'role_delete' => $this->catalog->hasOperation('role.delete'),
                 ],
                 'editing_role' => $editingRole,
+                'is_editing_anonymous_role' => $isEditingAnonymousRole,
+                'anonymous_custom_permissions' => $anonymousCustomPermissions,
                 'edit_form' => $editForm,
                 'create_form' => [
                     'name' => $createForm['name'] ?? '',
@@ -377,5 +447,71 @@ final readonly class RoleAccessAdminController
             ],
             status: $status,
         );
+    }
+
+    private function canAdministerRoles(ActorInterface $actor): bool
+    {
+        if ($this->policyEnforcer === null) {
+            return true;
+        }
+
+        try {
+            $this->policyEnforcer->assertAllowed(
+                actor: $actor,
+                operation: 'role.create',
+                requiredPermissions: ['role.admin'],
+            );
+
+            return true;
+        } catch (AuthorizationException) {
+            return false;
+        }
+    }
+
+    private function isAnonymousRoleAlreadyPresent(ExecutionContext $context, UserException $exception): bool
+    {
+        foreach ($this->catalog->loadRoles($context, throwOnForbidden: false) as $role) {
+            if (AccessControlCatalog::isAnonymousRole($role['id'])) {
+                return true;
+            }
+        }
+
+        return str_contains(
+            $exception->getMessage(),
+            sprintf('id "%s" already exists', AuthenticatedActor::ANONYMOUS_ROLE_ID),
+        );
+    }
+
+    /**
+     * @param list<string> $permissions
+     * @param list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }> $permissionGroups
+     *
+     * @return array{selected: list<string>, custom: list<string>}
+     */
+    private static function partitionPermissions(array $permissions, array $permissionGroups): array
+    {
+        $presetLookup = array_fill_keys(
+            AccessControlCatalog::flattenPermissionGroups($permissionGroups),
+            true,
+        );
+        $selected = [];
+        $custom = [];
+        foreach ($permissions as $permission) {
+            if (isset($presetLookup[$permission])) {
+                $selected[] = $permission;
+            } else {
+                $custom[] = $permission;
+            }
+        }
+
+        return [
+            'selected' => $selected,
+            'custom' => $custom,
+        ];
     }
 }

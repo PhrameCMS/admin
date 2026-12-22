@@ -23,7 +23,15 @@
     <section class="card" aria-labelledby="roles-table-heading">
         <div class="card-header">
             <h2 id="roles-table-heading" class="card-title">RBAC Roles ({{ role_count }})</h2>
-            <a class="btn btn-secondary btn-sm" href="/admin/users">Manage Users</a>
+            <div class="inline-actions">
+                {% if not has_anonymous_role and capabilities.role_admin %}
+                    <form class="inline-form" method="post" action="/admin/roles/initialize-anonymous">
+                        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-primary btn-sm">Initialize Anonymous Role (role_anonymous)</button>
+                    </form>
+                {% endif %}
+                <a class="btn btn-secondary btn-sm" href="/admin/users">Manage Users</a>
+            </div>
         </div>
 
         {% if roles is empty %}
@@ -111,6 +119,15 @@
                 <input type="hidden" name="_csrf" value="{{ csrf_token }}">
                 <input type="hidden" name="role_id" value="{{ edit_form.role_id }}">
 
+                {% if is_editing_anonymous_role %}
+                    <div class="alert alert-warning" role="alert">
+                        <strong>Public Anonymous Access Warning:</strong>
+                        Permissions granted to <code>role_anonymous</code> apply to
+                        <strong>all unauthenticated public visitors</strong>.
+                        Standard checkboxes below are scoped to safe <code>*.read_published</code> permissions only.
+                    </div>
+                {% endif %}
+
                 <div class="form-field">
                     <label class="form-label" for="edit_role_label">
                         Display Label<span class="form-required">*</span>
@@ -129,7 +146,7 @@
                 <div class="form-field">
                     <span class="form-label">Permissions</span>
                     <div class="permission-groups">
-                        {% for group in permission_groups %}
+                        {% for group in edit_permission_groups %}
                             <fieldset class="permission-group" data-permission-group="edit-{{ group.id }}">
                                 <legend class="permission-group-legend">{{ group.label }}</legend>
                                 <div class="permission-group-header">
@@ -166,14 +183,35 @@
                 </div>
 
                 <div class="form-field">
-                    <label class="form-label" for="edit_role_custom_permissions">Additional Permissions (comma or newline separated)</label>
+                    <label class="form-label" for="edit_role_custom_permissions">
+                        {% if is_editing_anonymous_role %}
+                            Pre-Existing / Additional Custom Permissions (comma or newline separated)
+                        {% else %}
+                            Additional Permissions (comma or newline separated)
+                        {% endif %}
+                    </label>
+                    {% if is_editing_anonymous_role and anonymous_custom_permissions is not empty %}
+                        <div class="alert alert-warning" role="status">
+                            <strong>Pre-existing custom permissions detected:</strong>
+                            The following permissions were granted outside the standard <code>*.read_published</code> matrix
+                            (for example via CLI or MCP) and are kept below so they are not silently dropped:
+                            <div class="badge-list">
+                                {% for customPermission in anonymous_custom_permissions %}
+                                    <span class="badge badge-draft"><code>{{ customPermission }}</code></span>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
                     <textarea
                         class="form-textarea form-textarea-mono"
                         id="edit_role_custom_permissions"
                         name="custom_permissions"
                         rows="3"
-                        placeholder="e.g. entity.content.article.read"
+                        placeholder="{{ is_editing_anonymous_role ? 'e.g. entity.content.article.read_published' : 'e.g. entity.content.article.read' }}"
                     >{{ edit_form.custom_permissions }}</textarea>
+                    {% if is_editing_anonymous_role %}
+                        <span class="form-help">Remove any custom entry above that should not be granted to unauthenticated visitors.</span>
+                    {% endif %}
                 </div>
 
                 <div class="form-actions">
