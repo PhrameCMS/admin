@@ -1898,7 +1898,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         );
         self::assertMatchesRegularExpression('/\.admin-sidebar-footer\s*\{[^}]*flex-shrink:\s*0;/s', $css);
         self::assertMatchesRegularExpression(
-            '/\.admin-shell\.is-rail-collapsed\s+\.admin-nav\s*\{[^}]*overflow:\s*visible;/s',
+            '/\.admin-shell\.is-rail-collapsed\s+\.admin-nav\s*\{[^}]*min-height:\s*auto;[^}]*overflow:\s*visible;/s',
             $css,
         );
 
