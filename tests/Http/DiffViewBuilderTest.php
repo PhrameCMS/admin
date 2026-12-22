@@ -49,6 +49,8 @@ final class DiffViewBuilderTest extends TestCase
         self::assertSame('3 changes pending.', $diff['summary']);
         self::assertFalse($diff['is_empty']);
         self::assertSame(3, $diff['total_changes']);
+        self::assertSame('3 pending change(s)', $diff['change_badge_label']);
+        self::assertSame('in_review', $diff['change_badge_variant']);
         self::assertSame('/admin/config/import', $diff['confirm_action']);
         self::assertSame('Apply Import', $diff['confirm_label']);
         self::assertSame([['name' => 'delete_missing', 'value' => '1']], $diff['confirm_fields']);
@@ -117,6 +119,42 @@ final class DiffViewBuilderTest extends TestCase
         self::assertSame('field.storage.content.title', $diff['created'][0]['name']);
         self::assertSame('field.instance.content.article.title', $diff['updated'][0]['name']);
         self::assertSame('field.instance.content.article.legacy', $diff['deleted'][0]['name']);
+    }
+
+    public function testBuildConfigDiffSupportsCustomChangeBadgeLabelAndVariant(): void
+    {
+        $builder = new DiffViewBuilder();
+
+        $applied = $builder->buildConfigDiff(
+            rawDiff: [
+                'updated' => [
+                    ['name' => 'admin.settings', 'before' => ['brand_name' => 'Old'], 'after' => ['brand_name' => 'New']],
+                ],
+            ],
+            title: 'Proposed Canonical Diff',
+            isDryRun: false,
+            changeLabel: 'applied change(s)',
+            changeBadgeVariant: 'success',
+        );
+
+        self::assertSame('1 applied change(s)', $applied['change_badge_label']);
+        self::assertSame('success', $applied['change_badge_variant']);
+
+        $proposed = $builder->buildConfigDiff(
+            rawDiff: [
+                'created' => [
+                    ['name' => 'site.a', 'before' => null, 'after' => ['enabled' => true]],
+                    ['name' => 'site.b', 'before' => null, 'after' => ['enabled' => false]],
+                ],
+            ],
+            title: 'Proposed Canonical Diff',
+            isDryRun: false,
+            changeLabel: 'proposed change(s)',
+            changeBadgeVariant: 'archived',
+        );
+
+        self::assertSame('2 proposed change(s)', $proposed['change_badge_label']);
+        self::assertSame('archived', $proposed['change_badge_variant']);
     }
 
     public function testBuildObjectDiffFormatsStatusesAndValueTypes(): void

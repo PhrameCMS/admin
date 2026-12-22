@@ -8,7 +8,7 @@
             {% if diff.is_empty %}
                 <span class="badge badge-success">In Sync</span>
             {% else %}
-                <span class="badge badge-in_review">{{ diff.total_changes }} pending change(s)</span>
+                <span class="badge badge-{{ diff.change_badge_variant|default('in_review') }}">{{ diff.change_badge_label|default(diff.total_changes ~ ' pending change(s)') }}</span>
             {% endif %}
         {% endif %}
     </div>
