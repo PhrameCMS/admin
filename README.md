@@ -82,7 +82,7 @@ $response = $httpKernel->handle($request);
 
 `phramecms/admin` has zero direct `twig/twig` dependency. All template rendering, Twig filter scoping (`TemplateFilterProviderInterface`, tag `phrame.template_filter_provider`), theme registries, extension asset registries, and hardened static asset serving are delegated to `phramecms/theme` (`PhrameCms\Theme\Contract\TemplateRendererInterface`), and all schema-driven form mapping, view building, and field widget contracts (`FieldFormWidgetInterface`, tag `phrame.field_widget`) live in `phramecms/form`.
 
-Downstream modules can extend the Admin UI through 6 public, Twig-free contracts in `PhrameCms\Admin\Contract\*`:
+Downstream modules can extend the Admin UI through public, Twig-free contracts in `PhrameCms\Admin\Contract\*`:
 
 | Contract | DI Service Tag / Binding | Purpose |
 | :--- | :--- | :--- |
