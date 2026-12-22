@@ -541,12 +541,15 @@ final readonly class ProposalAdminController
         string $rejectNote = '',
         int $status = 200,
     ): ResponseInterface {
+        $changeBadge = self::resolveDiffChangeBadge($proposal['status']);
         $storedDiff = $proposal['diff'] !== null
             ? $this->buildProposalDiffView(
                 rawDiff: $proposal['diff'],
                 title: 'Proposed Canonical Diff',
                 target: $proposal['target'] ?? $proposal['operation'],
                 isDryRun: false,
+                changeLabel: $changeBadge['label'],
+                changeBadgeVariant: $changeBadge['variant'],
             )
             : null;
 
@@ -685,6 +688,8 @@ final readonly class ProposalAdminController
         ?string $confirmAction = null,
         ?string $confirmLabel = null,
         array $confirmFields = [],
+        string $changeLabel = DiffViewBuilder::DEFAULT_CHANGE_LABEL,
+        string $changeBadgeVariant = DiffViewBuilder::DEFAULT_CHANGE_BADGE_VARIANT,
     ): array {
         if (
             array_key_exists('created', $rawDiff)
@@ -702,6 +707,8 @@ final readonly class ProposalAdminController
                 confirmAction: $confirmAction,
                 confirmLabel: $confirmLabel,
                 confirmFields: $confirmFields,
+                changeLabel: $changeLabel,
+                changeBadgeVariant: $changeBadgeVariant,
             );
         }
 
@@ -880,6 +887,21 @@ final readonly class ProposalAdminController
         }
 
         return $default;
+    }
+
+    /**
+     * @return array{label: string, variant: string}
+     */
+    private static function resolveDiffChangeBadge(string $proposalStatus): array
+    {
+        return match ($proposalStatus) {
+            'pending' => [
+                'label' => DiffViewBuilder::DEFAULT_CHANGE_LABEL,
+                'variant' => DiffViewBuilder::DEFAULT_CHANGE_BADGE_VARIANT,
+            ],
+            'approved' => ['label' => 'applied change(s)', 'variant' => 'success'],
+            default => ['label' => 'proposed change(s)', 'variant' => 'archived'],
+        };
     }
 
     /**

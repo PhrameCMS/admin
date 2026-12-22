@@ -10,6 +10,8 @@ use PhrameCms\Config\Exception\ConfigException;
 
 final readonly class DiffViewBuilder
 {
+    public const string DEFAULT_CHANGE_LABEL = 'pending change(s)';
+    public const string DEFAULT_CHANGE_BADGE_VARIANT = 'in_review';
     private const int FALLBACK_JSON_FLAGS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
     /**
@@ -26,6 +28,8 @@ final readonly class DiffViewBuilder
      *     summary: ?string,
      *     is_empty: bool,
      *     total_changes: int,
+     *     change_badge_label: string,
+     *     change_badge_variant: string,
      *     created: list<array{name: string, before_json: ?string, after_json: ?string}>,
      *     updated: list<array{name: string, before_json: ?string, after_json: ?string}>,
      *     deleted: list<array{name: string, before_json: ?string, after_json: ?string}>,
@@ -42,6 +46,8 @@ final readonly class DiffViewBuilder
         ?string $confirmAction = null,
         ?string $confirmLabel = null,
         array $confirmFields = [],
+        string $changeLabel = self::DEFAULT_CHANGE_LABEL,
+        string $changeBadgeVariant = self::DEFAULT_CHANGE_BADGE_VARIANT,
     ): array {
         $created = $this->normalizeChangeList($rawDiff['created'] ?? $rawDiff['added'] ?? null);
         $updated = $this->normalizeChangeList($rawDiff['updated'] ?? $rawDiff['modified'] ?? null);
@@ -55,6 +61,8 @@ final readonly class DiffViewBuilder
             'summary' => $summary,
             'is_empty' => $totalChanges === 0,
             'total_changes' => $totalChanges,
+            'change_badge_label' => sprintf('%d %s', $totalChanges, $changeLabel),
+            'change_badge_variant' => $changeBadgeVariant,
             'created' => $created,
             'updated' => $updated,
             'deleted' => $deleted,

@@ -305,13 +305,15 @@ final class ProposalAdminIntegrationTest extends TestCase
         self::assertSame('Acme Editorial Portal', $storedConfig['brand_name'] ?? null);
         self::assertSame('approved', $store->proposals['prop_cfg_1']['status']);
 
-        // 3. Follow redirect: notice + review metadata rendered
+        // 3. Follow redirect: notice + review metadata + status-aware applied diff badge rendered
         $afterResp = $this->get($httpKernel, '/admin/proposals/prop_cfg_1?status=approved', $adminCookie);
         self::assertSame(200, $afterResp->getStatusCode());
         $afterHtml = (string) $afterResp->getBody();
         self::assertStringContainsString('Proposal approved and applied live successfully.', $afterHtml);
         self::assertStringContainsString('Approved via Admin UI', $afterHtml);
         self::assertStringContainsString('<span title="usr_admin">admin</span>', $afterHtml);
+        self::assertStringContainsString('<span class="badge badge-success">1 applied change(s)</span>', $afterHtml);
+        self::assertStringNotContainsString('pending change(s)', $afterHtml);
 
         // 4. Attempting to approve again fails cleanly with 422
         $repeatResp = $this->post($httpKernel, '/admin/proposals/prop_cfg_1/approve', $adminCookie, [
@@ -504,6 +506,145 @@ final class ProposalAdminIntegrationTest extends TestCase
         $removedOnlyHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_schema_removed_only', $adminCookie)->getBody();
         self::assertStringContainsString('Deleted: 1', $removedOnlyHtml);
         self::assertStringContainsString('field.instance.content.article.obsolete', $removedOnlyHtml);
+    }
+
+    public function testProposalDiffPreviewRendersStatusAwareChangeCountBadge(): void
+    {
+        $singleChangeDiff = [
+            'updated' => [
+                [
+                    'name' => 'admin.settings',
+                    'before' => ['brand_name' => 'PhrameCMS'],
+                    'after' => ['brand_name' => 'Updated Brand'],
+                ],
+            ],
+        ];
+        $twoChangesDiff = [
+            'created' => [
+                [
+                    'name' => 'site.a',
+                    'before' => null,
+                    'after' => ['enabled' => true],
+                ],
+            ],
+            'updated' => [
+                [
+                    'name' => 'site.b',
+                    'before' => ['title' => 'Old'],
+                    'after' => ['title' => 'New'],
+                ],
+            ],
+        ];
+
+        $store = new InMemoryProposalStore([
+            'prop_status_pending' => [
+                'id' => 'prop_status_pending',
+                'operation' => 'config.set',
+                'input' => ['name' => 'admin.settings'],
+                'target' => 'admin.settings',
+                'status' => 'pending',
+                'display_label' => 'Pending Config Change',
+                'diff' => $singleChangeDiff,
+                'before_hash' => null,
+                'after_hash' => null,
+                'reason' => 'Pending review',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-22T06:00:00+00:00',
+                'updated_at' => '2026-12-22T06:00:00+00:00',
+                'reviewed_at' => null,
+            ],
+            'prop_status_approved' => [
+                'id' => 'prop_status_approved',
+                'operation' => 'config.import',
+                'input' => ['name' => 'site.a'],
+                'target' => 'config',
+                'status' => 'approved',
+                'display_label' => 'Approved Config Changes',
+                'diff' => $twoChangesDiff,
+                'before_hash' => null,
+                'after_hash' => null,
+                'reason' => 'Shipped changes',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => 'usr_admin',
+                'review_note' => 'Approved.',
+                'applied_correlation_id' => 'corr-approved-2',
+                'created_at' => '2026-12-22T06:01:00+00:00',
+                'updated_at' => '2026-12-22T06:02:00+00:00',
+                'reviewed_at' => '2026-12-22T06:02:00+00:00',
+            ],
+            'prop_status_rejected' => [
+                'id' => 'prop_status_rejected',
+                'operation' => 'config.set',
+                'input' => ['name' => 'admin.settings'],
+                'target' => 'admin.settings',
+                'status' => 'rejected',
+                'display_label' => 'Rejected Config Change',
+                'diff' => $singleChangeDiff,
+                'before_hash' => null,
+                'after_hash' => null,
+                'reason' => 'Unwanted change',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => 'usr_admin',
+                'review_note' => 'Not needed.',
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-22T06:03:00+00:00',
+                'updated_at' => '2026-12-22T06:04:00+00:00',
+                'reviewed_at' => '2026-12-22T06:04:00+00:00',
+            ],
+            'prop_status_cancelled' => [
+                'id' => 'prop_status_cancelled',
+                'operation' => 'config.import',
+                'input' => ['name' => 'site.a'],
+                'target' => 'config',
+                'status' => 'cancelled',
+                'display_label' => 'Cancelled Config Changes',
+                'diff' => $twoChangesDiff,
+                'before_hash' => null,
+                'after_hash' => null,
+                'reason' => 'Withdrawn by proposer',
+                'proposed_by' => 'tok_proposer_bot',
+                'proposed_by_type' => ActorType::Agent->value,
+                'on_behalf_of' => 'usr_alice',
+                'reviewed_by' => null,
+                'review_note' => null,
+                'applied_correlation_id' => null,
+                'created_at' => '2026-12-22T06:05:00+00:00',
+                'updated_at' => '2026-12-22T06:06:00+00:00',
+                'reviewed_at' => null,
+            ],
+        ]);
+        [$kernel, $httpKernel] = $this->bootKernelWithProposals($store);
+        $this->seedUsersRolesAndTokens($kernel);
+
+        [$adminCookie] = $this->login($kernel, 'admin', 'admin-secret');
+
+        // pending -> amber "N pending change(s)"
+        $pendingHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_status_pending', $adminCookie)->getBody();
+        self::assertStringContainsString('<span class="badge badge-in_review">1 pending change(s)</span>', $pendingHtml);
+
+        // approved -> green/success "N applied change(s)", never "pending change(s)"
+        $approvedHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_status_approved', $adminCookie)->getBody();
+        self::assertStringContainsString('<span class="badge badge-success">2 applied change(s)</span>', $approvedHtml);
+        self::assertStringNotContainsString('pending change(s)', $approvedHtml);
+
+        // rejected -> neutral/muted "N proposed change(s)", never "pending change(s)"
+        $rejectedHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_status_rejected', $adminCookie)->getBody();
+        self::assertStringContainsString('<span class="badge badge-archived">1 proposed change(s)</span>', $rejectedHtml);
+        self::assertStringNotContainsString('pending change(s)', $rejectedHtml);
+
+        // cancelled -> neutral/muted "N proposed change(s)", never "pending change(s)"
+        $cancelledHtml = (string) $this->get($httpKernel, '/admin/proposals/prop_status_cancelled', $adminCookie)->getBody();
+        self::assertStringContainsString('<span class="badge badge-archived">2 proposed change(s)</span>', $cancelledHtml);
+        self::assertStringNotContainsString('pending change(s)', $cancelledHtml);
     }
 
     public function testStaleConflictReturns409WithFreshDiffAndForceApproveSucceeds(): void
