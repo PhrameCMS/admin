@@ -10,6 +10,7 @@ use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
 use PhrameCms\Admin\Exception\AdminException;
 use PhrameCms\Admin\Http\AdminSecurityHeadersMiddleware;
+use PhrameCms\Theme\Http\StaticAssetResponder;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -101,6 +102,29 @@ final class AdminSecurityHeadersMiddlewareTest extends TestCase
             $this->stubHandler(new Response(200, ['Referrer-Policy' => 'unsafe-url'], '<h1>Login</h1>')),
         );
         self::assertSame('same-origin', $weakerResponse->getHeaderLine('Referrer-Policy'));
+    }
+
+    public function testPreservesDownstreamContentSecurityPolicyWhenSetByHandler(): void
+    {
+        $middleware = new AdminSecurityHeadersMiddleware();
+
+        $svgResponse = $middleware->process(
+            new ServerRequest('GET', '/admin/assets/logo.svg'),
+            $this->stubHandler(new Response(200, [
+                'Content-Type' => 'image/svg+xml',
+                'Content-Security-Policy' => StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY,
+                'Cache-Control' => StaticAssetResponder::ASSET_CACHE_CONTROL,
+            ], '<svg/>')),
+        );
+
+        self::assertSame(
+            StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY,
+            $svgResponse->getHeaderLine('Content-Security-Policy'),
+        );
+        self::assertSame('DENY', $svgResponse->getHeaderLine('X-Frame-Options'));
+        self::assertSame('nosniff', $svgResponse->getHeaderLine('X-Content-Type-Options'));
+        self::assertSame('same-origin', $svgResponse->getHeaderLine('Referrer-Policy'));
+        self::assertSame(StaticAssetResponder::ASSET_CACHE_CONTROL, $svgResponse->getHeaderLine('Cache-Control'));
     }
 
     public function testDoesNotModifyNonAdminRoutesOrPrefixCollisions(): void
