@@ -306,6 +306,7 @@ pre {
     gap: 0.5rem;
     padding: 0.25rem 0.45rem 1rem;
     border-bottom: 1px solid rgba(203, 213, 225, 0.14);
+    flex-shrink: 0;
 }
 
 .admin-brand-link {
@@ -346,6 +347,9 @@ pre {
     flex-direction: column;
     gap: 1.15rem;
     flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .admin-nav-group-label {
@@ -477,6 +481,7 @@ pre {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+    flex-shrink: 0;
 }
 
 .admin-rail-toggle {
@@ -565,6 +570,10 @@ pre {
 
     .admin-shell.is-rail-collapsed .admin-sidebar {
         padding: 1.25rem 0.5rem;
+        overflow: visible;
+    }
+
+    .admin-shell.is-rail-collapsed .admin-nav {
         overflow: visible;
     }
 
@@ -1002,6 +1011,10 @@ body.admin-drawer-open {
     gap: 1.25rem;
 }
 
+.dashboard-audit-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+}
+
 .dashboard-grid > *,
 .builder-grid > *,
 .snippet-grid > *,
@@ -1044,7 +1057,7 @@ body.admin-drawer-open {
 
 .dashboard-activity-table th,
 .dashboard-activity-table td {
-    padding: 0.55rem 0.55rem;
+    padding: 0.5rem 0.5rem;
 }
 
 .dashboard-activity-actor {
@@ -1052,7 +1065,7 @@ body.admin-drawer-open {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.2rem;
-    min-width: 7rem;
+    min-width: 5.5rem;
 }
 
 .dashboard-activity-actor > span:not(.badge) {
@@ -1060,18 +1073,22 @@ body.admin-drawer-open {
     line-height: 1.3;
 }
 
+.dashboard-activity-op {
+    max-width: 9rem;
+}
+
 .dashboard-activity-op code {
     overflow-wrap: anywhere;
 }
 
 .dashboard-activity-target {
-    max-width: 12rem;
+    max-width: 9rem;
     overflow-wrap: anywhere;
 }
 
 .dashboard-target-value {
     display: block;
-    max-width: 12rem;
+    max-width: 9rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1685,6 +1702,7 @@ body.admin-drawer-open {
     font-weight: 600;
     cursor: pointer;
     text-decoration: none;
+    white-space: nowrap;
 }
 
 .btn:hover {

@@ -1868,6 +1868,65 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         );
     }
 
+    public function testDashboardButtonNoWrapActivityGridAndSidebarScrollRegression(): void
+    {
+        $cssResponse = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('GET', 'http://localhost/admin/assets/admin.css'),
+        );
+        self::assertSame(200, $cssResponse->getStatusCode());
+        $css = (string) $cssResponse->getBody();
+
+        // 1. Buttons (including .btn-sm like "+ Create") stay single-line
+        self::assertMatchesRegularExpression('/\.btn\s*\{[^}]*white-space:\s*nowrap;/s', $css);
+
+        // 2. AI Agent Activity grid stacks cleanly at 1280px and tightens column widths to avoid OUTCOME clipping
+        self::assertMatchesRegularExpression(
+            '/\.dashboard-audit-grid\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*520px\),\s*1fr\)\);/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression('/\.dashboard-activity-actor\s*\{[^}]*min-width:\s*5\.5rem;/s', $css);
+        self::assertMatchesRegularExpression('/\.dashboard-activity-op\s*\{[^}]*max-width:\s*9rem;/s', $css);
+        self::assertMatchesRegularExpression('/\.dashboard-activity-target\s*\{[^}]*max-width:\s*9rem;/s', $css);
+        self::assertMatchesRegularExpression('/\.dashboard-target-value\s*\{[^}]*max-width:\s*9rem;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s', $css);
+        self::assertMatchesRegularExpression('/\.dashboard-activity-outcome\s*\{[^}]*white-space:\s*nowrap;/s', $css);
+
+        // 3. Sidebar .admin-nav scrolls independently so .admin-sidebar-footer stays pinned at 1280x900
+        self::assertMatchesRegularExpression('/\.admin-brand\s*\{[^}]*flex-shrink:\s*0;/s', $css);
+        self::assertMatchesRegularExpression(
+            '/\.admin-nav\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s',
+            $css,
+        );
+        self::assertMatchesRegularExpression('/\.admin-sidebar-footer\s*\{[^}]*flex-shrink:\s*0;/s', $css);
+        self::assertMatchesRegularExpression(
+            '/\.admin-shell\.is-rail-collapsed\s+\.admin-nav\s*\{[^}]*overflow:\s*visible;/s',
+            $css,
+        );
+
+        // 4. Rendered /admin dashboard wires + Create button, .dashboard-audit-grid, and pinned sidebar footer
+        $this->seedContentAndAuditActivity();
+        $authenticator = $this->kernel->container()->get(SessionAuthenticatorInterface::class);
+        self::assertInstanceOf(SessionAuthenticatorInterface::class, $authenticator);
+        $session = $authenticator->loginWithPassword('admin', 'super-secret-password');
+
+        $dashboardResponse = $this->httpKernel->handle(
+            $this->psr17
+                ->createServerRequest('GET', 'http://localhost/admin')
+                ->withCookieParams([SessionCookie::DEFAULT_NAME => $session->plaintextToken]),
+        );
+        self::assertSame(200, $dashboardResponse->getStatusCode());
+        $html = (string) $dashboardResponse->getBody();
+
+        self::assertMatchesRegularExpression(
+            '/<a\s+class="btn btn-primary btn-sm"\s+href="\/admin\/content\/content\/article\/create"\s*>\+ Create<\/a>/s',
+            $html,
+        );
+        self::assertStringContainsString('<div class="dashboard-grid dashboard-audit-grid">', $html);
+        self::assertStringContainsString('<th>Outcome</th>', $html);
+        self::assertStringContainsString('<nav class="admin-nav">', $html);
+        self::assertStringContainsString('<div class="admin-sidebar-footer">', $html);
+        self::assertStringContainsString('<span class="admin-rail-toggle-label">Collapse</span>', $html);
+    }
+
     private static function assertSecurityHeadersPresent(ResponseInterface $response): void
     {
         self::assertSame(
