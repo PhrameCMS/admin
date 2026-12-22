@@ -1678,6 +1678,318 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         );
     }
 
+    public function testInitializeAnonymousRoleAndSafeReadPublishedEditingGuardrails(): void
+    {
+        $roleRepo = $this->kernel->container()->get(RoleRepositoryInterface::class);
+        self::assertInstanceOf(RoleRepositoryInterface::class, $roleRepo);
+        $userRepo = $this->kernel->container()->get(UserRepositoryInterface::class);
+        self::assertInstanceOf(UserRepositoryInterface::class, $userRepo);
+
+        $now = new DateTimeImmutable('2026-12-22T06:00:00Z', new DateTimeZone('UTC'));
+
+        // Seed role_read_only (role.read without role.admin) and role_admin_only (role.admin without role.read)
+        $roleRepo->save(new Role(
+            id: 'role_read_only',
+            name: 'role_read_only',
+            label: 'Role Reader',
+            permissions: ['role.read'],
+        ));
+        $userRepo->save(new User(
+            id: 'usr_role_reader',
+            username: 'role_reader',
+            email: 'role-reader@example.com',
+            active: true,
+            roleIds: ['role_read_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: TestPasswordHasher::hash('reader-password'),
+        ));
+
+        $roleRepo->save(new Role(
+            id: 'role_admin_only',
+            name: 'role_admin_only',
+            label: 'Role Admin Only',
+            permissions: ['role.admin'],
+        ));
+        $userRepo->save(new User(
+            id: 'usr_role_admin_only',
+            username: 'role_admin_only',
+            email: 'role-admin-only@example.com',
+            active: true,
+            roleIds: ['role_admin_only'],
+            createdAt: $now,
+            updatedAt: $now,
+            passwordHash: TestPasswordHasher::hash('admin-only-password'),
+        ));
+
+        // Seed entity types and bundles for read_published permission discovery
+        $adminActor = new AuthenticatedActor(
+            id: 'usr_admin',
+            type: ActorType::Human,
+            roleIds: ['role_admin'],
+        );
+        $adminCtx = new ExecutionContext(actor: $adminActor, correlationId: 'test-seed-anon-guardrails');
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity_type.create',
+            input: ['id' => 'content', 'label' => 'Content'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'content', 'id' => 'article', 'label' => 'Article'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'content', 'id' => 'page', 'label' => 'Page'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'entity_type.create',
+            input: ['id' => 'taxonomy', 'label' => 'Taxonomy'],
+            context: $adminCtx,
+        ));
+        $this->operationBus->execute(new OperationRequest(
+            operation: 'bundle.create',
+            input: ['entity_type' => 'taxonomy', 'id' => 'tag', 'label' => 'Tag'],
+            context: $adminCtx,
+        ));
+
+        self::assertNull($roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+
+        // 1. Unauthenticated POST redirects to /admin/login
+        $unauthInit = $this->httpKernel->handle(
+            $this->psr17->createServerRequest('POST', 'http://localhost/admin/roles/initialize-anonymous'),
+        );
+        self::assertSame(302, $unauthInit->getStatusCode());
+        self::assertSame('/admin/login', $unauthInit->getHeaderLine('Location'));
+
+        [$adminCookie, $adminCsrf] = $this->login('admin', 'admin-password');
+        [$readerCookie, $readerCsrf] = $this->login('role_reader', 'reader-password');
+        [$adminOnlyCookie, $adminOnlyCsrf] = $this->login('role_admin_only', 'admin-only-password');
+
+        // 2. When role_anonymous is absent, admin with role.admin sees the Initialize action button; role.read-only user does not
+        $adminRolesHtml = (string) $this->get('/admin/roles', $adminCookie)->getBody();
+        self::assertStringContainsString('action="/admin/roles/initialize-anonymous"', $adminRolesHtml);
+        self::assertStringContainsString('Initialize Anonymous Role (role_anonymous)', $adminRolesHtml);
+
+        $readerRolesResp = $this->get('/admin/roles', $readerCookie);
+        self::assertSame(200, $readerRolesResp->getStatusCode());
+        $readerRolesHtml = (string) $readerRolesResp->getBody();
+        self::assertStringNotContainsString('/admin/roles/initialize-anonymous', $readerRolesHtml);
+        self::assertStringNotContainsString('Initialize Anonymous Role (role_anonymous)', $readerRolesHtml);
+
+        // 3. CSRF and RBAC checks on POST /admin/roles/initialize-anonymous
+        $missingCsrfResp = $this->post('/admin/roles/initialize-anonymous', $adminCookie, []);
+        self::assertSame(403, $missingCsrfResp->getStatusCode());
+        self::assertSecurityHeadersPresent($missingCsrfResp);
+        self::assertNull($roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+
+        $readerInitResp = $this->post('/admin/roles/initialize-anonymous', $readerCookie, [
+            '_csrf' => $readerCsrf,
+        ]);
+        self::assertSame(403, $readerInitResp->getStatusCode());
+        self::assertSecurityHeadersPresent($readerInitResp);
+        self::assertNull($roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+
+        // 4. Name collision with a different role ID returns 422 (does NOT falsely report role_anonymous as initialized)
+        $roleRepo->save(new Role(
+            id: 'role_custom_anon_collision',
+            name: 'anonymous',
+            label: 'Colliding Custom Role',
+            permissions: [],
+        ));
+        $collisionResp = $this->post('/admin/roles/initialize-anonymous', $adminCookie, [
+            '_csrf' => $adminCsrf,
+        ]);
+        self::assertSame(422, $collisionResp->getStatusCode());
+        self::assertStringContainsString('A role with name &quot;anonymous&quot; already exists.', (string) $collisionResp->getBody());
+        self::assertNull($roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID));
+        $roleRepo->delete('role_custom_anon_collision');
+
+        // 5. Admin initializes role_anonymous with zero permissions
+        $initResp = $this->post('/admin/roles/initialize-anonymous', $adminCookie, [
+            '_csrf' => $adminCsrf,
+        ]);
+        self::assertSame(302, $initResp->getStatusCode());
+        self::assertSame('/admin/roles?status=anonymous_role_initialized', $initResp->getHeaderLine('Location'));
+
+        $createdAnon = $roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID);
+        self::assertNotNull($createdAnon);
+        self::assertSame('anonymous', $createdAnon->name);
+        self::assertSame('Anonymous Visitor', $createdAnon->label);
+        self::assertSame([], $createdAnon->permissions);
+
+        $afterInitResp = $this->get('/admin/roles?status=anonymous_role_initialized', $adminCookie);
+        self::assertSame(200, $afterInitResp->getStatusCode());
+        $afterInitHtml = (string) $afterInitResp->getBody();
+        self::assertStringContainsString(
+            'Anonymous role (role_anonymous) initialized with zero permissions (deny-all).',
+            $afterInitHtml,
+        );
+        self::assertStringNotContainsString('/admin/roles/initialize-anonymous', $afterInitHtml);
+        self::assertStringContainsString('None (deny-all)', $afterInitHtml);
+
+        // 6. Idempotency when already present: preserves existing label and permissions untouched, and still enforces RBAC
+        $roleRepo->save(new Role(
+            id: AuthenticatedActor::ANONYMOUS_ROLE_ID,
+            name: 'anonymous',
+            label: 'Public Guests',
+            permissions: ['entity.content.article.read_published', 'schema.read', 'custom.public.search'],
+        ));
+
+        $idempotentResp = $this->post('/admin/roles/initialize-anonymous', $adminCookie, [
+            '_csrf' => $adminCsrf,
+        ]);
+        self::assertSame(302, $idempotentResp->getStatusCode());
+        self::assertSame('/admin/roles?status=anonymous_role_exists', $idempotentResp->getHeaderLine('Location'));
+
+        $existsPageHtml = (string) $this->get('/admin/roles?status=anonymous_role_exists', $adminCookie)->getBody();
+        self::assertStringContainsString('Anonymous role (role_anonymous) is already initialized.', $existsPageHtml);
+
+        // Actor with role.admin only (no role.read) also succeeds idempotently via exception fallback
+        $adminOnlyIdempotentResp = $this->post('/admin/roles/initialize-anonymous', $adminOnlyCookie, [
+            '_csrf' => $adminOnlyCsrf,
+        ]);
+        self::assertSame(302, $adminOnlyIdempotentResp->getStatusCode());
+        self::assertSame('/admin/roles?status=anonymous_role_exists', $adminOnlyIdempotentResp->getHeaderLine('Location'));
+
+        // Actor without role.admin STILL gets 403 even when role_anonymous already exists
+        $readerRetryResp = $this->post('/admin/roles/initialize-anonymous', $readerCookie, [
+            '_csrf' => $readerCsrf,
+        ]);
+        self::assertSame(403, $readerRetryResp->getStatusCode());
+
+        // Existing role_anonymous label and permissions remain untouched
+        $preservedAnon = $roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID);
+        self::assertNotNull($preservedAnon);
+        self::assertSame('Public Guests', $preservedAnon->label);
+        self::assertSame(
+            ['entity.content.article.read_published', 'schema.read', 'custom.public.search'],
+            $preservedAnon->permissions,
+        );
+
+        // 7. Editing role_anonymous displays prominent warning banner, filters checkboxes to *.read_published,
+        //    and cleanly surfaces pre-existing custom permissions granted via CLI/MCP
+        $editAnonResp = $this->get('/admin/roles?edit_role=' . AuthenticatedActor::ANONYMOUS_ROLE_ID, $adminCookie);
+        self::assertSame(200, $editAnonResp->getStatusCode());
+        $editAnonHtml = (string) $editAnonResp->getBody();
+
+        if (preg_match('/<section class="card" id="edit-role-card".*?<\/section>/s', $editAnonHtml, $editCardMatch) !== 1) {
+            self::fail('Expected #edit-role-card section when editing role_anonymous.');
+        }
+        $editCardHtml = $editCardMatch[0];
+
+        self::assertStringContainsString('alert alert-warning', $editCardHtml);
+        self::assertStringContainsString('Public Anonymous Access Warning:', $editCardHtml);
+        self::assertStringContainsString('all unauthenticated public visitors', $editCardHtml);
+        self::assertStringContainsString('*.read_published', $editCardHtml);
+
+        // Every checkbox inside #edit-role-card must be a *.read_published permission
+        self::assertMatchesRegularExpression('/value="entity\.content\.article\.read_published"[^>]*checked/s', $editCardHtml);
+        self::assertStringContainsString('value="entity.content.read_published"', $editCardHtml);
+        self::assertStringContainsString('value="entity.content.page.read_published"', $editCardHtml);
+        self::assertStringContainsString('value="entity.taxonomy.read_published"', $editCardHtml);
+        self::assertStringContainsString('value="entity.taxonomy.tag.read_published"', $editCardHtml);
+
+        foreach ([
+            'entity.content.read',
+            'entity.content.create',
+            'entity.content.update',
+            'entity.content.delete',
+            'entity.content.transition',
+            'schema.read',
+            'schema.modify',
+            'config.read',
+            'config.write',
+            'user.admin',
+            'role.admin',
+            'agent_token.write',
+            'audit.read',
+            'log.admin',
+            'proposal.review',
+        ] as $excludedCheckbox) {
+            self::assertStringNotContainsString(
+                sprintf('value="%s"', $excludedCheckbox),
+                $editCardHtml,
+                "Unexpected non-read_published checkbox {$excludedCheckbox} inside #edit-role-card",
+            );
+        }
+
+        // Pre-existing custom permissions are surfaced both in warning callout and textarea
+        self::assertStringContainsString('Pre-existing custom permissions detected:', $editCardHtml);
+        self::assertStringContainsString('<code>schema.read</code>', $editCardHtml);
+        self::assertStringContainsString('<code>custom.public.search</code>', $editCardHtml);
+        self::assertMatchesRegularExpression(
+            '/<textarea[^>]*id="edit_role_custom_permissions"[^>]*>schema\.read\ncustom\.public\.search<\/textarea>/s',
+            $editCardHtml,
+        );
+
+        // Create RBAC Role form on the same page retains the full permission matrix
+        if (preg_match('/<section class="card" aria-labelledby="create-role-heading".*?<\/section>/s', $editAnonHtml, $createCardMatch) !== 1) {
+            self::fail('Expected Create RBAC Role card on /admin/roles.');
+        }
+        $createCardHtml = $createCardMatch[0];
+        self::assertStringContainsString('value="entity.content.create"', $createCardHtml);
+        self::assertStringContainsString('value="role.admin"', $createCardHtml);
+
+        // 8. Dry-run preview while editing role_anonymous keeps guardrails and partitions any non-safe permissions into custom_permissions
+        $dryRunResp = $this->post('/admin/roles/update', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'dry_run' => '1',
+            'role_id' => AuthenticatedActor::ANONYMOUS_ROLE_ID,
+            'label' => 'Public Guests',
+            'permissions' => ['entity.content.article.read_published', 'entity.content.page.read_published', 'schema.read'],
+            'custom_permissions' => 'custom.public.search',
+        ]);
+        self::assertSame(200, $dryRunResp->getStatusCode());
+        $dryRunHtml = (string) $dryRunResp->getBody();
+        self::assertStringContainsString('Dry-Run Preview — Update RBAC Role', $dryRunHtml);
+        if (preg_match('/<section class="card" id="edit-role-card".*?<\/section>/s', $dryRunHtml, $dryRunEditCardMatch) !== 1) {
+            self::fail('Expected #edit-role-card in dry-run response.');
+        }
+        self::assertStringContainsString('Public Anonymous Access Warning:', $dryRunEditCardMatch[0]);
+        self::assertStringNotContainsString('value="schema.read"', $dryRunEditCardMatch[0]);
+        self::assertMatchesRegularExpression(
+            '/<textarea[^>]*id="edit_role_custom_permissions"[^>]*>schema\.read\ncustom\.public\.search<\/textarea>/s',
+            $dryRunEditCardMatch[0],
+        );
+
+        // 9. Saving role_anonymous update preserves pre-existing custom permissions alongside newly checked read_published items
+        $liveUpdateResp = $this->post('/admin/roles/update', $adminCookie, [
+            '_csrf' => $adminCsrf,
+            'role_id' => AuthenticatedActor::ANONYMOUS_ROLE_ID,
+            'label' => 'Public Guests',
+            'permissions' => ['entity.content.article.read_published', 'entity.content.page.read_published'],
+            'custom_permissions' => "schema.read\ncustom.public.search",
+        ]);
+        self::assertSame(302, $liveUpdateResp->getStatusCode());
+        self::assertSame('/admin/roles?status=role_updated', $liveUpdateResp->getHeaderLine('Location'));
+
+        $updatedAnon = $roleRepo->findById(AuthenticatedActor::ANONYMOUS_ROLE_ID);
+        self::assertNotNull($updatedAnon);
+        self::assertSame(
+            [
+                'entity.content.article.read_published',
+                'entity.content.page.read_published',
+                'schema.read',
+                'custom.public.search',
+            ],
+            $updatedAnon->permissions,
+        );
+
+        // 10. Editing a regular role does NOT display anonymous warning and keeps full checkbox matrix
+        $editPartialResp = $this->get('/admin/roles?edit_role=role_partial', $adminCookie);
+        self::assertSame(200, $editPartialResp->getStatusCode());
+        $editPartialHtml = (string) $editPartialResp->getBody();
+        if (preg_match('/<section class="card" id="edit-role-card".*?<\/section>/s', $editPartialHtml, $partialCardMatch) !== 1) {
+            self::fail('Expected #edit-role-card when editing role_partial.');
+        }
+        self::assertStringNotContainsString('Public Anonymous Access Warning:', $partialCardMatch[0]);
+        self::assertStringContainsString('value="role.admin"', $partialCardMatch[0]);
+        self::assertStringContainsString('value="entity.content.create"', $partialCardMatch[0]);
+    }
+
     /**
      * @return array{0: string, 1: string}
      */
@@ -1772,6 +2084,7 @@ final class AccessAuditAdminIntegrationTest extends TestCase
         self::assertSame(200, $facade->users($withActor('GET', '/admin/users'))->getStatusCode());
         self::assertSame(200, $facade->account($withActor('GET', '/admin/account'))->getStatusCode());
         self::assertSame(200, $facade->roles($withActor('GET', '/admin/roles'))->getStatusCode());
+        self::assertSame(302, $facade->initializeAnonymousRole($withActor('POST', '/admin/roles/initialize-anonymous'))->getStatusCode());
         self::assertSame(200, $facade->agentTokens($withActor('GET', '/admin/agent-tokens'))->getStatusCode());
     }
 

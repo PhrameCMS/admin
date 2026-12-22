@@ -22,6 +22,8 @@ final readonly class AccessControlCatalog
 {
     public const int LIST_LIMIT = 200;
     public const string ADMIN_ROLE_ID = 'role_admin';
+    public const string ANONYMOUS_ROLE_NAME = 'anonymous';
+    public const string ANONYMOUS_ROLE_LABEL = 'Anonymous Visitor';
 
     /** @var list<string> */
     public const array PROTECTED_SYSTEM_ROLE_IDS = [
@@ -82,6 +84,61 @@ final readonly class AccessControlCatalog
     public static function isProtectedSystemRole(string $roleId): bool
     {
         return in_array($roleId, self::PROTECTED_SYSTEM_ROLE_IDS, true);
+    }
+
+    public static function isAnonymousRole(string $roleId): bool
+    {
+        return $roleId === AuthenticatedActor::ANONYMOUS_ROLE_ID;
+    }
+
+    public static function isSafeAnonymousPermission(string $permission): bool
+    {
+        return str_ends_with($permission, '.read_published')
+            && $permission !== '.read_published'
+            && !str_contains($permission, '*');
+    }
+
+    /**
+     * Filters role permission groups to safe `*.read_published` permissions suitable for
+     * the built-in anonymous visitor role (`role_anonymous`), dropping empty groups.
+     *
+     * @param list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }> $groups
+     *
+     * @return list<array{
+     *     id: string,
+     *     label: string,
+     *     description: string,
+     *     items: list<array{value: string, description: string}>,
+     * }>
+     */
+    public static function filterAnonymousRolePermissionGroups(array $groups): array
+    {
+        $filtered = [];
+        foreach ($groups as $group) {
+            $safeItems = array_values(array_filter(
+                $group['items'],
+                static fn(array $item): bool => self::isSafeAnonymousPermission($item['value']),
+            ));
+            if ($safeItems === []) {
+                continue;
+            }
+
+            $filtered[] = [
+                'id' => $group['id'],
+                'label' => $group['label'],
+                'description' => $group['id'] === 'content_entities'
+                    ? 'Read-only access to published entities for unauthenticated public visitors.'
+                    : $group['description'],
+                'items' => $safeItems,
+            ];
+        }
+
+        return $filtered;
     }
 
     /**

@@ -585,6 +585,9 @@ final readonly class AdminModule implements ModuleInterface
                 responder: self::resolveTyped($container, AdminResponderInterface::class),
                 catalog: self::resolveTyped($container, AccessControlCatalog::class),
                 diffViewBuilder: self::resolveTyped($container, DiffViewBuilder::class),
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 
@@ -616,6 +619,9 @@ final readonly class AdminModule implements ModuleInterface
                 userController: self::resolveTyped($container, UserAccessAdminController::class),
                 roleController: self::resolveTyped($container, RoleAccessAdminController::class),
                 tokenController: self::resolveTyped($container, AgentTokenAdminController::class),
+                policyEnforcer: $container->has(PolicyEnforcerInterface::class)
+                    ? self::resolveTyped($container, PolicyEnforcerInterface::class)
+                    : null,
             ),
         );
 

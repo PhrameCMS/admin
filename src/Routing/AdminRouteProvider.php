@@ -322,6 +322,12 @@ final readonly class AdminRouteProvider implements RouteProviderInterface
         ));
 
         $routes->add($this->post(
+            'admin.roles.initialize_anonymous',
+            '/admin/roles/initialize-anonymous',
+            fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->initializeAnonymousRole($request),
+        ));
+
+        $routes->add($this->post(
             'admin.roles.update',
             '/admin/roles/update',
             fn(ServerRequestInterface $request): ResponseInterface => $this->resolve(RoleAccessAdminController::class)->updateRole($request),
