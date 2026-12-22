@@ -9,7 +9,7 @@
         "phramecms/core": "^0.3.3",
         "phramecms/entity": "^0.3.3",
         "phramecms/form": "^0.3",
-        "phramecms/routing": "^0.3.2",
+        "phramecms/routing": "^0.3.3",
         "phramecms/theme": "^0.3",
         "phramecms/user": "^0.3.4",
         "psr/clock": "^1.0",

@@ -39,6 +39,7 @@ use PhrameCms\Routing\RouteCollection;
 use PhrameCms\Routing\RoutingModule;
 use PhrameCms\Theme\Bridge\TwigTemplateRenderer;
 use PhrameCms\Theme\Contract\TemplateRendererInterface;
+use PhrameCms\Theme\Http\StaticAssetResponder;
 use PhrameCms\Theme\ThemeModule;
 use PhrameCms\Theme\ThemeRegistry;
 use PhrameCms\User\Contract\AgentTokenRepositoryInterface;
@@ -710,7 +711,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(200, $logoResponse->getStatusCode());
         self::assertSame('image/svg+xml', $logoResponse->getHeaderLine('Content-Type'));
         self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $logoResponse->getHeaderLine('Cache-Control'));
-        self::assertSecurityHeadersPresent($logoResponse);
+        self::assertSecurityHeadersPresent($logoResponse, StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY);
         self::assertStringContainsString('phrame-admin-stem', (string) $logoResponse->getBody());
 
         // favicon.svg
@@ -720,7 +721,7 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertSame(200, $faviconResponse->getStatusCode());
         self::assertSame('image/svg+xml', $faviconResponse->getHeaderLine('Content-Type'));
         self::assertSame(AdminSecurityHeadersMiddleware::ASSET_CACHE_CONTROL, $faviconResponse->getHeaderLine('Cache-Control'));
-        self::assertSecurityHeadersPresent($faviconResponse);
+        self::assertSecurityHeadersPresent($faviconResponse, StaticAssetResponder::SVG_CONTENT_SECURITY_POLICY);
         self::assertStringContainsString('phrame-badge-bg', (string) $faviconResponse->getBody());
 
         // Raw path traversal -> 404
@@ -1927,10 +1928,12 @@ final class AdminHttpKernelIntegrationTest extends TestCase
         self::assertStringContainsString('<span class="admin-rail-toggle-label">Collapse</span>', $html);
     }
 
-    private static function assertSecurityHeadersPresent(ResponseInterface $response): void
-    {
+    private static function assertSecurityHeadersPresent(
+        ResponseInterface $response,
+        string $expectedCsp = AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+    ): void {
         self::assertSame(
-            AdminSecurityHeadersMiddleware::CONTENT_SECURITY_POLICY,
+            $expectedCsp,
             $response->getHeaderLine('Content-Security-Policy'),
         );
         self::assertSame(
