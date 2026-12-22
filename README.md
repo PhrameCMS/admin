@@ -14,7 +14,7 @@ Provides a zero-Node, pure-PHP editorial and AI-governance control plane built s
 
 - **Authentication & One-Time Login** — CSRF-protected session login (`/admin/login`), single-use One-Time Login token flow (`GET /admin/login/one-time/{token}`, `POST /admin/login/one-time`), logout (`/admin/logout`), and self-service account password management (`/admin/account`)
 - **Dashboard** (`/admin`) — Content/bundle overview, drafts awaiting review, recent AI Agent activity, denied RBAC attempts, and permission-filtered custom widgets
-- **Content & Workflow** (`/admin/content`) — Dynamic CRUD forms auto-generated from live JSON Schemas via `phramecms/form` (all 12 built-in field types: `boolean`, `color`, `datetime`, `email`, `entity_reference`, `float`, `integer`, `json`, `slug`, `string`, `text`, `url` + multi-value cardinality), bulk actions, revision history & restore (Human vs. AI Agent attribution), and 1-click workflow transitions
+- **Content & Workflow** (`/admin/content`) — Dynamic CRUD forms auto-generated from live JSON Schemas via `phramecms/form` (all built-in field types + multi-value cardinality), bulk actions, revision history & restore (Human vs. AI Agent attribution), and 1-click workflow transitions
 - **Proposals Review Queue** (`/admin/proposals`, optional via `phramecms/proposal`) — Inspect structured diffs of AI-authored change proposals (`/admin/proposals/{id}`) and approve or reject them with human review attribution
 - **Schema Builder** (`/admin/schema`) — Create and manage Entity Types, Bundles, Field Storages, and Field Instances (attach, detach, reorder) with `dry_run` previews
 - **Appearance** (`/admin/appearance`) — Manage Admin themes/branding (`admin.settings`) and, when public `SiteThemeInterface` themes are installed, Public Site themes (`site.settings`)
@@ -82,7 +82,7 @@ $response = $httpKernel->handle($request);
 
 `phramecms/admin` has zero direct `twig/twig` dependency. All template rendering, Twig filter scoping (`TemplateFilterProviderInterface`, tag `phrame.template_filter_provider`), theme registries, extension asset registries, and hardened static asset serving are delegated to `phramecms/theme` (`PhrameCms\Theme\Contract\TemplateRendererInterface`), and all schema-driven form mapping, view building, and field widget contracts (`FieldFormWidgetInterface`, tag `phrame.field_widget`) live in `phramecms/form`.
 
-Downstream modules can extend the Admin UI through 6 public, Twig-free contracts in `PhrameCms\Admin\Contract\*`:
+Downstream modules can extend the Admin UI through public, Twig-free contracts in `PhrameCms\Admin\Contract\*`:
 
 | Contract | DI Service Tag / Binding | Purpose |
 | :--- | :--- | :--- |
