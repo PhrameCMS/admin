@@ -3,7 +3,7 @@
 ## Repository Role
 `phramecms/admin` provides the optional, server-rendered Admin UI (`/admin`) for PhrameCMS built on top of `phramecms/theme` and `phramecms/form`:
 - Session authentication (`/admin/login`, `/admin/logout`), One-Time Login (`GET /admin/login/one-time/{token}`, `POST /admin/login/one-time` via `OneTimeLoginManagerInterface`), and self-service password management (`/admin/account`)
-- Dynamic, JSON-Schema-driven content CRUD & editorial workflow review (`/admin/content`) across all 12 built-in field types (`boolean`, `color`, `datetime`, `email`, `entity_reference`, `float`, `integer`, `json`, `slug`, `string`, `text`, `url`), bulk actions, revision restore, and AI drafts → human review & publish
+- Dynamic, JSON-Schema-driven content CRUD & editorial workflow review (`/admin/content`) across all built-in field types, bulk actions, revision restore, and AI drafts → human review & publish
 - Proposals review queue (`/admin/proposals`, `/admin/proposals/{id}`, approve/reject) when optional `phramecms/proposal` operations are registered
 - Interactive Schema Builder (`/admin/schema`: `entity_type.create`, `bundle.create`, `field_storage.create`, `field_instance.attach`, detach, delete, field reordering) with `dry_run` previews
 - Configuration Sync (`/admin/config`: `config.diff`, `config.export`, `config.import --dry-run`, `config.rollback`)
